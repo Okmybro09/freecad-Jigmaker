@@ -1,0 +1,295 @@
+"""Check job: look over a whole job and say what's wrong, what to watch and what's fine - and the problem report
+to paste to whoever is helping."""
+import datetime
+import platform
+import sys
+
+import FreeCAD as App
+
+from .. import errors as ERR
+from .. import log
+from ..doc import jig as JIG
+from ..doc import job as JOB
+from ..doc import operations as OPS
+from ..doc import props as P
+from ..doc import simulation as SIM
+from ..doc import tree
+from ..geom import base as G
+from ..output import printing
+from ..shop import drills as DR, materials, settings
+from ..shop.units import capital, localize
+from . import advisor, leftover
+from .shopsteps import stock_text
+
+
+def _ring_hit(solids, centre, d, r):
+    """Is there jig material all round a guide hole at this point?"""
+    a = G.unit(d)
+    p = App.Vector(1, 0, 0) if abs(a.x) < 0.9 else App.Vector(0, 1, 0)
+    u = G.unit(p - a * p.dot(a))
+    v = a.cross(u)
+    pts = [centre + (u * c + v * s) * (r + 0.8) for c, s in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    return sum(1 for q in pts if any(sh.isInside(q, 1e-4, True) for sh in solids)) >= 3
+
+
+def guide_status(jig, st):
+    """'ok', 'blocked' (plastic in the guide hole) or 'missing' (no guide around the hole)."""
+    solids = jig.Shape.Solids
+    if not solids:
+        return "missing"
+    clr = P.num(jig.Clearance)
+    bush = P.num(jig.BushingOD)
+    r = bush / 2 if bush > 0 else st.drill_d / 2 + P.num(jig.HoleCompensation)
+    d = G.unit(st.direction)
+    stock = JIG.jig_stock(jig)
+    shift = App.Vector(stock.BoundBox.XLength + 2 * P.num(jig.WallThickness) + 20.0, 0, 0)
+    tdir = G.setup_frame(JIG.direction(jig), stock).inverse().Rotation.multVec(App.Vector(6.0, 0, 0))
+    k = "ABCDEFGH".index(st.pass_) if st.pass_ in "ABCDEFGH" else 0
+    reach = jig.Shape.BoundBox.DiagonalLength
+    blocked = False
+    for ti in range(8):               # passes B, C... sit beside A; bed tiles 6 mm apart
+        e = st.entry + shift * k + tdir * ti
+        c = e + d * (clr + 1.5)
+        if not _ring_hit(solids, c, d, r):
+            continue
+        if any(sh.isInside(c, 1e-4, False) for sh in solids):
+            blocked = True
+            continue
+        t, clear = clr + 0.3, True
+        while t < reach:
+            if any(sh.isInside(e + d * t, 1e-4, False) for sh in solids):
+                clear = False
+                break
+            t += 1.0
+        if clear:
+            return "ok"
+        blocked = True
+    return "blocked" if blocked else "missing"
+
+
+def check_job(job):
+    """[(level, message)] - level 'error', 'warn' or 'ok'."""
+    from ..output.post import guide_length
+    out = []
+    try:
+        fixed = JOB.heal(job)
+    except Exception:
+        fixed = []
+    if fixed:
+        out.append(("warn", "Repaired broken links (%s) - recompute (Ctrl+R) before trusting the jigs." % ", ".join(fixed)))
+    ops = tree.operations(job)
+    if job.Model is not None and not ops:      # nothing programmed yet: suggestions only - nothing is added
+        try:
+            out += [("ok", "Suggested: " + a) for a in advisor.advise(job)]
+            out.append(("ok", "Press Add suggested operations to add these (faces already picked), or add your own."))
+        except Exception:
+            pass
+    st, m = job.Stock, job.Model
+    if m is not None and P.part_root(m) is not m:
+        out.append(("error", "The job is linked to %s, a feature inside %s. Save and reopen the file (Jig Maker "
+                             "relinks it to the Body), or make a new job from the Body." % (m.Label, P.part_root(m).Label)))
+    if st is None or st.Shape.isNull():
+        why = list(getattr(st, "Warnings", []) or []) if st is not None else []
+        out.append(("error", "The stock has no shape - double-click Stock and choose one, then recompute%s." %
+                    ((" (" + "; ".join(why) + ")") if why else "")))
+    else:
+        if st.FitWarning:
+            out.append(("error", "Stock: " + st.FitWarning))
+        if m is not None:
+            bb = m.Shape.BoundBox
+            if job.SheetUnits == "inch":
+                size = '%.3f" x %.3f" x %.3f"' % (bb.XLength / 25.4, bb.YLength / 25.4, bb.ZLength / 25.4)
+            else:
+                size = "%.1f x %.1f x %.1f mm" % (bb.XLength, bb.YLength, bb.ZLength)
+            out.append(("ok", "Part %s, stock: %s" % (size, stock_text(job) or st.StockType)))
+    if not ops:
+        out.append(("warn", "No operations yet - press Add suggested operations or use the operation toolbars."))
+    for o in tree.active_operations(job):
+        out += [("warn", "%s: %s" % (o.Label, w)) for w in o.Warnings]
+    jigs = tree.jigs(job)
+    if ops and not jigs:
+        out.append(("error", "No jigs - click Generate jigs."))
+    bedx, bedy = settings.bed()
+    for j in jigs:
+        if j.Shape.isNull() or not j.Shape.Solids:
+            why = list(j.Warnings)
+            if j.Family in OPS.REMOVES_MATERIAL and st is not None and st.StockType.startswith("Part"):
+                why.insert(0, "the stock is the finished part itself (Stock type '%s'), so there is no metal to cut "
+                              "away - double-click Stock and choose the bar / plate you start from, or Bounding box"
+                           % st.StockType)
+            out.append(("error", "%s has no shape: %s" % (j.Label, "; ".join(why) if why else
+                                                          "recompute it, then see its Warnings")))
+            continue
+        try:
+            if j.Shape.Volume <= 0 or not j.Shape.isValid():
+                out.append(("error", "%s: the jig solid is broken (inside-out or invalid) - please send a problem "
+                                     "report." % j.Label))
+        except Exception:
+            pass
+        out += [("warn", "%s: %s" % (j.Label, w)) for w in j.Warnings]
+        if any("printer bed" in n for n in j.Notes):
+            out.append(("warn", "%s is bigger than your %g x %g mm printer bed, so it prints as tiles. Change the bed "
+                                "size in Settings if that's wrong." % (j.Label, bedx, bedy)))
+        if OPS.is_guide_family(j.Family):
+            out += _check_guides(j, guide_length)
+        if j.PrintMass > 150 and j.GuideStyle.startswith("Thick") and OPS.is_guide_family(j.Family) and \
+                j.JigType == "Cap":
+            out.append(("ok", "Tip: %s is %.0f g. Set its Guide style to Bosses for a much lighter jig (a thin plate "
+                              "with a boss round each guide hole)." % (j.Label, j.PrintMass)))
+    if ops:
+        try:
+            out += [("warn", "Not programmed: " + x) for x in SIM.simulate(job)["missing"]]
+        except Exception:
+            pass
+        try:
+            sides, inner = leftover.summary(job)
+            if inner > 1.0:
+                adv = leftover.advice(job, inner)
+                out.append(("warn" if leftover.UNCUT in adv else "ok", capital(adv.replace("Still to remove: ", ""))))
+            if sides:
+                out.append(("ok", "Left to file / sand by hand: " +
+                            ", ".join("%.2f mm off the %s" % (d, w) for w, d in sides)))
+        except Exception:
+            pass
+    try:                       # can every piece be printed (no supports, fits the bed, no skins of walls)?
+        bad = 0
+        for j in jigs:
+            if j.Active:
+                for lvl, msg in printing.check_jig(j):
+                    bad += lvl in ("error", "warn")
+                    out.append((lvl, msg))
+        if jigs and not bad:
+            out.append(("ok", "Every jig piece prints flat with no supports and fits the bed."))
+    except Exception as ex:
+        out.append(("warn", "Could not check the jigs are printable: %s" % ex))
+    mat = materials.get(job.Material)
+    drilling = any(any(f in ("drill", "tap", "ream", "countersink", "counterbore") for f in o.Proxy.FAMILIES)
+                   for o in tree.active_operations(job))
+    if drilling and mat.sfm <= 45 and not DR.get_set(job.DrillSet).cobalt:
+        out.append(("ok", "Tip: %s dulls ordinary HSS / titanium drills fast. A cobalt set is worth it - e.g. Harbor "
+                          "Freight WARRIOR 135 deg cobalt 29 pc (item 61885, the same sizes as the 29 pc titanium "
+                          "set). Pick it as the drill set in Settings." % mat.name))
+    out = _merge(out)
+    if not any(lvl == "error" for lvl, _ in out):
+        out.append(("ok", "No errors found."))
+    return ERR.tag_all([(lvl, localize(msg, job.SheetUnits)) for lvl, msg in out])
+
+
+def _check_guides(j, guide_length):
+    out = []
+    try:
+        steps = JIG.guide_steps(j)
+    except Exception as ex:
+        return [("error", "%s: could not list its holes (%s)" % (j.Label, ex))]
+    bad, long_ones, peck = [], [], []
+    for s in steps:
+        if s.kind in ("CHAIN", "CLEAR"):
+            continue
+        try:
+            stt = guide_status(j, s)
+        except Exception:
+            stt = "ok"
+        if stt != "ok":
+            bad.append("N%02d %s" % (s.number, stt))
+        if s.kind in ("DRILL", "REAM"):
+            g = guide_length(j, s)
+            if g is None:
+                continue
+            need = g + s.depth + getattr(s, "tip_extra", 0.0)
+            if need > DR.reach(s.drill_d):
+                long_ones.append("N%02d (%s needs %.0f mm)" % (s.number, s.drill_name, need))
+            elif need > 0.95 * DR.flute(s.drill_d):
+                peck.append("N%02d" % s.number)
+    if bad:
+        out.append(("error", "%s: guide holes not right - %s. 'missing' = the jig doesn't reach that hole (try "
+                             "CoverDepth, JigStyle or another side); 'blocked' = plastic in the hole."
+                    % (j.Label, ", ".join(bad))))
+    elif steps:
+        out.append(("ok", "%s: all %d guide holes open." % (j.Label, len(steps))))
+    if long_ones:
+        out.append(("warn", "%s: deeper than an ordinary (jobber) drill reaches below the chuck - %s. Use a "
+                            "long-series (aircraft extension) drill, or lower GuideLength." % (j.Label, ", ".join(long_ones))))
+    if peck:
+        out.append(("ok", "%s: %s %s deeper than the drill's flutes - an ordinary drill still reaches, but pull it all "
+                          "the way out every 3-4 mm to clear the chips (they can't get out through the guide)."
+                    % (j.Label, ", ".join(peck), "goes" if len(peck) == 1 else "go")))
+    return out
+
+
+def _merge(out):
+    """The same advice from several objects ('measure your jigsaw') -> one line naming them all."""
+    merged, seen = [], {}
+    for lvl, m in out:
+        head, sep, body = m.partition(": ")
+        key = (lvl, body[:60]) if sep and len(body) > 40 else None
+        if key and key in seen:
+            i = seen[key]
+            ph, _, pb = merged[i][1].partition(": ")
+            merged[i] = (merged[i][0], "%s, %s: %s" % (ph, head, pb))
+            continue
+        if key:
+            seen[key] = len(merged)
+        merged.append((lvl, m))
+    return merged
+
+
+# ====================================================================== problem report
+
+def _job_summary(job):
+    lines = ["JOB %s" % job.Label]
+    m = job.Model
+    if m is not None:
+        bb = m.Shape.BoundBox
+        lines.append("  part: %s (%s) %.2f x %.2f x %.2f mm, %d faces, valid=%s" % (
+            m.Label, m.TypeId, bb.XLength, bb.YLength, bb.ZLength, len(m.Shape.Faces), m.Shape.isValid()))
+    st = job.Stock
+    if st is None:
+        lines.append("  stock: (job's Stock link is empty)")
+    else:
+        bb = st.Shape.BoundBox if not st.Shape.isNull() else None
+        lines.append("  stock: %s %s %s" % (st.StockType, ("%.2f x %.2f x %.2f" % (bb.XLength, bb.YLength, bb.ZLength))
+                                            if bb else "(no shape)", st.FitWarning))
+    for k in ("Material", "DrillSet", "DrillMatch", "SheetUnits"):
+        lines.append("  %s: %s" % (k, getattr(job, k, "")))
+    for o in tree.operations(job):
+        lines.append("  OP %s [%s] active=%s dir=%s tool=%s" % (o.Label, o.OpType, o.Active, o.Direction, o.ToolName))
+        lines += ["     | " + x for x in list(o.Program)[:12]] + ["     ! " + x for x in o.Warnings]
+    for j in tree.jigs(job):
+        bb = j.Shape.BoundBox if not j.Shape.isNull() else None
+        lines.append("  JIG %s family=%s style=%s/%s pieces=%d size=%s" % (
+            j.Label, j.Family, j.JigStyle, j.JigType, len(j.Shape.Solids) if bb else 0,
+            ("%.1f x %.1f x %.1f" % (bb.XLength, bb.YLength, bb.ZLength)) if bb else "none"))
+        lines += ["     | " + x for x in list(j.Program)[:12]] + ["     ! " + x for x in j.Warnings]
+        lines += ["     i " + x for x in list(j.Notes) + list(j.PegInfo)]
+    try:
+        lines.append("  CHECK:")
+        lines += ["     %s %s" % (lvl.upper(), msg) for lvl, msg in check_job(job)]
+    except Exception as ex:
+        lines.append("  CHECK failed: %s" % ex)
+    return lines
+
+
+LAST = {}        # job Name -> the last Check job result (for the job dashboard)
+
+
+def problem_report():
+    lines = ["Jig Maker %s problem report - %s" % (log.version(), datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
+             "FreeCAD %s | Python %s | %s %s" % (".".join(App.Version()[:3]), sys.version.split()[0],
+                                                 platform.system(), platform.release()),
+             "Settings: %s" % settings.get_all()]
+    try:
+        jobs = tree.jobs(App.ActiveDocument)
+        if not jobs:
+            lines.append("(no jig job in the active document)")
+        for job in jobs:
+            lines += _job_summary(job)
+    except Exception as ex:
+        lines.append("Could not summarise the job: %s" % ex)
+    errs = log.recent()
+    lines.append("RECENT ERRORS:" if errs else "No errors recorded.")
+    codes = []
+    for c in ERR.CODE_RE.findall("\n".join(lines + errs)):
+        if c not in codes:
+            codes.append(c)
+    lines.insert(3, "Error codes: %s" % (", ".join(codes) if codes else "none"))
+    return "\n".join(lines + errs)

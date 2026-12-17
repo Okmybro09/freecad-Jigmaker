@@ -1,0 +1,330 @@
+"""Saw cuts: which faces a hacksaw can cut along, from which side, in what order, and the fences."""
+import FreeCAD as App
+import Part
+
+from ..geom import base as G
+from ..geom import holes as H
+from . import guide as GD
+from ..geom.faces import face_frame, face_points, span, slab_hits, halfspace, side_name, describe_face, face_by_name, AXIS_DIRS
+
+
+def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
+    """Flat faces of the part, square to the cutting side (so a saw coming from that side
+    cuts along them), with waste in front of them: [(face_local, normal, depth)]."""
+    frame = G.setup_frame(direction, stock_shape)
+    S = G.xform(stock_shape, frame)
+    M = G.xform(H.fill_holes(model_shape), frame)
+    top = S.BoundBox.ZMax
+    out = []
+    for f in M.Faces:
+        if not isinstance(f.Surface, Part.Plane):
+            continue
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            c = f.valueAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+            n = G.unit(f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
+        except Exception:
+            continue
+        if abs(n.z) > 1e-6:
+            continue                     # not square to the cutting side
+        bb = f.BoundBox
+        if max(bb.XLength, bb.YLength) < min_len:
+            continue
+        probe = c + n * 0.5
+        if not S.isInside(probe, 1e-6, False) or M.isInside(probe, 1e-6, True):
+            continue                     # no waste in front of it (stock edge, or a hole wall)
+        # the face must be open to the top: nothing of the part above it
+        if M.isInside(App.Vector(probe.x, probe.y, min(bb.ZMax + 0.5, top - 0.1)), 1e-6, True):
+            continue
+        out.append((f, n, top - bb.ZMin))
+    return out, frame, S
+
+
+_PLAN_CACHE = {}
+
+
+def saw_plan(stock_shape, model_shape, names, prefer=None):
+    """Cached: the op's program, warnings and template all ask for the same plan."""
+    try:
+        key = (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
+               None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)))
+    except Exception:
+        return _saw_plan(stock_shape, model_shape, names, prefer)
+    got = _PLAN_CACHE.get(key)
+    if got is None:
+        got = _saw_plan(stock_shape, model_shape, names, prefer)
+        if len(_PLAN_CACHE) > 32:
+            _PLAN_CACHE.clear()
+        _PLAN_CACHE[key] = got
+    return list(got[0]), list(got[1])
+
+
+def _saw_plan(stock_shape, model_shape, names, prefer=None):
+    """For each selected flat face of the part: which side the saw comes from and how deep it cuts.
+    The saw runs in the face's plane, so it comes from a side square to the face's normal; of the
+    sides it can reach the face from without hitting the part, the one with the shortest cut wins
+    (prefer = the operation's own direction, used when it is one of those).
+    Returns ([(name, face, normal, D, depth)], warnings)."""
+    M = H.fill_holes(model_shape)
+    out, warnings = [], []
+    for name in names:
+        f = face_by_name(model_shape, name)
+        if f is None or not isinstance(f.Surface, Part.Plane):
+            warnings.append("%s is not a flat face of the part - a saw cut follows a flat face." % name)
+            continue
+        c, n = face_frame(f)
+        pts = [p + n * 0.4 for p in face_points(f)]
+        if not any(stock_shape.isInside(p, 1e-6, False) for p in pts):
+            warnings.append("%s has no stock in front of it - nothing to saw there." % name)
+            continue
+        cands = []
+        dirs = list(AXIS_DIRS)
+        for a in (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1)):
+            x = n.cross(a)
+            if x.Length > 1e-6:
+                x = G.unit(x)
+                dirs += [x, x * -1]
+        seen = []
+        for D in dirs:
+            if abs(D.dot(n)) > 1e-6 or any((D - e).Length < 1e-6 for e in seen):
+                continue
+            seen.append(D)
+            s_lo, s_hi = span(stock_shape, D)
+            f_lo, f_hi = span(f, D)
+            depth = s_hi - f_lo
+            # the blade runs in the face's plane, a hair into the waste, and sweeps its whole stroke
+            # across the cut from where it comes in (the stock's side) down to the bottom of the cut.
+            # That strip must be clear of the part: a channel closed at one end can't be sawn along
+            # its walls.  One thin slab and one boolean per side.
+            S = G.unit(n.cross(D))
+            s0, s1 = span(stock_shape, S)
+            hit = lambda d_: slab_hits(M, c + n * 0.3, n, D, S, d_ - c.dot(D), s_hi - c.dot(D) + 1.0,
+                                        s0 - c.dot(S) - 1.0, s1 - c.dot(S) + 1.0, 0.2)
+            blocked = hit(f_lo + 0.2)
+            stop = None
+            if blocked and f_hi - f_lo > 1.5:
+                # can the blade at least come in part of the way and stop at a line?  (a lip's
+                # underside that runs on as a channel's ceiling: saw to where the part starts)
+                lo, hi = f_lo + 0.2, f_hi - 0.3
+                if not hit(hi):
+                    for _ in range(9):
+                        mid = 0.5 * (lo + hi)
+                        if hit(mid):
+                            lo = mid
+                        else:
+                            hi = mid
+                    if f_hi - hi > 1.0:
+                        stop = hi
+            cands.append((blocked, depth, D, stop))
+        if not cands:
+            continue
+        # how much stock is there outside this face at all? A sliver isn't sawn - it's filed
+        try:
+            o_lo, o_hi = span(stock_shape, n)
+            thick = o_hi - c.dot(n)
+        except Exception:
+            thick = 99.0
+        if thick < 2.0:
+            warnings.append("%s: only %.1f mm of stock outside it - too thin to saw; file / sand it to the line."
+                            % (name, max(thick, 0.0)))
+            continue
+        open_ = [c_ for c_ in cands if not c_[0]]
+        if prefer is not None:
+            pf = [c_ for c_ in open_ if (c_[2] - prefer).Length < 1e-6]
+            if pf:
+                open_ = pf
+        if open_:
+            _, depth, D, _ = min(open_, key=lambda c_: c_[1])
+            # the operation's own side can't take the whole face but can saw most of it: add that cut
+            # as well (a wall beside a lip: two short cuts from the sides free the corners, one from
+            # the bottom up to the lip frees the middle)
+            if prefer is not None and (D - prefer).Length > 1e-6:
+                pc = [c_ for c_ in cands if (c_[2] - prefer).Length < 1e-6 and c_[0] and c_[3] is not None]
+                if pc:
+                    p_lo, p_hi = span(f, prefer)
+                    stop = pc[0][3]
+                    if (p_hi - stop) >= 0.3 * (p_hi - p_lo):
+                        out.append((name, f, n, D, depth))
+                        _, ps_hi = span(stock_shape, prefer)
+                        D, depth = prefer, ps_hi - stop
+                        warnings.append("%s takes two cuts: from the %s (%.1f mm deep), then from the %s up "
+                                        "to the scribed line (%.1f mm deep) - the part is in the way past it."
+                                        % (name, side_name(out[-1][3]), out[-1][4], side_name(D), depth))
+        else:
+            part_ = [c_ for c_ in cands if c_[3] is not None]
+            if not part_:
+                warnings.append("%s can't be sawn: from every side the blade (or its stroke) would cut into "
+                                "the part. Chain-drill it, or use a Dremel pocket / filing guide for that face."
+                                % name)
+                continue
+            # the side that saws the most of the face
+            _, _, D, stop = max(part_, key=lambda c_: span(f, c_[2])[1] - c_[3])
+            s_lo, s_hi = span(stock_shape, D)
+            depth = s_hi - stop
+            f_lo, f_hi = span(f, D)
+            warnings.append("%s: only part of it can be sawn - come in from the %s, saw %.1f mm deep and stop "
+                            "at the scribed line (past that the blade would hit the part). The other %.1f mm "
+                            "of that face is finished another way (file / Dremel / the next cut)."
+                            % (name, side_name(D), depth, stop - f_lo))
+        out.append((name, f, n, D, depth))
+    # two faces in one plane cut from the same side are one saw cut (the walls either side of a slot
+    # opening, sawn from the bottom)
+    uniq = []
+    for e in out:
+        c_, n_ = face_frame(e[1])
+        same = [u for u in uniq if (e[3] - u[3]).Length < 1e-6 and abs(abs(n_.dot(u[2])) - 1) < 1e-6
+                and abs((c_ - face_frame(u[1])[0]).dot(n_)) < 1e-3]
+        if same:
+            warnings.append("%s's cut from the %s is the same saw cut as %s's - one cut does both."
+                            % (e[0], side_name(e[3]), same[0][0]))
+            continue
+        uniq.append(e)
+    if prefer is not None:      # the operation's own side first: the same order as the fences
+        uniq.sort(key=lambda e: 0 if (e[3] - prefer).Length < 1e-6 else 1)
+    return uniq, warnings
+
+
+def _freed_by(chunk, M, planes):
+    """True if sawing along the given planes really frees this chunk: everywhere it touches the
+    part, it touches it on one of those planes. (Two saw cuts down the walls of a slot don't free
+    the slot - its floor still holds it.)"""
+    for f in chunk.Faces:
+        try:
+            c, n = face_frame(f)
+        except Exception:
+            continue
+        probe = c + n * 0.05                       # just outside the chunk, across this face
+        if not M.isInside(probe, 1e-6, True):
+            continue                                # stock surface or air: fine
+        on_cut = any(abs(abs(n.dot(pn)) - 1) < 1e-6 and abs((c - pc).dot(pn)) < 0.1 for pc, pn in planes)
+        if not on_cut:
+            return False
+    return True
+
+
+def saw_removal(stock_shape, model_shape, names, prefer=None):
+    """The metal the chosen saw cuts free. Every planned cut is a thin kerf, in the face's plane on
+    the waste side, from the side the blade comes in down to where the cut stops (a partial cut stops
+    at its line).  The waste (stock minus part) is split by those kerfs; a piece counts as removed
+    only if it no longer touches the part anywhere except along the cut faces (two cuts down a
+    slot's walls don't free the slot - its floor still holds it; two shallow cuts from either
+    side of a wall leave the middle joined)."""
+    plan, _ = saw_plan(stock_shape, model_shape, names, prefer=prefer)
+    if not plan:
+        return Part.Shape()
+    M = H.fill_holes(model_shape)
+    try:
+        waste = stock_shape.cut(M)
+    except Exception:
+        return Part.Shape()
+    kerfs, planes = [], []
+    for nm, f, n, D, depth in plan:
+        c, _n = face_frame(f)
+        S = G.unit(n.cross(D))
+        s0, s1 = span(stock_shape, S)
+        _, s_hi = span(stock_shape, D)
+        d0, d1 = s_hi - depth - 0.5, s_hi + 1.0
+        corners = [c + D * (d - c.dot(D)) + S * (u - c.dot(S)) for d, u in ((d0, s0 - 1), (d1, s0 - 1),
+                                                                             (d1, s1 + 1), (d0, s1 + 1))]
+        try:
+            kerfs.append(Part.Face(Part.makePolygon(corners + [corners[0]])).extrude(n * 0.06))
+        except Exception:
+            continue
+        planes.append((c, n))
+    if not kerfs:
+        return Part.Shape()
+    try:
+        cut = waste
+        for k in kerfs:
+            cut = cut.cut(k)
+    except Exception:
+        return Part.Shape()
+    chunks = [x for x in cut.Solids if x.Volume > 0.5 and _freed_by(x, M, planes)]
+    if not chunks:
+        return Part.Shape()
+    # the kerf itself is metal the blade turns to dust: give each freed chunk back the bits of kerf
+    # it borders, so it reaches right to the cut face (not 0.06 mm short of it)
+    slivers = []
+    for k in kerfs:
+        try:
+            for x in waste.common(k).Solids:
+                if x.Volume > 1e-6 and any(x.distToShape(c_)[0] < 1e-4 for c_ in chunks):
+                    slivers.append(x)
+        except Exception:
+            pass
+    if slivers:
+        try:
+            fused = chunks[0].fuse(chunks[1:] + slivers).removeSplitter()
+            if fused.Solids and fused.isValid():
+                chunks = list(fused.Solids)
+        except Exception:
+            pass
+    return chunks[0] if len(chunks) == 1 else Part.makeCompound(chunks)
+
+
+def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=None):
+    """A fence for each straight saw cut: a cap on the stock that stops at the cut line, so
+    the blade runs against its face. faces = names of faces chosen on the part (each cut from
+    its own side); none = every straight cut from `direction`.
+    Returns (shape, warnings, notes, names)."""
+    warnings, notes, names, solids = [], [], [], []
+    if faces:
+        plan, warnings = saw_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
+        cuts = [(D, nm, f, n, depth) for nm, f, n, D, depth in plan]
+        pref = G.unit(direction)
+        cuts.sort(key=lambda c_: 0 if (c_[0] - pref).Length < 1e-6 else 1)   # the op's own side first
+    else:
+        loc, frame, S = saw_faces(stock_shape, model_shape, direction)
+        inv = frame.inverse()
+        cuts = []
+        for f, n, depth in loc:
+            fg = G.xform(f, inv)
+            cuts.append((G.unit(direction), "", fg, G.unit(inv.Rotation.multVec(n)), depth))
+    if not cuts:
+        return Part.Shape(), warnings + ["No straight cuts from this side - a saw cut follows a flat face of "
+                                         "the part that runs straight down from this side. Select the faces to "
+                                         "cut along (e.g. the wall and floor of a step)."], notes, names
+    q = dict(p, GuideStyle="Bosses", MinStickout=0.0, TopThickness=max(p.get("TemplateThickness", 6.0), 12.0),
+             CoverDepth=p.get("CoverDepth") or 6.0, JigStyle="Cap", Pegs=[])
+    caps = {}
+    y_off = 0.0
+    big = 4 * (stock_shape.BoundBox.DiagonalLength + 100)
+    for k, (D, nm, f, n, depth) in enumerate(cuts):
+        key = "%.4f,%.4f,%.4f" % (D.x, D.y, D.z)
+        if key not in caps:
+            cap, pieces, w = GD.build_one(stock_shape, [], D, q)
+            warnings += [x for x in w if not x.startswith("INFO: ") and "rock" not in x]
+            caps[key] = cap
+        cap = caps[key]
+        c, _ = face_frame(f)
+        o = c + n * allowance                        # fence face: in the waste by the allowance
+        try:
+            fence = cap.cut(halfspace(o, n, big))
+            fence = max(fence.Solids, key=lambda x: x.Volume) if fence.Solids else fence
+        except Exception as ex:
+            warnings.append("Saw fence %d could not be made: %s" % (k + 1, ex))
+            continue
+        if fence.isNull() or fence.Volume < 1.0:
+            warnings.append("Saw fence %d came out empty - the cap doesn't reach the cut line." % (k + 1))
+            continue
+        if solids:                                     # lay the fences out side by side
+            y_off += solids[-1].BoundBox.YLength + 15.0
+            fence.translate(App.Vector(0, -y_off, 0))
+        solids.append(fence)
+        names.append("cut%d" % (k + 1))
+        side = side_name(D)
+        what = (" - along " + describe_face(model_shape, nm)) if nm else ""
+        _, s_hi_ = span(stock_shape, D)
+        end = s_hi_ - depth                            # where this cut stops, along D
+        met = [i + 1 for i, (Dp, _, fp, np_, _) in enumerate(cuts[:k])
+               if abs(abs(np_.dot(D)) - 1) < 1e-6 and abs(end - face_frame(fp)[0].dot(D)) < 1.0]
+        stop = ("until you meet cut %d" % met[-1]) if met else ("%.1f mm deep, to the line" % depth)
+        notes.append("cut %d%s: clamp fence %d on the stock (from the %s), hold the blade flat against its "
+                     "face and saw %s (about %.1f mm); %.1f mm is left to file"
+                     % (k + 1, what, k + 1, side, stop, depth, allowance))
+    if not solids:
+        return Part.Shape(), warnings + ["Could not make any saw fences."], notes, names
+    if len(solids) > 1:
+        notes.insert(0, "%d saw fences (one per cut), shown side by side - make the cuts in this order"
+                     % len(solids))
+    return Part.makeCompound(solids), warnings, notes, names

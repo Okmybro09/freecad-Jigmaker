@@ -1,0 +1,276 @@
+"""Error codes: a short, copyable code for every problem Jig Maker reports.
+
+    JM-E1xx  errors in the job or the stock          JM-W3xx  operation warnings
+    JM-E12x  a jig can't be printed                  JM-W4xx  jig warnings
+    JM-W2xx  job warnings (Check job)                JM-U5xx  a button needs something first
+    JM-Xnnnn an unexpected crash - the 4 hex digits say where it happened, so the same bug always has the
+             same code
+
+Problems are coded by matching their text against CATALOG (first match wins, so specific entries come before
+general ones). Nothing that's merely 'ok' or a tip gets a code.
+"""
+import re
+import traceback
+import zlib
+
+CODE_RE = re.compile(r"\bJM-(?:[EWU]\d{3}|X[0-9A-F]{4})\b")
+
+
+class Entry(object):
+    def __init__(self, code, title, fix, pattern=None):
+        self.code, self.title, self.fix = code, title, fix
+        self.rx = re.compile(pattern, re.I) if pattern else None
+
+    @property
+    def level(self):
+        return {"E": "error", "W": "warn", "U": "error", "X": "error"}[self.code[3]]
+
+
+E = Entry
+CATALOG = [
+    # ---------------------------------------------------------------- job and stock
+    E("JM-E101", "The job points at a feature, not the Body",
+      "Save and reopen the file (Jig Maker relinks it to the Body), or make a new job from the Body.",
+      r"The job is linked to .*, a feature inside"),
+    E("JM-E102", "The stock has no shape",
+      "Double-click Stock, choose a stock type and size, then recompute (Ctrl+R).",
+      r"The stock has no shape"),
+    E("JM-E104", "The part sticks out of the stock",
+      "Choose bigger stock, or check the part sits where you expect (Stock > Alignment / FlushCorner).",
+      r"part sticks out of the stock"),
+    E("JM-E105", "No catalog size is big enough",
+      "Pick another profile or catalog, or use Custom shape / Bounding box for the stock.",
+      r"No \w+ .* is big enough for this part"),
+    E("JM-E106", "Existing-solid stock has no solid picked",
+      "Double-click Stock and pick the solid to use in Source.",
+      r"Pick the solid to use in Source"),
+    E("JM-E107", "Rework stock with no existing holes ticked",
+      "Double-click Stock and tick the holes your part already has.",
+      r"Tick the holes your part already has"),
+    E("JM-E103", "The stock doesn't suit the part",
+      "Read the rest of the message, then double-click Stock to change it.",
+      r"^Stock: "),
+    E("JM-E108", "No jigs yet",
+      "Click Generate jigs.",
+      r"No jigs - click Generate jigs"),
+    E("JM-E109", "The stock is the finished part, so there's nothing to cut away",
+      "Double-click Stock and choose the bar / plate you start from, or Bounding box.",
+      r"stock is (set to )?the finished part itself"),
+    E("JM-E110", "A jig has no shape",
+      "Recompute (Ctrl+R) and read the jig's Warnings; often a setting (CoverDepth, JigStyle, side) needs changing.",
+      r" has no shape: "),
+    E("JM-E111", "A jig solid is broken",
+      "Regenerate the jig. If it stays broken, send a problem report (Jig Maker > Copy problem report).",
+      r"jig solid is broken"),
+    E("JM-E112", "Guide holes are missing or blocked",
+      "'missing': the jig doesn't reach that hole - try CoverDepth, JigStyle or another side. 'blocked': plastic "
+      "in the hole - send a problem report.",
+      r"guide holes not right"),
+    E("JM-E113", "Couldn't list a jig's holes",
+      "Recompute (Ctrl+R). If it keeps happening, send a problem report.",
+      r"could not list its holes"),
+    E("JM-E114", "A recompute failed",
+      "Recompute again (Ctrl+R). If it keeps failing, send a problem report - the crash code is in the message.",
+      r"Recompute failed"),
+    # ---------------------------------------------------------------- printing
+    E("JM-E120", "A printed piece isn't a valid solid",
+      "Regenerate the jig; if it stays, send a problem report.", r"isn't a valid solid"),
+    E("JM-E121", "A printed piece's surface isn't closed",
+      "Regenerate the jig; if it stays, send a problem report.", r"surface isn't closed"),
+    E("JM-E122", "A piece doesn't fit the printer bed",
+      "Turn on Split for bed on the jig, or set your real bed size in Settings.", r"doesn't fit the .* bed"),
+    E("JM-E123", "A piece is taller than the printer",
+      "Set your printer's height in Settings, or lower GuideLength / CoverDepth.", r"more than the printer's"),
+    E("JM-E124", "A piece has nothing flat on the bed",
+      "Send a problem report - every jig should print without supports.", r"nothing flat sits on the bed"),
+    E("JM-W125", "A piece needs supports",
+      "Print it with supports for now, and send a problem report.", r"needs supports under"),
+    E("JM-W126", "Horizontal holes will sag a little",
+      "Check the fit after printing; clean the top of the hole with a round file.", r"will sag a little"),
+    E("JM-W127", "Walls thinner than the printer can do well",
+      "Raise Walls / clearance settings on the jig, or check your nozzle size.", r"thinner than .* print weak"),
+    E("JM-W128", "Couldn't check the jigs are printable",
+      "Recompute and run Check job again; send a problem report if it repeats.",
+      r"Could not check the jigs are printable"),
+    # ---------------------------------------------------------------- job warnings
+    E("JM-W201", "Broken links were repaired",
+      "Recompute (Ctrl+R) before trusting the jigs.", r"Repaired broken links"),
+    E("JM-W202", "No operations yet",
+      "Press Add suggested operations or use the operation toolbars.", r"No operations yet"),
+    E("JM-W203", "A hole isn't drilled by any operation",
+      "Add a Drill operation from that side, or tick the hole in an existing one.", r"^Not programmed: "),
+    E("JM-W204", "Material is left that no operation cuts",
+      "Add the operation the message suggests (saw cut, filing guide, Dremel pocket...).",
+      r"isn't cut by any operation"),
+    E("JM-W205", "A hole is deeper than a jobber drill reaches",
+      "Use a long-series (aircraft extension) drill, or lower the jig's GuideLength.",
+      r"deeper than an ordinary \(jobber\) drill"),
+    E("JM-W206", "A jig prints as tiles",
+      "Fine if your bed really is that size; otherwise fix the bed size in Settings.",
+      r"printer bed, so it prints as tiles"),
+    E("JM-W207", "A tool's straightedge offset isn't measured",
+      "Measure from the blade / wheel to the edge of the shoe or guard and enter it in Tool library.",
+      r"straightedge offset"),
+    # ---------------------------------------------------------------- operation warnings
+    E("JM-W301", "The operation has no tool",
+      "Double-click the operation and choose a tool (or add one in Tool library).",
+      r"Choose a .* from your tool library"),
+    E("JM-W302", "The stock isn't chosen",
+      "Double-click Stock and choose the bar / plate you start from (or Bounding box).", r"Choose stock: the bar"),
+    E("JM-W303", "A picked face isn't flat",
+      "Pick flat faces (a floor or a wall), not curved ones.", r"is not a flat face of the part"),
+    E("JM-W304", "A picked face doesn't face the operation's side",
+      "Pick a face you can see from the operation's Direction, or change Direction.",
+      r"doesn't face the Direction side"),
+    E("JM-W305", "Nothing to cut at a picked face",
+      "That face already sits at the outside of the stock - remove it from the operation.",
+      r"has no stock (above|in front of) it"),
+    E("JM-W306", "A cut can't be sawn",
+      "Use a Dremel pocket or filing guide for that one, or saw from another side.", r"can't be sawn"),
+    E("JM-W307", "Too little stock outside a cut to saw",
+      "File / sand down to the line instead.", r"too thin to saw"),
+    E("JM-W308", "The cutter won't cut this material",
+      "Choose a carbide cutter in the operation (or set the right Material on the job).",
+      r"won't cut .* carbide"),
+    E("JM-W309", "No room for the cut-off saw",
+      "Add length to the stock (Stock > LengthAllowance) or file the end to length.",
+      r"too little for a saw cut"),
+    E("JM-W310", "Nothing to cut off",
+      "The stock is already the part's length - delete the Cut-off operation.", r"nothing to cut off"),
+    E("JM-W311", "A round end has no pivot hole",
+      "Drill a temporary pivot hole, or round that end with a filing guide.",
+      r"has no hole at its centre to pivot"),
+    E("JM-W312", "A blank template needs sheet stock",
+      "Set the stock to a sheet / plate you cut the blank from.", r"A blank template is for stock you cut"),
+    E("JM-W313", "A flat needs a narrow file",
+      "Use a needle file for that flat.", r"very narrow file"),
+    E("JM-W314", "The stock will rock on the drill press table",
+      "Use the Sleeve or Clamshell jig style (they have a flat base).", r"no flat underside here"),
+    E("JM-W315", "Only part of a cut can be sawn",
+      "Saw the depth the message gives and stop at the scribed line; file / Dremel the rest.",
+      r"only part of it can be sawn"),
+    E("JM-W316", "A cut takes two saw cuts",
+      "Saw from both sides as the message says, meeting in the middle.", r"takes two cuts"),
+    E("JM-W317", "Two picked faces are the same saw cut",
+      "Nothing to do - one cut does both. You can remove one of the faces.", r"is the same saw cut as"),
+    E("JM-W318", "A picked wall runs out to the edge of the stock",
+      "Pick the floor of the pocket or step instead (or use a Saw cut for an open-ended one).",
+      r"is a wall of an opening that runs out to the edge"),
+    E("JM-W319", "The operation's preview failed",
+      "Recompute (Ctrl+R). The jigs may still be right; send a problem report if it repeats.", r"Preview failed"),
+    E("JM-W320", "A template couldn't be opened up",
+      "Recompute; if it repeats, send a problem report.", r"Could not open the template"),
+    E("JM-W321", "No drill in your set is close enough - the hole comes out undersize",
+      "Buy the drill size the message names and add it in Settings > My drills (or Drill set), or file the hole out.",
+      r"under size, the closest drill in your set"),
+    E("JM-W322", "No drill in your set is close enough - the hole comes out oversize",
+      "Fine for clearance holes. If the fit matters, buy the size the message names and add it in Settings.",
+      r"over size, the closest drill in your set"),
+    # ---------------------------------------------------------------- jig warnings
+    E("JM-W401", "A hole is outside the jig",
+      "Raise CoverDepth, change JigStyle, or drill it from another side.", r"is outside the jig body"),
+    E("JM-W402", "Guide holes too close together",
+      "Leave AutoSplit on (the holes go on jigs A / B), use BushingOD, or split the holes over two operations.",
+      r"of plastic between the guide holes"),
+    E("JM-W403", "A tile joint crosses a guide hole",
+      "Change the bed size, or move / split the jig differently.", r"tile joint crosses a hole"),
+    E("JM-W404", "Labels weren't engraved",
+      "Install a TrueType font (e.g. DejaVu Sans), or untick the label options.",
+      r"Labels skipped|Engraving failed|No font found"),
+    E("JM-W405", "A locating peg isn't under the jig",
+      "Fine if another peg locates it; otherwise drill that hole earlier or pick other pegs.",
+      r"is not under the (jig|template) - skipped"),
+    E("JM-W406", "No locating pegs",
+      "Put the Drill operation before this one so its holes become pegs, or locate by the edges.",
+      r"No locating pegs"),
+    E("JM-W407", "A saw fence couldn't be made",
+      "Raise CoverDepth, or saw that cut with a straightedge instead.",
+      r"Saw fence \d+ (came out empty|could not be made)"),
+    E("JM-W408", "A sleeve used the stock shape",
+      "Usually fine. Check the sleeve slides onto your stock before drilling.",
+      r"Could not read the stock's cross-section"),
+    E("JM-W409", "A clamp tab was skipped",
+      "Clamp the jig directly instead.", r"Clamp tab skipped"),
+    # ---------------------------------------------------------------- buttons
+    E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
+      r"Select a jig job in the tree"),
+    E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",
+      r"Select the finished part"),
+    E("JM-U503", "The SVG couldn't be read", "Save it again as plain SVG and try again.", r"Could not read the SVG"),
+    E("JM-U504", "Nothing usable in the SVG",
+      "The drawing needs closed shapes: an outline and circles / shapes for holes.", r"Nothing usable in the SVG"),
+    E("JM-U505", "No operation selected", "Select an operation in the tree first.",
+      r"Select an operation in the tree"),
+    E("JM-U506", "No jigs to show", "Add operations and click Generate jigs.", r"No jigs yet"),
+    # ---------------------------------------------------------------- fallbacks
+    E("JM-E900", "Other error", "Read the message; if it isn't clear, send a problem report."),
+    E("JM-W900", "Other warning", "Read the message; if it isn't clear, send a problem report."),
+    E("JM-X0000", "Unexpected crash",
+      "Something inside Jig Maker failed. Copy the report (it names the code) and send it - the code says where."),
+]
+del E
+BY_CODE = {e.code: e for e in CATALOG}
+
+
+def classify(text, level="error"):
+    """The code for a problem message (falls back to JM-E900 / JM-W900)."""
+    found = CODE_RE.search(text or "")
+    if found:
+        return found.group(0)
+    body = text or ""
+    for e in CATALOG:
+        if e.rx is not None and (e.rx.search(body) or e.rx.search(body.split(": ", 1)[-1])):
+            return e.code
+    return "JM-W900" if level == "warn" else "JM-E900"
+
+
+def tag(text, level="error"):
+    """'JM-E102 The stock has no shape...' - leaves an already-coded message alone."""
+    if CODE_RE.search(text or ""):
+        return text
+    return "%s %s" % (classify(text, level), text)
+
+
+def tag_all(messages):
+    """[(level, text)] -> problems ('error' / 'warn') get codes; 'ok' lines stay as they are."""
+    return [(lvl, tag(m, lvl) if lvl in ("error", "warn") else m) for lvl, m in messages]
+
+
+def crash_code(exc=None, tb=None):
+    """JM-X plus 4 hex digits from the exception type and the innermost Jig Maker function it went through -
+    the same bug gives the same code on every computer."""
+    tb = tb if tb is not None else (exc.__traceback__ if exc is not None else None)
+    where = ""
+    for fr in traceback.extract_tb(tb) if tb is not None else []:
+        f = fr.filename.replace("\\", "/")
+        if "/jigmaker/" in f:
+            where = "%s:%s" % (f.split("/jigmaker/")[-1], fr.name)
+    key = "%s|%s" % (type(exc).__name__ if exc is not None else "?", where)
+    return "JM-X%04X" % (zlib.crc32(key.encode("utf-8")) & 0xFFFF)
+
+
+def lookup(code):
+    """Entry for a code ('jm-e102', 'E102' and 'JM-X1A2B' all work); None if unknown."""
+    c = (code or "").strip().upper()
+    if c and not c.startswith("JM-"):
+        c = "JM-" + c
+    if c in BY_CODE:
+        return BY_CODE[c]
+    if re.match(r"^JM-X[0-9A-F]{4}$", c):
+        return BY_CODE["JM-X0000"]
+    return None
+
+
+def explain(code):
+    e = lookup(code)
+    if e is None:
+        return "%s: not a Jig Maker error code." % code
+    head = code.strip().upper() if e.code == "JM-X0000" else e.code
+    return "%s - %s\nWhat to do: %s" % (head, e.title, e.fix)
+
+
+def reference_markdown():
+    rows = ["| Code | Problem | What to do |", "|---|---|---|"]
+    rows += ["| `%s` | %s | %s |" % (e.code if e.code != "JM-X0000" else "JM-Xnnnn", e.title, e.fix)
+             for e in CATALOG]
+    return "\n".join(rows)

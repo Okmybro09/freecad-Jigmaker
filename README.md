@@ -1,0 +1,310 @@
+# Jig Maker: a FreeCAD workbench
+
+**Make "milled" metal parts with a 3D printer, a drill press and hand tools.**
+
+Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick the stock, and program it with **the tools you own**. Instead of G-code, the post processor gives you **printed jigs and templates** plus a setup sheet that walks you through the job.
+
+| CAM workbench | Jig Maker |
+|---|---|
+| Job: model + stock | **Jig job**: your part + your stock (bar, plate or tube; your own shape; or the part you're modifying) |
+| ToolBit library | **Tool library**: your drill set, taps, reamers, countersinks, centre punch, Dremel bits and bushings, saws, files, sander, grinder and jigsaw |
+| Operations | **Operations**: Drill, Chain drill, Tap, Ream, Countersink, Counterbore, Punch template, Cut-off, Saw cut, Dremel profile, Dremel pocket, Straightedge cut, Filing guide, Sander radius |
+| Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
+| Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
+
+## What's new in 1.3
+
+* **Panels built like FreeCAD's own.** Every panel (operation, jig, stock, job dashboard) is now made of FreeCAD's
+  task boxes - the title bars with an icon that you can fold, the same as the CAM and Part Design panels - and
+  follows your FreeCAD theme. Lengths and angles use FreeCAD's unit-aware number boxes (your unit preference,
+  expressions like `=6.35*2`). The panels have FreeCAD's **OK / Apply / Cancel** buttons: Apply updates the 3D
+  view without closing (it replaces the old Preview button).
+* **Pictures in the setup sheet.** The finished part at the top, and each jig shown on the stock as it is at that
+  step (saw fences on their own). Drawn by Jig Maker itself, so nothing extra to install.
+* **"Read before you print" box** at the top of the setup sheet, listing every operation and jig warning with
+  its error code (e.g. a drill that comes out undersize).
+* **Fit coupon result** (Jig Maker menu and the dashboard): after printing the fit-test coupon, pick the row your
+  drills fit and how the bar fit the square pocket - Jig Maker sets the guide hole oversize and clearance for
+  your printer, and can update the current job's jigs.
+* **Simulate one operation at a time:** the &#9664; / &#9654; buttons (dashboard and toolbar) show the stock after
+  each operation in order, with that operation's cut shown.
+* **Click a face again to remove it** from an operation; clicking a ticked hole again unticks it.
+* **The stock panel only shows settings that apply:** Angle corner only for angle stock, Turn the bar not for
+  round stock, In the corner only when the part sits flush, custom sizes only for that shape.
+* Fixed for Qt 6 (FreeCAD 1.1): the panels' button rows.
+
+## What's new in 1.2.1
+
+* **Clicks go through the stock to the part.** The see-through stock box no longer catches clicks in the 3D view,
+  so you can pick the part's faces and holes with the stock shown. Open the stock from the tree (double-click
+  Stock) or from the job dashboard's **Change stock** button. While an operation or jig panel is picking, the
+  jigs, operation previews and simulation let clicks through too (put back when the panel closes).
+* **Drill-size warning (`JM-W321` / `JM-W322`).** When no drill in your set is within 0.2 mm under (or 0.3 mm
+  over) a hole's size, the operation warns and names the metric and inch drill to buy - e.g. a Ø3.46 hole with
+  only a 3 mm drill: "get a 3.5 mm or #29 (3.45 mm) drill".
+
+## What's new in 1.2: easier to use
+
+* **Job dashboard.** Double-click the job in the tree: it lists the six steps (part, stock, operations, jigs,
+  check, print & shop sheet), ticks off what's done, says **what's next**, and has a button for each step. It
+  notices when the jigs are **out of date** because you changed the operations. It only opens when you
+  double-click the job, never by itself.
+* **Plain-English settings.** "Guide hole oversize 0.10 mm" instead of "HoleCompensation 0.100". Every number
+  shows its unit, and settings where 0 means automatic say **Auto** / **None** instead of 0.000. Hover any setting
+  for the full explanation.
+* **A much shorter jig panel.** It shows only the sections that apply to this jig (Sleeve or Clamshell settings
+  only for that style, Template only for templates). Rarely changed settings (pegs, shape details, labels) are
+  folded away; click a heading to open one.
+* **A status card at the top of every panel**: what you'll get (holes, pieces, grams of filament, cut list), its
+  problems with their error codes, or a green "No problems". An operation's full program is on hover.
+* **Warning badges in the tree.** An operation, jig or stock with a problem gets a small &#9888; on its icon.
+* **"Next:" hints in the status bar** after each step (no pop-ups).
+* Four jig settings that were only in the property editor (bushing press fit, clamp tab slot, guide-wall
+  warning, clamshell display gap) are now in the panel too.
+
+## What's new in 1.1: copyable error codes
+
+* **Every problem has a short code** like `JM-E102` (the stock has no shape) or `JM-W203` (a hole no operation
+  drills). The codes are shown in **Check job**, in every error box, in the Report view and in the problem report.
+* **Copy it in one click.** Check job has **Copy problems**; error boxes have **Copy code** (just the code and the
+  message) and **Copy report** (everything needed to fix it). The text in them can be selected too.
+* **Click a code in Check job** to see what it means and what to do.
+* **Jig Maker → Error codes** lists every code. Type or paste a code - or a whole message - to find it. If a code
+  is on the clipboard when you open it, it's looked up straight away.
+* **Crashes get a code too:** `JM-X` plus 4 characters that say where in Jig Maker it failed. The same bug
+  gives the same code on every computer, so "I got JM-X3F2A in Generate jigs" is enough to find it.
+
+## What's new in 1.0: rewritten from scratch
+
+The whole workbench was rewritten for cleaner, more reliable code. Everything 0.22 could do, 1.0 does the
+same way (same buttons, same jigs, same shop steps), on a new layered design (see `ARCHITECTURE.md`):
+
+* **One class per operation.** Each operation (Drill, Tap, Saw cut, Filing guide...) declares its tool kinds,
+  settings, the holes or faces it works on and the jig it makes, in one place. Jigs come only from operations.
+* **Jig builders are pure functions** (stock + steps -> shape, warnings, notes), so every jig type is built and
+  checked the same way, and they can be tested without a FreeCAD document.
+* **Shop knowledge in one place:** drill sets, speeds, materials, units, tool library and the stock catalog.
+* **Fixes found while rewriting:**
+  * Simulate / Check job count a hole as done when another cut already opens it up (a slot end that is
+    chain-drilled and filed), instead of reporting it "not programmed".
+  * Clicking faces in the 3D view never drops a pick when FreeCAD only passes the face's name.
+  * Cancel in an operation / jig / stock panel always puts the old values back.
+* **Tested:** 33 complete parts from New jig job to STLs and setup sheet, a robustness sweep of all of them in
+  mm and inch (0 issues), and unit and panel tests.
+* **Not compatible with 0.x files:** jobs saved with 0.x don't open in 1.0 (new object types). Make a new jig job.
+* Still no drill-press turning, and still nothing pops up on start.
+
+## Install
+
+1. Unzip so the `JigMaker` folder sits in your FreeCAD **Mod** folder:
+   * Windows: `%APPDATA%\FreeCAD\Mod\` (FreeCAD 1.0: `%APPDATA%\FreeCAD\v1-0\Mod\`)
+   * Linux: `~/.local/share/FreeCAD/Mod/` (1.0: `~/.local/share/FreeCAD/v1-0/Mod/`)
+   * macOS: `~/Library/Application Support/FreeCAD/Mod/` (1.0: `.../FreeCAD/v1-0/Mod/`)
+   * Not sure? Run `App.getUserAppDataDir()` in FreeCAD's Python console. The Mod folder is in there.
+2. Restart FreeCAD and pick **Jig Maker**. Nothing opens by itself; the Getting started guide is in the Jig Maker menu.
+
+**Upgrading from 0.x:** delete the old `JigMaker` folder first. Jobs saved with 0.x don't open in 1.0 - make a new jig job from the same part (it takes a minute: New jig job -> stock -> Add suggested operations).
+
+## Workflow
+
+1. **Once:** set up **Settings** (your drill set, drill press speeds, units) and the **Tool library** (taps, reamers, Dremel bits and bushings, saws...). For a grinder or jigsaw, measure the **straightedge offset**: the distance from the wheel or blade to the edge of the guard or shoe that rides the straightedge.
+2. **Part:** design it in Part Design. For flat plates you can use **Plate from SVG** instead.
+3. **New jig job:** select the part and click. This only sets up the job (part + stock). Nothing is programmed and no jigs are made until you add operations and click **Generate jigs**. For a simple part, **Auto-program** adds a **Drill** operation for every hole, one per side.
+4. **Choose stock:**
+   * *Standard stock*: inch or metric catalog sizes, auto-sized, with a cut list
+   * *Custom shape*: block, round, tube, angle or channel, by dimensions
+   * *Part – some holes already made*: when you're modifying a part you already have
+   * *Existing solid*, *Part (holes filled)*, or an oversize *Bounding box*
+5. **Program it:** add operations from the **Drill press** and **Hand tool** toolbars. Select a flat face first to work from that side, or select holes to do just those. Each operation has a tool, a side and features, just like a CAM operation. Order matters: holes drilled by an earlier operation become **locating pegs** for later templates.
+6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, pegs, labels, clamp tabs, jig style.
+7. **Simulate**, then **Post process**. Print, follow the sheet, and tick off each step.
+
+## Operations
+
+| Toolbar | Operation | Tool | Makes |
+|---|---|---|---|
+| Drill press | **Drill** | your drill set (auto-matched) or one chosen drill | drill guide |
+| | **Chain drill** | drill | a row of holes along outlines and windows, plus a grid in pockets; or, with faces picked, a grid that roughs out just that pocket / step / slot from its open side. Split into jigs A and B |
+| | **Tap** | a tap you choose (one per thread) | tap drills in the drill guide, then a **tap guide** that keeps the tap square |
+| | **Ream** | a reamer you choose | undersize drill, then a **reamer guide** |
+| | **Countersink** / **Counterbore** | countersink / counterbore cutter | guide plus **depth stop**, so they all come out the same |
+| | **Punch template** | centre punch | thin template to punch every hole, then drill freehand on the press (quick one-offs) |
+| Hand tools | **Cut-off** | hacksaw / jeweller's saw | sleeve with an end stop and **saw slots** at the part's ends |
+| | **Dremel profile** | Dremel or trim-router bit with guide bushing or bearing | **template** shaped like the outline, grown by the bushing offset, pegged into earlier holes |
+| | **Dremel pocket** | the same | cap with an **opening** for everything below the top of the stock: pockets, windows, and **open steps / rebates** (open sides run off the edge) |
+| | **Saw cut** | hacksaw / jeweller's saw | a **fence** for every flat face that runs straight down from that side; the blade runs flat against it. A step usually needs two: one from the top and one from the side. A cut the part blocks part-way stops at a scribed line; one the hacksaw's stroke can't reach is reported |
+| | **Straightedge cut** | angle grinder / jigsaw | template that sets a **steel straightedge** at the tool's offset. The template comes off before you cut; plastic never goes near the wheel |
+| | **Filing guide** | file | template with slots for **steel strips** on the finish line: file until you hit steel. With a **floor face** picked (a flat, keyway or step open at both ends): a **cradle with two hardened pins** at the floor's height |
+| | **Sander radius** | disc sander | **pivot plate + setting gauge** for perfect round ends around a hole |
+
+Tap and Ream need a tool chosen. Hole size alone can't tell an M6 tap-drill hole (5.0 mm) from a 5 mm clearance hole, so you pick the tap and *Auto* finds the holes for it.
+
+## Steps, shoulders and rebates: pick the faces, then saw
+
+Example: an L-shaped block made from flat bar, with holes on the step.
+
+1. **New jig job**, then **Choose stock**: *Standard stock → Flat bar* (it picks the smallest size that fits), plus some extra length to cut off.
+2. In the 3D view, **Ctrl+click the step's wall and its floor**, then click **Saw cut**. Each chosen face gets its own printed fence, and each cut comes from the side with the shortest cut: down the wall from the top, then in along the floor from the end. You can change the faces later in the operation panel: *Use faces selected in 3D*, *Clear*, *Show*.
+3. **Drill**: the drill jig is made for the bar **with the step already sawn off**. It's a cap that sits down on the step, so the guides start at the step's floor.
+4. **Cut-off**: a sleeve with saw slots at each end of the part.
+5. **Generate jigs** → **Post process**. The setup sheet lists the jigs in the order you use them.
+
+**Order matters.** Every operation works on the stock as the operations before it left it (CAM calls this *in-process stock*). Use **Move operation up / down** on the Program toolbar to change the order, and the jigs are remade to match.
+
+Two other ways to cut a step:
+* **Saw cut with no faces chosen** makes a fence for every flat face that runs straight down from its Direction. On its own it doesn't count as removing the step, so later jigs still see the full bar.
+* **Dremel pocket from the top**: the template's opening runs off the open side.
+
+Try *Samples → stepped block*.
+
+## Jig sets
+
+When a part needs more than one jig, Jig Maker makes a **set**, numbered in the order you use them:
+* **One jig per side and per kind of guide.** For example: J1 drill guide (top), J2 tap guide (top), J3 drill guide (front), J4 Dremel template.
+* **Crowded holes are shared over jigs A, B, C…** If two guide holes would leave less than *MinGuideWall* of plastic between them, they go on different jigs (J2A, J2B), so every jig stays strong. Untick *AutoSplit* on a jig to keep them together.
+* **Jigs bigger than your printer bed are split into tiles.** Set the bed size in Settings. The cuts go between guide holes, never through one, and the tiles join with printed pegs and sockets. Glue them with CA or bolt them to a flat board.
+* **Labels and colours.** Every jig is engraved with its number (J1, J2A…) and every tile with its piece number (1/3, 2/3…), and each jig gets its own colour on screen.
+* **Jig set table.** The setup sheet starts with it: each jig, what it's for, its files, filament, and a "printed" tick box.
+
+Try *Samples → big plate (jig set)*: 300 × 160 mm with two crowded holes.
+
+## Jig settings (double-click a jig)
+
+Jig style (Auto / Cap / Sleeve / Clamshell), guide style (thick plate that prints flat with no supports, or bosses), clearance and hole compensation, walls, cover depth, steel drill bushings, **locating pegs** (printed or loose pins, into existing holes or holes from earlier operations), clamp tabs, datum notch, engraved drill sizes and jig number, template thickness, and the clamshell's alignment pegs.
+
+## Setup sheet
+
+* **Program:** every operation in order, with its tool and which jig to use
+* **Drills needed:** with rpm for your material, rounded to your drill press speeds
+* **For each jig:**
+  * how to load it
+  * a drill chart with numbered holes
+  * the steps, with tick boxes
+  * pegs to seat
+  * depth-stop settings
+  * how to use templates
+* Cut list, fit-test coupon reminder, and inch or mm units throughout
+
+## Plate jigs from an SVG
+
+Click **Plate from SVG**:
+* the biggest closed shape becomes the outline
+* circles become holes (including circles saved as paths, and CAD polylines)
+* other closed shapes become cut-outs: add a Chain drill operation for them (the job's Notes say how many there are)
+
+Units come from the file, and there's a Scale box for drawings that come out the wrong size. The plate stays linked to the SVG. Try *Samples → plate from SVG*.
+
+## Printed extras
+
+* **Depth stops:** for every blind hole, countersink and counterbore, a collar plus a setting gauge.
+* **Fit-test coupon:** one guide hole per drill plus a clearance pocket. Print it first.
+
+## When something goes wrong
+
+* **Check job** (on the Program toolbar) looks the whole job over:
+  * every guide hole is open and actually has a guide around it
+  * holes nothing drills
+  * tools still to set up (e.g. a grinder offset)
+  * whether the stock fits
+  * jigs split for your printer bed
+
+  It runs by itself after *Generate jigs*.
+* **Errors don't fail silently.** If a button fails, you get a message with its **error code** and **Copy code** / **Copy report** buttons, and the error is saved to `<FreeCAD user data>/JigMaker/last_errors.txt`. Every problem Check job finds has a code too - see [Error codes](#error-codes) or **Jig Maker → Error codes**.
+* **Jig Maker → Copy problem report** puts everything needed to fix a problem on the clipboard: versions, settings, the job's operations and jigs, check results and recent errors. Paste it into your message.
+* **Jig Maker → Run workflow tests** takes about 30 different parts the whole way (job, stock, operations, jigs, check, STLs, sheet) inside *your* FreeCAD and copies the report to the clipboard.
+
+## Error codes
+
+| Starts with | Means |
+|---|---|
+| `JM-E1..` | an error in the job, the stock or a jig - the jigs can't be trusted until it's fixed |
+| `JM-E12.` / `JM-W12.` | a jig piece can't be printed well |
+| `JM-W2..` | a job warning from Check job |
+| `JM-W3..` | an operation warning |
+| `JM-W4..` | a jig warning |
+| `JM-U5..` | a button needs something first (e.g. select a job) |
+| `JM-Xnnnn` | an unexpected crash; the 4 characters say where it happened |
+
+| Code | Problem | What to do |
+|---|---|---|
+| `JM-E101` | The job points at a feature, not the Body | Save and reopen the file (Jig Maker relinks it to the Body), or make a new job from the Body. |
+| `JM-E102` | The stock has no shape | Double-click Stock, choose a stock type and size, then recompute (Ctrl+R). |
+| `JM-E104` | The part sticks out of the stock | Choose bigger stock, or check the part sits where you expect (Stock > Alignment / FlushCorner). |
+| `JM-E105` | No catalog size is big enough | Pick another profile or catalog, or use Custom shape / Bounding box for the stock. |
+| `JM-E106` | Existing-solid stock has no solid picked | Double-click Stock and pick the solid to use in Source. |
+| `JM-E107` | Rework stock with no existing holes ticked | Double-click Stock and tick the holes your part already has. |
+| `JM-E103` | The stock doesn't suit the part | Read the rest of the message, then double-click Stock to change it. |
+| `JM-E108` | No jigs yet | Click Generate jigs. |
+| `JM-E109` | The stock is the finished part, so there's nothing to cut away | Double-click Stock and choose the bar / plate you start from, or Bounding box. |
+| `JM-E110` | A jig has no shape | Recompute (Ctrl+R) and read the jig's Warnings; often a setting (CoverDepth, JigStyle, side) needs changing. |
+| `JM-E111` | A jig solid is broken | Regenerate the jig. If it stays broken, send a problem report (Jig Maker > Copy problem report). |
+| `JM-E112` | Guide holes are missing or blocked | 'missing': the jig doesn't reach that hole - try CoverDepth, JigStyle or another side. 'blocked': plastic in the hole - send a problem report. |
+| `JM-E113` | Couldn't list a jig's holes | Recompute (Ctrl+R). If it keeps happening, send a problem report. |
+| `JM-E114` | A recompute failed | Recompute again (Ctrl+R). If it keeps failing, send a problem report - the crash code is in the message. |
+| `JM-E120` | A printed piece isn't a valid solid | Regenerate the jig; if it stays, send a problem report. |
+| `JM-E121` | A printed piece's surface isn't closed | Regenerate the jig; if it stays, send a problem report. |
+| `JM-E122` | A piece doesn't fit the printer bed | Turn on Split for bed on the jig, or set your real bed size in Settings. |
+| `JM-E123` | A piece is taller than the printer | Set your printer's height in Settings, or lower GuideLength / CoverDepth. |
+| `JM-E124` | A piece has nothing flat on the bed | Send a problem report - every jig should print without supports. |
+| `JM-W125` | A piece needs supports | Print it with supports for now, and send a problem report. |
+| `JM-W126` | Horizontal holes will sag a little | Check the fit after printing; clean the top of the hole with a round file. |
+| `JM-W127` | Walls thinner than the printer can do well | Raise Walls / clearance settings on the jig, or check your nozzle size. |
+| `JM-W128` | Couldn't check the jigs are printable | Recompute and run Check job again; send a problem report if it repeats. |
+| `JM-W201` | Broken links were repaired | Recompute (Ctrl+R) before trusting the jigs. |
+| `JM-W202` | No operations yet | Press Add suggested operations or use the operation toolbars. |
+| `JM-W203` | A hole isn't drilled by any operation | Add a Drill operation from that side, or tick the hole in an existing one. |
+| `JM-W204` | Material is left that no operation cuts | Add the operation the message suggests (saw cut, filing guide, Dremel pocket...). |
+| `JM-W205` | A hole is deeper than a jobber drill reaches | Use a long-series (aircraft extension) drill, or lower the jig's GuideLength. |
+| `JM-W206` | A jig prints as tiles | Fine if your bed really is that size; otherwise fix the bed size in Settings. |
+| `JM-W207` | A tool's straightedge offset isn't measured | Measure from the blade / wheel to the edge of the shoe or guard and enter it in Tool library. |
+| `JM-W301` | The operation has no tool | Double-click the operation and choose a tool (or add one in Tool library). |
+| `JM-W302` | The stock isn't chosen | Double-click Stock and choose the bar / plate you start from (or Bounding box). |
+| `JM-W303` | A picked face isn't flat | Pick flat faces (a floor or a wall), not curved ones. |
+| `JM-W304` | A picked face doesn't face the operation's side | Pick a face you can see from the operation's Direction, or change Direction. |
+| `JM-W305` | Nothing to cut at a picked face | That face already sits at the outside of the stock - remove it from the operation. |
+| `JM-W306` | A cut can't be sawn | Use a Dremel pocket or filing guide for that one, or saw from another side. |
+| `JM-W307` | Too little stock outside a cut to saw | File / sand down to the line instead. |
+| `JM-W308` | The cutter won't cut this material | Choose a carbide cutter in the operation (or set the right Material on the job). |
+| `JM-W309` | No room for the cut-off saw | Add length to the stock (Stock > LengthAllowance) or file the end to length. |
+| `JM-W310` | Nothing to cut off | The stock is already the part's length - delete the Cut-off operation. |
+| `JM-W311` | A round end has no pivot hole | Drill a temporary pivot hole, or round that end with a filing guide. |
+| `JM-W312` | A blank template needs sheet stock | Set the stock to a sheet / plate you cut the blank from. |
+| `JM-W313` | A flat needs a narrow file | Use a needle file for that flat. |
+| `JM-W314` | The stock will rock on the drill press table | Use the Sleeve or Clamshell jig style (they have a flat base). |
+| `JM-W315` | Only part of a cut can be sawn | Saw the depth the message gives and stop at the scribed line; file / Dremel the rest. |
+| `JM-W316` | A cut takes two saw cuts | Saw from both sides as the message says, meeting in the middle. |
+| `JM-W317` | Two picked faces are the same saw cut | Nothing to do - one cut does both. You can remove one of the faces. |
+| `JM-W318` | A picked wall runs out to the edge of the stock | Pick the floor of the pocket or step instead (or use a Saw cut for an open-ended one). |
+| `JM-W319` | The operation's preview failed | Recompute (Ctrl+R). The jigs may still be right; send a problem report if it repeats. |
+| `JM-W320` | A template couldn't be opened up | Recompute; if it repeats, send a problem report. |
+| `JM-W321` | No drill in your set is close enough - the hole comes out undersize | Buy the drill size the message names and add it in Settings > My drills (or Drill set), or file the hole out. |
+| `JM-W322` | No drill in your set is close enough - the hole comes out oversize | Fine for clearance holes. If the fit matters, buy the size the message names and add it in Settings. |
+| `JM-W401` | A hole is outside the jig | Raise CoverDepth, change JigStyle, or drill it from another side. |
+| `JM-W402` | Guide holes too close together | Leave AutoSplit on (the holes go on jigs A / B), use BushingOD, or split the holes over two operations. |
+| `JM-W403` | A tile joint crosses a guide hole | Change the bed size, or move / split the jig differently. |
+| `JM-W404` | Labels weren't engraved | Install a TrueType font (e.g. DejaVu Sans), or untick the label options. |
+| `JM-W405` | A locating peg isn't under the jig | Fine if another peg locates it; otherwise drill that hole earlier or pick other pegs. |
+| `JM-W406` | No locating pegs | Put the Drill operation before this one so its holes become pegs, or locate by the edges. |
+| `JM-W407` | A saw fence couldn't be made | Raise CoverDepth, or saw that cut with a straightedge instead. |
+| `JM-W408` | A sleeve used the stock shape | Usually fine. Check the sleeve slides onto your stock before drilling. |
+| `JM-W409` | A clamp tab was skipped | Clamp the jig directly instead. |
+| `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
+| `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
+| `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
+| `JM-U504` | Nothing usable in the SVG | The drawing needs closed shapes: an outline and circles / shapes for holes. |
+| `JM-U505` | No operation selected | Select an operation in the tree first. |
+| `JM-U506` | No jigs to show | Add operations and click Generate jigs. |
+| `JM-E900` | Other error | Read the message; if it isn't clear, send a problem report. |
+| `JM-W900` | Other warning | Read the message; if it isn't clear, send a problem report. |
+| `JM-Xnnnn` | Unexpected crash | Something inside Jig Maker failed. Copy the report (it names the code) and send it - the code says where. |
+
+## Tests
+
+* `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
+  library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 33 complete workflows on real OpenCASCADE
+  geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
+  without supports and on the bed; STLs and sheets go to `tests/test_output/`.
+* `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,
+  check, shop steps and post process, looking for crashes and leftover template text.
+* Inside FreeCAD: **Jig Maker → Run workflow tests**.

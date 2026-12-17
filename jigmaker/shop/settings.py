@@ -1,0 +1,62 @@
+"""Your shop, saved in FreeCAD's preferences: drill set, printer, fit, material, units."""
+from . import drills
+
+PATH = "User parameter:BaseApp/Preferences/Mod/JigMaker"
+DEFAULTS = {
+    "DrillSet": drills.SET_NAMES[0],
+    "DrillMatch": "Nearest",
+    "MyDrills": "3, 4.2, 5, 6, 6.8, 8, 8.5, 10",
+    "Material": "Aluminum",
+    "Units": "mm",
+    "PressSpeeds": "",
+    "PrintDensity": "1.24",
+    "BedX": "220",
+    "BedY": "220",
+    "Clearance": "0.25",
+    "HoleCompensation": "0.1",
+    "Engrave": "1",
+}
+
+
+def _param():
+    import FreeCAD
+    return FreeCAD.ParamGet(PATH)
+
+
+def get_all():
+    """Every setting as a string (an empty field means the default)."""
+    try:
+        par = _param()
+        return {k: (par.GetString(k, v) or v) for k, v in DEFAULTS.items()}
+    except Exception:
+        return dict(DEFAULTS)
+
+
+def get(key):
+    return get_all().get(key, DEFAULTS.get(key, ""))
+
+
+def raw(key, default=""):
+    """A setting outside the defaults (e.g. the last tool used per operation kind)."""
+    try:
+        return _param().GetString(key, default)
+    except Exception:
+        return default
+
+
+def number(key, fallback=0.0):
+    try:
+        return float(get(key))
+    except ValueError:
+        return float(DEFAULTS.get(key, fallback) or fallback)
+
+
+def bed():
+    """(X, Y) of the printer bed in mm."""
+    return number("BedX", 220.0), number("BedY", 220.0)
+
+
+def save(values):
+    par = _param()
+    for k, v in values.items():
+        par.SetString(k, str(v))

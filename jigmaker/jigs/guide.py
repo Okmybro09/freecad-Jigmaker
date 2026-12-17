@@ -1,0 +1,729 @@
+"""Drill-guide jigs (cap, sleeve, clamshell): guide steps, passes, the jig body, tiles for the bed."""
+import math
+
+import FreeCAD as App
+import Part
+
+from ..geom.base import (Z, extrude, fuse2d, grow, has_flat_base, is_boxlike, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
+from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
+from ..geom.holes import first_segment, ray_segments
+
+
+def resolve_style(stock_shape, direction, p):
+    """'Auto' jig style: a Sleeve for bar-like stock drilled from the side, otherwise a Cap."""
+    style = p.get("JigStyle", "Cap")
+    if style != "Auto":
+        return style
+    try:
+        S = xform(stock_shape, setup_frame(direction, stock_shape))
+        bb = S.BoundBox
+        # a sleeve suits a bar (long, chunky cross-section); a plate or sheet gets a cap - a sleeve
+        # round a wide thin plate is mostly wasted plastic and the plate has to slide in edge-first
+        if bb.XLength >= 1.5 * max(bb.YLength, 1e-6) and bb.XLength >= bb.ZLength and \
+                bb.YLength <= 4.0 * max(bb.ZLength, 1e-6) and _prismatic_x(S):
+            return "Sleeve"
+    except Exception:
+        pass
+    return "Cap"
+
+
+def _prismatic_x(S, tol=0.02):
+    """Same cross-section all along local X? (a sleeve slides along the bar, so it can't
+    follow a step or a notch - those need a Cap)."""
+    bb = S.BoundBox
+    big = 2 * bb.DiagonalLength + 10
+    areas = []
+    for f in (0.08, 0.3, 0.5, 0.7, 0.92):
+        x = bb.XMin + f * bb.XLength
+        slab = Part.makeBox(0.5, big, big, App.Vector(x - 0.25, bb.YMin - big / 2 + bb.YLength / 2,
+                                                      bb.ZMin - big / 2 + bb.ZLength / 2))
+        areas.append(S.common(slab).Volume / 0.5)
+    hi = max(areas)
+    return hi > 0 and min(areas) > (1 - tol) * hi
+
+
+PASSES = "ABCDEFGH"
+
+
+def _bore_r(op, p):
+    if p.get("BushingOD", 0) > 0:
+        return 0.5 * p["BushingOD"]
+    return 0.5 * op.drill_d + p.get("HoleCompensation", 0.1)
+
+
+def assign_passes(ops, p):
+    """Share crowded guide holes out over jigs A, B, C... so every jig keeps at least
+    MinGuideWall of plastic between its guide holes (greedy colouring, program order).
+    Chain-drill points keep the A/B they were given."""
+    if not p.get("AutoSplit", True):
+        return
+    wall = p.get("MinGuideWall", 1.2)
+
+    def clash(a, b):
+        da, db = unit(a.direction), unit(b.direction)
+        if abs(da.dot(db)) < 0.98:
+            return False
+        v = b.entry - a.entry
+        v = v - da * v.dot(da)
+        return v.Length - _bore_r(a, p) - _bore_r(b, p) < wall
+
+    done = []
+    # chain-drill points keep the A/B they were given unless that crowds them (round a tight
+    # bend two "A" points can still end up too close) - then they move to the next free jig
+    for o in [o for o in ops if o.kind in ("CHAIN", "CLEAR")]:
+        used = {x.pass_ for x in done if clash(o, x)}
+        if o.pass_ in used:
+            o.pass_ = next((c for c in PASSES if c not in used), PASSES[-1])
+        done.append(o)
+    for o in ops:
+        if o.kind in ("CHAIN", "CLEAR"):
+            continue
+        used = {x.pass_ for x in done if clash(o, x)}
+        o.pass_ = next((c for c in PASSES if c not in used), PASSES[-1])
+        done.append(o)
+
+
+def build_jig(stock_shape, ops, direction, p):
+    """Build the jig set for one family + side: one jig per pass (A, B, C...) and, if a jig
+    is bigger than the printer bed, several tiles that peg together.
+    Returns (shape, solids, warnings); p["_names"] gets a name for each solid."""
+    assign_passes(ops, p)
+    passes = sorted({o.pass_ for o in ops}) or ["A"]
+    if len(passes) == 1:
+        q = dict(p)
+        res = build_one(stock_shape, ops, direction, q)
+        p["_names"] = q.get("_names", [])
+        return res
+    tag = p.get("SetupTag", "")
+    shift = App.Vector(stock_shape.BoundBox.XLength + 2 * p["WallThickness"] + 20.0, 0, 0)
+    out, warns, names = [], [], []
+    for k, letter in enumerate(passes):
+        q = dict(p, SetupTag=(tag + letter) if tag else "")
+        sh, pcs, w = build_one(stock_shape, [o for o in ops if o.pass_ == letter], direction, q)
+        for x, nm in zip(pcs, q.get("_names", [""] * len(pcs))):
+            x = x.copy()
+            x.translate(shift * k)
+            out.append(x)
+            names.append("jig" + letter + (("_" + nm) if nm else ""))
+        warns += [x for x in w if x not in warns]
+    p["_names"] = names
+    return Part.makeCompound(out), out, warns
+
+
+def split_for_bed(j, bores, p, warnings):
+    """Cut a jig (local frame, flat side down) that won't fit the printer bed into tiles.
+    Cuts go between guide holes; neighbouring tiles join with printed pegs + sockets.
+    bores: [(centre Vector, radius)]. Returns list of tiles."""
+    bx, by = p.get("BedX", 0.0), p.get("BedY", 0.0)
+    if bx <= 0 or by <= 0:
+        return [j]
+    big_side, small_side = max(bx, by) - 4.0, min(bx, by) - 4.0
+
+    def fits(t):
+        b = t.BoundBox
+        return (b.XLength <= big_side and b.YLength <= small_side) or (b.YLength <= big_side and b.XLength <= small_side)
+
+    if fits(j):
+        return [j]
+    pr, pl, pc = 2.5, 7.0, p.get("PegClearance", 0.15)
+    tiles = [j]
+    for axis in (0, 1):
+        new = []
+        for t in tiles:
+            tb = t.BoundBox
+            lo = tb.XMin if axis == 0 else tb.YMin
+            L = tb.XLength if axis == 0 else tb.YLength
+            other = tb.YLength if axis == 0 else tb.XLength
+            limit = big_side if other <= small_side else small_side
+            if L <= limit:
+                new.append(t)
+                continue
+            n = int(math.ceil(L / limit))
+            cuts = []
+            for k in range(1, n):
+                ideal = lo + L * k / n
+                best = None
+                for step in range(0, 400):
+                    for sgn in (1, -1):
+                        c = ideal + sgn * step * 0.25
+                        if all(abs((cc.x if axis == 0 else cc.y) - c) > r + 1.5 for cc, r in bores):
+                            best = c
+                            break
+                    if best is not None or step * 0.25 > L / (2.0 * n):
+                        break
+                if best is None:
+                    best = ideal
+                    warnings.append("Could not find a cut between guide holes - a tile joint crosses a hole.")
+                cuts.append(best)
+            BIG = 10 * (tb.DiagonalLength + 100)
+            edges = [lo - 1] + cuts + [lo + L + 1]
+            pieces = []
+            for a0, a1 in zip(edges, edges[1:]):
+                if axis == 0:
+                    box = Part.makeBox(a1 - a0, BIG, BIG, App.Vector(a0, tb.YMin - BIG / 2, tb.ZMin - BIG / 2))
+                else:
+                    box = Part.makeBox(BIG, a1 - a0, BIG, App.Vector(tb.XMin - BIG / 2, a0, tb.ZMin - BIG / 2))
+                pieces.append(t.common(box))
+            # joint pegs on each cut: peg on the lower tile, socket in the upper tile
+            d = App.Vector(1, 0, 0) if axis == 0 else App.Vector(0, 1, 0)
+            for k, c in enumerate(cuts):
+                ob = pieces[k].BoundBox
+                o0, o1 = (ob.YMin, ob.YMax) if axis == 0 else (ob.XMin, ob.XMax)
+                placed = []
+                for f in (0.25, 0.75, 0.5, 0.35, 0.65, 0.15, 0.85, 0.42, 0.58, 0.3, 0.7):
+                    if len(placed) >= 2:
+                        break
+                    w = o0 + (o1 - o0) * f
+                    if any(abs(w - w_) < 4 * pr for w_ in placed):
+                        continue
+                    cands_ = [(tb.ZMax - pr - 1.5, pr), (tb.ZMin + pr + 1.5, pr)]
+                    try:   # the middle of the plastic straight below the joint line, with a peg that fits it
+                        segs = ray_segments(t, (App.Vector(c - d.x * 2, w, tb.ZMax + 1) if axis == 0 else
+                                                App.Vector(w, c - d.y * 2, tb.ZMax + 1)), Z * -1)
+                        if segs:
+                            lo_, hi_ = segs[0]
+                            r_fit = min(pr, 0.5 * (hi_ - lo_) - pc - 0.6)
+                            if r_fit >= 1.0:
+                                cands_.insert(0, (tb.ZMax + 1 - 0.5 * (lo_ + hi_), r_fit))
+                    except Exception:
+                        pass
+                    for z, r_ in cands_:
+                        q = App.Vector(c, w, z) if axis == 0 else App.Vector(w, c, z)
+                        # the whole peg must sit inside the plastic - on a thin template a peg centred
+                        # too low pokes out of the underside into the part
+                        ring = [q + v * (r_ + pc + 0.4) for v in (Z, Z * -1, App.Vector(-d.y, d.x, 0),
+                                                                  App.Vector(d.y, -d.x, 0))]
+                        if t.isInside(q - d * (pl + 0.5), 1e-4, False) and t.isInside(q + d * (pl + 0.5), 1e-4, False) \
+                                and t.isInside(q, 1e-4, False) and all(t.isInside(x_, 1e-4, False) for x_ in ring) \
+                                and all(t.isInside(x_ + d * (pl + 0.5), 1e-4, False) for x_ in ring):
+                            pieces[k] = pieces[k].fuse(make_peg(r_, q - d * 0.5, d, pl + 0.5))
+                            pieces[k + 1] = pieces[k + 1].cut(Part.makeCylinder(r_ + pc, pl + 0.6, q - d * 0.1, d))
+                            placed.append(w)
+                            break
+            new.extend(pieces)
+        tiles = new
+    if len(tiles) > 1:
+        warnings.append("INFO: bigger than the printer bed - printed as %d tiles that peg together "
+                        "(glue the joints with CA or bolt them to a flat board)" % len(tiles))
+    return tiles
+
+
+def datum_high(p, frame, bb):
+    """(datum on the high-X side of this jig, on the high-Y side) in the jig's own frame."""
+    dp = p.get("DatumPoint")
+    if dp is None:
+        return False, False
+    try:
+        q = frame.multVec(dp)
+    except Exception:
+        return False, False
+    return q.x > 0.5 * (bb.XMin + bb.XMax) + 1e-6, q.y > 0.5 * (bb.YMin + bb.YMax) + 1e-6
+
+
+def build_one(stock_shape, ops, direction, p):
+    warnings = []
+    frame = setup_frame(direction, stock_shape)
+    back = frame.inverse()
+    stock = xform(stock_shape, frame)
+    bb = stock.BoundBox
+    H = bb.ZLength
+    clr, wall, top = p["Clearance"], p["WallThickness"], p["TopThickness"]
+    style = resolve_style(stock_shape, direction, p)
+    half_align = p.get("HalfAlignment", "Printed pegs")
+    if style == "Clamshell" and p.get("PinDiameter", 0) > 0 and not half_align.startswith("None"):
+        wall = max(wall, p["PinDiameter"] + 3.0)      # room for the alignment pegs / dowels
+    if style == "Cap" and not has_flat_base(stock):
+        warnings.append("The stock has no flat underside here, so it will rock on the drill press table. "
+                        "Use the Sleeve or Clamshell jig style (they have a flat base).")
+    if p.get("GuideStyle", "Bosses").startswith("Thick"):
+        top = max(top, p["GuideLength"])
+    boxlike = is_boxlike(stock)
+    local_ops = [(op, frame.multVec(op.entry), unit(frame.Rotation.multVec(op.direction))) for op in ops]
+
+    x0, y0 = bb.XMin - clr - wall, bb.YMin - clr - wall
+    lx, ly = bb.XLength + 2 * (clr + wall), bb.YLength + 2 * (clr + wall)
+    BIG = 10 * (lx + ly + H) + 100
+
+    # ---- clamshell: where the halves split, how they're bolted, the gap that lets them grip
+    zs = 0.5 * (bb.ZMin + bb.ZMax) + p.get("SplitOffset", 0.0)
+    bolt = BOLTS.get(p.get("ClampBolts", "None"))
+    split_gap = 0.0
+    if style == "Clamshell":
+        if abs(p.get("SplitOffset", 0.0)) < 1e-9 and p.get("AutoSplitHeight", True):
+            bands = [(e.z - (0.5 * op.drill_d + p["HoleCompensation"] + 1.5),
+                      e.z + (0.5 * op.drill_d + p["HoleCompensation"] + 1.5))
+                     for op, e, d in local_ops if abs(d.z) < 0.5]
+            if any(a < zs < b for a, b in bands):
+                lo_, hi_ = bb.ZMin + 2.0, bb.ZMax - 2.0
+                cands = sorted({lo_, hi_} | {a for a, _ in bands} | {b for _, b in bands}, key=lambda z: abs(z - zs))
+                ok = [z for z in cands if lo_ - 1e-6 <= z <= hi_ + 1e-6 and not any(a < z < b for a, b in bands)]
+                if ok:
+                    warnings.append("INFO: split moved %.1f mm off centre so it doesn't run through the side guides"
+                                    % (ok[0] - zs))
+                    zs = ok[0]
+                else:
+                    warnings.append("INFO: the split runs through a side guide - bolt the halves tight so the "
+                                    "two half-bores line up")
+        split_gap = p.get("ClampGap", 0.0)
+        if split_gap <= 1e-6 and bolt:
+            split_gap = 2 * clr + 0.3        # the halves close on the stock before they close on each other
+
+    def region(zlo, zhi):
+        return Part.makeBox(BIG, BIG, zhi - zlo, App.Vector(x0 - BIG / 2, y0 - BIG / 2, zlo))
+
+    cav3d, w = grow(stock, clr)
+    if w and style != "Sleeve":           # a sleeve's cavity is made from sections instead
+        warnings.append(w)
+
+    # ---- body + cavity per piece: list of (body, cavity, region)
+    pieces = []
+    if style == "Cap":
+        if p["CoverDepth"] > 0:
+            z0 = bb.ZMax - p["CoverDepth"]
+        else:
+            z0 = bb.ZMax - 0.6 * H
+            if local_ops:
+                z0 = min(z0, min(e.z for _, e, _ in local_ops) - 0.6 * H)
+        z0 = max(z0, bb.ZMin)
+        z1 = bb.ZMax + clr + top
+        if boxlike:
+            body = Part.makeBox(lx, ly, z1 - z0, App.Vector(x0, y0, z0))
+            cavity = cav3d
+        else:
+            sw = silhouette_sweep(stock, z0, bb.ZMax, +1, clr)
+            cavity = safe_fuse([cav3d, sw])
+            outer, w2 = grow(stock, clr + top)
+            if w2:
+                outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top)
+            else:
+                sw2 = silhouette_sweep(outer, z0, outer.BoundBox.ZMax, +1, 0.0)
+                outer = safe_fuse([outer, sw2])
+            # the plate above the stock is solid right across: growing a pocketed stock leaves a
+            # dent in the top where the pocket didn't quite close up (thin fins round the guides)
+            try:
+                ztop = outer.BoundBox.ZMax
+                lids = []
+                for w_ in outer.slice(Z, bb.ZMax + 1e-3):
+                    try:
+                        lids.append(Part.Face(w_))
+                    except Exception:
+                        pass
+                lids = sorted(lids, key=lambda f_: -f_.Area)[:1]
+                if lids and ztop > bb.ZMax + 1e-3:
+                    outer = safe_fuse([outer] + [f_.extrude(App.Vector(0, 0, ztop - bb.ZMax - 1e-3)) for f_ in lids])
+            except Exception:
+                pass
+            body = outer.common(region(z0, bb.ZMax + BIG))
+        # trim a long cap back to the area with holes: it still sits on the datum end and both
+        # sides, but a sheet part with holes at one end no longer needs a full-length (tiled) jig
+        if p.get("TrimToHoles", True) and local_ops:
+            m = max(0.5 * op.drill_d for op, _, _ in local_ops) + p.get("BossWall", 3.0) + wall + 8.0
+            pts = [e for _, e, _ in local_ops]
+            for pg in p.get("Pegs", []) or []:          # keep the locating pegs' holes under the jig
+                try:
+                    pts.append(frame.multVec(pg["entry"]))
+                except Exception:
+                    pass
+            xe = max(q_.x for q_ in pts) + m
+            ye = max(q_.y for q_ in pts) + m
+            hx, hy = x0 + lx, y0 + ly
+
+            def _clear_end(c_, axis):
+                # a trim line just past the end of the stock's cavity would leave a skin of an end
+                # wall (a stock stepped by an earlier saw cut): move it out to a full wall
+                try:
+                    if axis == 0:
+                        probe = Part.makeBox(c_ - x0 + 1, BIG, BIG, App.Vector(x0 - 1, y0 - BIG / 2, z0 - BIG / 2))
+                        e_ = cavity.common(probe).BoundBox.XMax
+                    else:
+                        probe = Part.makeBox(BIG, c_ - y0 + 1, BIG, App.Vector(x0 - BIG / 2, y0 - 1, z0 - BIG / 2))
+                        e_ = cavity.common(probe).BoundBox.YMax
+                except Exception:
+                    return c_
+                if e_ < c_ - 1e-6 and c_ - e_ < wall:
+                    return e_ + wall
+                return c_
+            xe = _clear_end(xe, 0)
+            ye = _clear_end(ye, 1)
+            dhx, dhy = datum_high(p, frame, bb)       # never trim away the datum end
+            xc = xe if hx - xe >= 20.0 and not dhx else None
+            yc = ye if hy - ye >= 20.0 and (ye - y0) >= 0.6 * (hy - y0) and not dhy else None
+            if xc is not None or yc is not None:
+                keep = Part.makeBox((xc if xc is not None else hx + 1) - (x0 - 1),
+                                    (yc if yc is not None else hy + 1) - (y0 - 1), BIG,
+                                    App.Vector(x0 - 1, y0 - 1, z0 - BIG / 2))
+                v0 = body.Volume
+                body = body.common(keep)
+                warnings.append("INFO: trimmed to the holes - %.0f%% less plastic; it locates on the datum end "
+                                "and the sides (TrimToHoles off for a full-length jig)" % (100 * (1 - body.Volume / v0)))
+        if p.get("DatumEdgesOnly"):
+            # the blank's two far edges were cut by hand: locate only on the two factory (datum) edges -
+            # take away the walls on the other two sides (the top plate still covers the holes)
+            dhx, dhy = datum_high(p, frame, bb)
+            cut_x = Part.makeBox(BIG, BIG, BIG, App.Vector(bb.XMin + clr - BIG, y0 - BIG / 2, z0 - BIG / 2)) if dhx \
+                else Part.makeBox(BIG, BIG, BIG, App.Vector(bb.XMax - clr, y0 - BIG / 2, z0 - BIG / 2))
+            cut_y = Part.makeBox(BIG, BIG, BIG, App.Vector(x0 - BIG / 2, bb.YMin + clr - BIG, z0 - BIG / 2)) if dhy \
+                else Part.makeBox(BIG, BIG, BIG, App.Vector(x0 - BIG / 2, bb.YMax - clr, z0 - BIG / 2))
+            wall_cut = cut_x.fuse(cut_y).common(region(z0 - BIG, bb.ZMax))      # below the top plate only
+            try:
+                body = body.cut(wall_cut)
+                sols = [x_ for x_ in body.Solids if x_.Volume > 1.0]
+                body = max(sols, key=lambda x_: x_.Volume) if len(sols) > 1 else body
+                warnings.append("INFO: locates on the two datum (factory) edges only - push the blank into the "
+                                "corner of the jig, then clamp")
+            except Exception:
+                pass
+        pieces.append([body, cavity, region(z0 - BIG, z1 + BIG)])
+    elif style == "Sleeve":
+        # a tunnel the bar slides through (along X), flat on the bottom, optional end stop
+        xs0, xs1 = bb.XMin, bb.XMax
+        margin = max(p.get("SleeveMargin", 15.0), wall)
+        if local_ops:
+            jx0 = max(xs0 - clr, min(e.x for _, e, _ in local_ops) - margin)
+            jx1 = min(xs1 + clr, max(e.x for _, e, _ in local_ops) + margin)
+        else:
+            jx0, jx1 = xs0 - clr, xs1 + clr
+        stop = p.get("EndStop", True)
+        if stop:
+            jx0 = xs0 - clr - wall
+        za, zb = bb.ZMin - clr - wall, bb.ZMax + clr + top
+        body = Part.makeBox(jx1 - jx0, ly, zb - za, App.Vector(jx0, y0, za))
+        prof = []
+        X = App.Vector(1, 0, 0)
+        for i in range(13):
+            x = xs0 + (xs1 - xs0) * (0.02 + 0.96 * i / 12.0)
+            try:
+                wires = stock.slice(X, x)
+                if not wires:
+                    continue
+                for f in Part.makeFace(wires, "Part::FaceMakerBullseye").Faces:
+                    g = Part.Face(f.OuterWire)
+                    g.translate(App.Vector(-x, 0, 0))
+                    prof.append(g)
+            except Exception:
+                continue
+        if prof:
+            sec = fuse2d(prof)
+            try:
+                sec = sec.makeOffset2D(clr, 2, False, False, False)
+            except Exception:
+                pass
+            xa = (xs0 - clr) if stop else (jx0 - 1.0)
+            sec = sec.copy()
+            sec.translate(App.Vector(xa, 0, 0))
+            cavity = extrude(sec, App.Vector(jx1 + 1.0 - xa, 0, 0))
+        else:
+            warnings.append("Could not read the stock's cross-section - sleeve made from the stock shape.")
+            cavity = cav3d
+        pieces.append([body, cavity, region(za - BIG, zb + BIG)])
+    else:
+        za, zb = bb.ZMin - clr - top, bb.ZMax + clr + top
+        body = Part.makeBox(lx, ly, zb - za, App.Vector(x0, y0, za))
+        r_up, r_dn = region(zs + split_gap / 2, zb + BIG), region(za - BIG, zs - split_gap / 2)
+        if boxlike:
+            cav_up = cav_dn = cav3d
+        else:
+            s_up = silhouette_sweep(stock, zs, bb.ZMax, +1, clr)
+            s_dn = silhouette_sweep(stock, bb.ZMin, zs, -1, clr)
+            cav_up = safe_fuse([cav3d, s_up])
+            cav_dn = safe_fuse([cav3d, s_dn])
+        pieces.append([body.common(r_up), cav_up, r_up])
+        pieces.append([body.common(r_dn), cav_dn, r_dn])
+
+    shell = pieces[0][0].cut(tools_of(pieces[0][1]))
+    for b_, c_, _ in pieces[1:]:
+        shell = shell.fuse(b_.cut(tools_of(c_)))
+
+    bosses, bores, bore_info = [], [], []
+    for op, e, d in local_ops:
+        seg = first_segment(shell, e, d, clr + 2.0)
+        if seg is None:
+            warnings.append("N%02d (Ø%.2f) is outside the jig body - not guided. "
+                            "Increase CoverDepth or use another setup." % (op.number, op.drill_d))
+            continue
+        lo, hi = seg
+        stick = max(p["MinStickout"], p["GuideLength"] - (hi - lo))
+        if p["BushingOD"] > 0:
+            r_bore = 0.5 * p["BushingOD"] - p["BushingPressFit"]
+        else:
+            r_bore = 0.5 * op.drill_d + p["HoleCompensation"]
+        r_boss = r_bore + p["BossWall"]
+        if stick > 1e-3:
+            bosses.append(Part.makeCylinder(r_boss, hi + stick - lo, e + d * lo, d))
+        # a guide right at the edge of the jig (a hole near the end of the stock) still gets a full
+        # wall round it: a pad through the plate's thickness, never down into the stock
+        if hi - lo > 1e-3:
+            bosses.append(Part.makeCylinder(r_bore + max(p.get("MinGuideWall", 1.2), 1.6), hi - lo, e + d * lo, d))
+        bores.append(Part.makeCylinder(r_bore, hi + stick + 3.0, e - d * 2.0, d))
+        bore_info.append((op, e, d, r_bore))
+
+    # guide walls between neighbouring holes
+    for i in range(len(bore_info)):
+        for j in range(i + 1, len(bore_info)):
+            oi, ei, di, ri = bore_info[i]
+            oj, ej, dj, rj = bore_info[j]
+            if abs(di.dot(dj)) < 0.98:
+                continue
+            v = ej - ei
+            v = v - di * v.dot(di)
+            gap = v.Length - ri - rj
+            if gap < p.get("MinGuideWall", 1.2):
+                warnings.append("N%02d and N%02d: only %.2f mm of plastic between the guide holes "
+                                "(use BushingOD, bigger ChainWeb, or split the holes over two setups)."
+                                % (oi.number, oj.number, max(gap, 0.0)))
+
+    # clamp tabs: slotted flanges to bolt / clamp the jig to the drill press table.
+    # Cap / Clamshell: on the X ends at the top.  Sleeve: along the Y sides at table level
+    # (the bar slides through the X ends).
+    extras = []
+    bbj = pieces[0][0].BoundBox
+    if p.get("ClampTabs"):
+        tt = max(4.0, min(top, 8.0))
+        tl, sw = 28.0, p.get("ClampSlot", 7.0)
+
+        def tab_x(sgn, zlo, tw):
+            yc = 0.5 * (bbj.YMin + bbj.YMax)
+            xa = bbj.XMin - tl if sgn < 0 else bbj.XMax
+            tab = Part.makeBox(tl + 2.0, tw, tt, App.Vector(xa - (0 if sgn < 0 else 2.0), yc - tw / 2, zlo))
+            sx = xa + 0.5 * tl
+            slot = Part.makeBox(tl * 0.45, sw, tt + 2, App.Vector(sx - tl * 0.225, yc - sw / 2, zlo - 1))
+            slot = slot.fuse([Part.makeCylinder(sw / 2, tt + 2, App.Vector(sx + q, yc, zlo - 1))
+                              for q in (-tl * 0.225, tl * 0.225)])
+            return tab, slot
+
+        def tab_y(sgn, zlo, tw):
+            xc = 0.5 * (bbj.XMin + bbj.XMax)
+            ya = bbj.YMin - tl if sgn < 0 else bbj.YMax
+            tab = Part.makeBox(tw, tl + 2.0, tt, App.Vector(xc - tw / 2, ya - (0 if sgn < 0 else 2.0), zlo))
+            sy = ya + 0.5 * tl
+            slot = Part.makeBox(sw, tl * 0.45, tt + 2, App.Vector(xc - sw / 2, sy - tl * 0.225, zlo - 1))
+            slot = slot.fuse([Part.makeCylinder(sw / 2, tt + 2, App.Vector(xc, sy + q, zlo - 1))
+                              for q in (-tl * 0.225, tl * 0.225)])
+            return tab, slot
+
+        for sgn in (-1, 1):
+            if style == "Sleeve":
+                extras.append(tab_y(sgn, bbj.ZMin, min(30.0, bbj.XLength)))
+            else:
+                extras.append(tab_x(sgn, bbj.ZMax - tt, min(25.0, bbj.YLength)))
+
+    # datum notch on the corner that matches X0 Y0 on the setup sheet
+    notch = None
+    if p.get("DatumNotch", True):
+        sz = 1.2 * wall
+        dhx, dhy = datum_high(p, frame, bb)
+        nx = bbj.XMax if dhx else bbj.XMin
+        ny = bbj.YMax if dhy else bbj.YMin
+        ex = 1.0 if dhx else -1.0          # outward from the jig at that corner
+        ey = 1.0 if dhy else -1.0
+        tri = Part.makePolygon([App.Vector(nx + ex, ny + ey, 0), App.Vector(nx - ex * sz, ny + ey, 0),
+                                App.Vector(nx + ex, ny - ey * sz, 0), App.Vector(nx + ex, ny + ey, 0)])
+        zlo = min(b_.BoundBox.ZMin for b_, _, _ in pieces) - 1
+        zhi = max(b_.BoundBox.ZMax for b_, _, _ in pieces) + 1
+        f = Part.Face(tri)
+        f.translate(App.Vector(0, 0, zlo))
+        notch = extrude(f, App.Vector(0, 0, zhi - zlo))
+
+    # ---- clamshell halves: printed pegs + sockets, or through holes for dowels / bolts
+    pins, half_pegs, sockets = [], [], []
+    if style == "Clamshell" and p.get("PinDiameter", 0) > 0 and not half_align.startswith("None"):
+        pd = p["PinDiameter"]
+        pl = p.get("PegLength", 6.0)
+        pc = p.get("PegClearance", 0.15)
+        for k, (px, py) in enumerate([(px, py) for px in (x0 + 0.5 * wall, x0 + lx - 0.5 * wall)
+                                      for py in (y0 + 0.5 * wall, y0 + ly - 0.5 * wall)]):
+            if k == 0 and p.get("KeyedHalves", True):
+                px += max(3.0, pd)       # one peg off-pattern: the halves only go together one way
+            c = App.Vector(px, py, zs)
+            if half_align.startswith("Printed"):
+                half_pegs.append(make_peg(0.5 * pd, c - Z * (1.0 + split_gap / 2), Z, pl + 1.0 + split_gap / 2))
+                sockets.append(Part.makeCylinder(0.5 * pd + pc, pl + 0.6, c - Z * 0.1, Z))
+            else:
+                pins.append(Part.makeCylinder(0.5 * pd, BIG, App.Vector(px, py, bb.ZMin - BIG / 2)))
+
+    # ---- clamshell bolts: lugs on the long sides, clearance hole, hex nut trap underneath
+    lugs, lug_holes, nut_traps, shell_cuts = [], [], [], []
+    if style == "Clamshell" and bolt:
+        d_cl, s_nut, h_nut = bolt
+        zlo_, zhi_ = bb.ZMin - clr - top, bb.ZMax + clr + top
+        lw, lo = s_nut + 8.0, s_nut + 6.0
+        n = int(p.get("BoltCount", 0)) or (2 if lx <= 140 else 3)
+        side_x = [(e.x, 0.5 * op.drill_d + p["BossWall"] + 1.0) for op, e, d in local_ops if abs(d.y) > 0.5]
+        for k in range(n):
+            xc = x0 + lx * (k + 0.5) / n
+            for shift in (0.0, lw, -lw, 2 * lw, -2 * lw):     # keep lugs clear of guides from the long sides
+                if not any(abs(xc + shift - ex) < lw / 2 + r for ex, r in side_x):
+                    xc += shift
+                    break
+            for yc, ya in ((y0 - lo / 2, y0 - lo), (y0 + ly + lo / 2, y0 + ly - 1.0)):
+                lugs.append(Part.makeBox(lw, lo + 1.0, zhi_ - zlo_, App.Vector(xc - lw / 2, ya, zlo_)))
+                lug_holes.append(Part.makeCylinder(d_cl / 2, zhi_ - zlo_ + 2, App.Vector(xc, yc, zlo_ - 1)))
+                R = (s_nut + 0.3) / math.sqrt(3.0)
+                hexw = Part.makePolygon([App.Vector(xc + R * math.cos(math.radians(30 + 60 * i)),
+                                                    yc + R * math.sin(math.radians(30 + 60 * i)), zlo_ - 1)
+                                         for i in range(7)])
+                nut_traps.append(extrude(Part.Face(hexw), App.Vector(0, 0, h_nut + 1.0)))
+        total = (zhi_ - zlo_) - split_gap
+        need = total - h_nut + 0.8 * d_cl * 1.0 + 1.0
+        length = next((L for L in BOLT_LENGTHS if L >= need), None)
+        warnings.append("INFO: hardware: %d x %s bolts %s + nuts (nut goes in the hex pocket under the bottom half)"
+                        % (2 * n, p.get("ClampBolts"), ("%d mm long" % length) if length else
+                           "%.0f mm long or more (use threaded rod)" % need))
+    if style == "Clamshell" and p.get("PrySlots", True):
+        dep = min(2.5, 0.5 * wall)
+        for xa in (x0 - 1.0, x0 + lx - dep):
+            shell_cuts.append(Part.makeBox(dep + 1.0, 10.0, 3.0 + split_gap,
+                                           App.Vector(xa, y0 + ly / 2 - 5.0, zs - 1.5 - split_gap / 2)))
+
+    # ---- drill exit holes: a through drill breaks out into whatever plastic is under the stock
+    reliefs = []
+    if p.get("ExitHoles", True):
+        for op, e, d in local_ops:
+            if getattr(op, "through", False) and op.kind in ("DRILL", "CHAIN"):
+                exit_ = e - d * op.depth
+                r = 0.5 * op.drill_d + p["HoleCompensation"] + 1.0
+                reliefs.append(Part.makeCylinder(r, BIG, exit_ + d * 0.3, d * -1))
+    # ---- the drill's whole path inside the part (e.g. across the inside of a channel to its far
+    # flange) must be clear too - jig plastic that fills a hollow would be in the way
+    for op, e, d in local_ops:
+        if op.kind in ("DRILL", "CHAIN", "TAP", "REAM") and op.depth > 0.5:
+            r = 0.5 * op.drill_d + p["HoleCompensation"] + 0.5
+            reliefs.append(Part.makeCylinder(r, op.depth + 0.2, e - d * (op.depth + 0.1), d))
+
+    # ---- locating pegs into holes the part already has (or got in an earlier setup)
+    loc_pegs, loc_bores, peg_notes = [], [], []
+    for k, pg in enumerate(p.get("Pegs", [])):
+        e = frame.multVec(pg["entry"])
+        d = unit(frame.Rotation.multVec(pg["dir"]))
+        seg = first_segment(shell, e, d, clr + 2.0)
+        if seg is None:
+            if pg.get("auto") and not pg.get("optional"):
+                warnings.append("INFO: peg %d (%s) isn't under this jig, so it isn't used" % (k + 1, pg["label"]))
+            elif not pg.get("optional"):
+                warnings.append("Peg %d (%s) is not under the jig - skipped." % (k + 1, pg["label"]))
+            continue
+        lo, hi = seg
+        printed = p.get("PegStyle", "Printed").startswith("Printed")
+        if style == "Sleeve":
+            printed = False      # a fixed peg would stop the bar sliding in
+        elif style == "Clamshell":
+            printed = printed and abs(d.z) > 0.9995
+        else:
+            printed = printed and d.z > 0.9995
+        if printed:
+            L = max(1.5, min(p.get("PegLength", 6.0), pg["depth"] - 0.5))
+            r = pg["radius"] - p.get("PegClearance", 0.15)
+            loc_pegs.append((make_peg(r, e + d * (lo + 0.5), -d, lo + 0.5 + L), d))
+            peg_notes.append("printed peg into %s" % pg["label"])
+        else:
+            r = pg["radius"] + p.get("HoleCompensation", 0.1)
+            loc_bores.append(Part.makeCylinder(r, hi + 4.0, e - d * 2.0, d))
+            peg_notes.append("loose pin into %s - push a %s drill shank or dowel through the jig"
+                             % (pg["label"], pg.get("pin_name", "%.2f mm" % (2 * pg["radius"]))))
+
+    # ---- engraved labels: drill size beside each guide, setup tag by the datum corner
+    texts = []
+    if p.get("Engrave", True):
+        font = find_font()
+        if font is None:
+            warnings.append("No font found for engraving - labels skipped.")
+        else:
+            hgt = p.get("LabelHeight", 3.5)
+            circles = [(e, r) for _, e, d, r in bore_info] + [(frame.multVec(pg["entry"]), pg["radius"])
+                                                               for pg in p.get("Pegs", [])]
+            boss = p["BossWall"] if p.get("GuideStyle", "").startswith("Bosses") else 0.0
+            circles = [(c, r + boss) for c, r in circles]
+            for op, e, d, r in bore_info:
+                if op.kind in ("CHAIN", "CLEAR") or d.z < 0.999:
+                    continue
+                t = short_drill(op.drill_name)
+                texts.append((t, e, r + boss + 0.8, hgt, circles))
+            tag = p.get("SetupTag", "")
+            if tag:
+                texts.append((tag, App.Vector(bbj.XMin + 1.2 * wall + 2.0, bbj.YMin + 1.2 * wall + 2.0, 0),
+                              0.0, hgt * 1.3, circles))
+
+    out, names = [], []
+    for i, (b_, c_, reg) in enumerate(pieces):
+        j = b_
+        if lugs:
+            j = j.fuse([lg.common(reg) for lg in lugs])
+        mine = [bs.common(reg) for bs in bosses] if len(pieces) > 1 else bosses
+        mine = [m for m in mine if m.Volume > 1e-6]
+        if mine:
+            j = j.fuse(mine)
+        if i == 0 and extras:
+            # tabs only on the top/only piece, and only if they touch it
+            for tab, slot in extras:
+                if tab.common(j).Volume > 1e-3:
+                    j = j.fuse(tab).cut(slot)
+                else:
+                    warnings.append("Clamp tab skipped - nothing to attach it to on this side.")
+        j = j.cut(tools_of(c_))
+        # locating pegs: on the piece whose side they come from
+        for peg, d in loc_pegs:
+            if len(pieces) == 1 or (i == 0) == (d.z > 0):
+                j = j.fuse(peg)
+        if half_pegs and i == 1:
+            j = j.fuse(half_pegs)
+        if sockets and i == 0:
+            j = j.cut(sockets)
+        if notch is not None:
+            j = j.cut(notch)
+        if bores:
+            j = j.cut(bores)
+        if loc_bores:
+            j = j.cut(loc_bores)
+        if pins:
+            j = j.cut(pins)
+        if lug_holes:
+            j = j.cut(lug_holes)
+        if nut_traps and i == len(pieces) - 1:
+            j = j.cut(nut_traps)
+        if shell_cuts:
+            j = j.cut(shell_cuts)
+        if reliefs:
+            # only where the drill comes OUT - never through the guide it goes in by
+            j = j.cut(reliefs)
+        if texts and i == 0:
+            j = engrave(j, texts, font, p.get("EngraveDepth", 0.6), warnings)
+        try:
+            j = j.removeSplitter()
+        except Exception:
+            pass
+        bores_xy = [(e, r) for _, e, _, r in bore_info] + [(frame.multVec(pg["entry"]), pg["radius"])
+                                                          for pg in p.get("Pegs", [])]
+        tiles = split_for_bed(j, bores_xy, p, warnings)
+        base = ("top" if i == 0 else "bottom") if len(pieces) > 1 else ""
+        for ti, t in enumerate(tiles):
+            if len(pieces) > 1:
+                ex = p["ExplodeDistance"]
+                t.translate(App.Vector(0, 0, ex if i == 0 else -ex))
+            if len(tiles) > 1:
+                t.translate(App.Vector(ti * 6.0, 0, 0))      # show the joints
+                if p.get("Engrave", True) and font_ok():
+                    t = tile_label(t, "%d/%d" % (ti + 1, len(tiles)), p, warnings)
+            out.append(xform(t, back))
+            names.append("_".join(x for x in (base, ("tile%d" % (ti + 1)) if len(tiles) > 1 else "") if x))
+    p["_names"] = names
+    shape = Part.makeCompound(out) if len(out) > 1 else out[0]
+    for n in peg_notes:
+        warnings.append("INFO: " + n)
+    return shape, out, warnings
+
+
+BOLTS = {"M3": (3.4, 5.5, 2.8), "M4": (4.5, 7.0, 3.6), "M5": (5.5, 8.0, 4.3), "M6": (6.6, 10.0, 5.4),
+         "#8": (4.6, 8.73, 3.6), "#10": (5.3, 9.53, 3.7), '1/4"': (6.8, 11.11, 6.0)}
+
+
+BOLT_LENGTHS = (10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120, 130, 140, 150)
+
+
+def make_peg(r, start, d, length):
+    """Cylinder peg from start along d, with a 45 degree lead-in chamfer at the far end."""
+    ch = min(0.6, 0.3 * r)
+    body = Part.makeCylinder(r, max(length - ch, 0.1), start, d)
+    tip = Part.makeCone(r, r - ch, ch, start + d * max(length - ch, 0.1), d)
+    return body.fuse(tip)
+
+

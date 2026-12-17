@@ -1,0 +1,1012 @@
+"""Operations - the program. Each kind is one hand tool doing one job on some features from one side, like an
+operation in the CAM workbench. Generate jigs groups them into printed jigs (one per family + side).
+
+Every kind works on a View: a read-only snapshot of its operation (part, the stock as it is at this point of
+the program, side, tool, settings), so the kinds below read like shop logic, not FreeCAD plumbing."""
+import json
+import math
+
+import FreeCAD as App
+import Part
+
+from ..geom import base as G
+from ..geom import holes as H
+from ..geom.faces import describe_face, side_name
+from ..jigs import JigResult
+from ..jigs import blank as JB, chain as JC, cutoff as JCO, filing as JF, outline as JO, pocket as JP
+from ..jigs import sander as JS, saw as JSAW
+from ..jigs import steps as STEP
+from ..shop import drills as DR, materials, settings, tools as TL
+from . import props as P
+from . import tree
+
+# what a jig family is called, and in what order the families of one operation are used
+FAMILY_NAMES = {
+    "cutoff": "Cut-off sleeve", "punch": "Punch template", "drill": "Drill guide", "ream": "Reamer guide",
+    "countersink": "Countersink guide", "counterbore": "Counterbore guide", "tap": "Tap guide",
+    "saw": "Saw fence", "dremel-profile": "Dremel profile template", "dremel-pocket": "Dremel pocket template",
+    "straightedge": "Straightedge template", "file": "Filing guide", "sander": "Sander pivot jig",
+    "blank": "Blank template",
+}
+FAMILY_RANK = {"blank": -1, "cutoff": 0, "punch": 1, "drill": 2, "ream": 3, "countersink": 4, "counterbore": 4,
+               "tap": 5, "saw": 6, "dremel-profile": 6, "dremel-pocket": 6, "straightedge": 6, "file": 7, "sander": 8}
+GUIDE_FAMILIES = ("punch", "drill", "ream", "countersink", "counterbore", "tap")
+REMOVES_MATERIAL = ("saw", "dremel-pocket", "dremel-profile", "straightedge", "cutoff", "file")
+
+
+def is_guide_family(fam):
+    return fam in GUIDE_FAMILIES
+
+
+# ====================================================================== the stock as it is at an operation
+
+_WS_CACHE = {}
+
+
+def work_stock(obj):
+    """The job's stock minus what earlier saw / router / grinder operations cut away (CAM's in-process
+    stock): a drill jig made after sawing a step sits on the step."""
+    base = obj.Stock.Shape
+    cutters = []
+    for p in getattr(obj, "PriorOps", []) or []:
+        if p is None or p is obj or not getattr(p, "Active", True) or not removes_material(p):
+            continue
+        sh = p.Shape
+        try:
+            if sh is not None and not sh.isNull() and sh.Volume > 1e-3:
+                cutters += G.tools_of(sh)
+        except Exception:
+            pass
+    if not cutters:
+        return base
+    try:
+        key = (obj.Name, round(base.Volume, 3)) + tuple(
+            (round(t.Volume, 3), round(t.BoundBox.XMin + 3 * t.BoundBox.YMin + 7 * t.BoundBox.ZMax, 3))
+            for t in cutters)
+    except Exception:
+        key = None
+    if key is not None and key in _WS_CACHE:
+        return _WS_CACHE[key]
+    try:
+        out = base.cut(cutters)
+        out = max(out.Solids, key=lambda x: x.Volume) if out.Solids else base
+        try:
+            out = out.removeSplitter()
+        except Exception:
+            pass
+    except Exception:
+        out = base
+    if key is not None:
+        if len(_WS_CACHE) > 64:
+            _WS_CACHE.clear()
+        _WS_CACHE[key] = out
+    return out
+
+
+def removes_material(obj):
+    return any(f in REMOVES_MATERIAL for f in getattr(obj.Proxy, "FAMILIES", ()))
+
+
+# ====================================================================== the view an operation works on
+
+class View(object):
+    """Everything an operation needs, read from the document once."""
+
+    def __init__(self, obj):
+        self.obj = obj
+        self.kind = obj.Proxy
+        self.label = obj.Label
+        self.job = tree.find_job(obj)
+        self.ready = obj.Model is not None and obj.Stock is not None and not obj.Stock.Shape.isNull()
+        self._stock = None
+
+    @property
+    def model(self):
+        return self.obj.Model.Shape
+
+    @property
+    def stock(self):
+        if self._stock is None:
+            self._stock = work_stock(self.obj)
+        return self._stock
+
+    @property
+    def direction(self):
+        return self.kind.direction(self.obj)
+
+    @property
+    def tool(self):
+        try:
+            return json.loads(self.obj.ToolData) if self.obj.ToolData else None
+        except ValueError:
+            return None
+
+    @property
+    def faces(self):
+        return [f for f in (getattr(self.obj, "Faces", []) or []) if f]
+
+    def num(self, name, default=0.0):
+        return P.num(getattr(self.obj, name, default))
+
+    def shop(self):
+        """The job's drill set, match mode and material (Settings as the fallback)."""
+        j = self.job
+        s = settings.get_all()
+        return dict(DrillSet=getattr(j, "DrillSet", s["DrillSet"]), DrillMatch=getattr(j, "DrillMatch", s["DrillMatch"]),
+                    MyDrills=s["MyDrills"], Material=getattr(j, "Material", s["Material"]),
+                    Units=getattr(j, "SheetUnits", s["Units"]), LargeHolePilot=6.0, PilotDiameter=0.0)
+
+    @property
+    def units(self):
+        return getattr(self.job, "SheetUnits", "mm")
+
+
+# ====================================================================== the base of every kind
+
+class Operation(P.Proxy):
+    ROLE = "operation"
+    KIND = "Operation"
+    FAMILIES = ("drill",)
+    TOOL_KINDS = ("Drill",)
+    TOOL_REQUIRED = False
+    HOLES = True                 # works on holes (Auto / Manual selection)
+    ALLOW_EXISTING = False       # may work on holes the stock already has (tap / ream an old part)
+    ICON = "OpDrill.svg"
+    HELP = ""
+    FIELDS = []                  # extra (type, name, group, tooltip, default)
+    FACES_HELP = None            # takes picked faces: (help with faces, help without)
+
+    def setup(self, obj):
+        P.add(obj, "App::PropertyBool", "Active", "Operation", "Include in the program", True)
+        P.add(obj, "App::PropertyString", "OpType", "Operation", "Kind of operation", self.KIND, readonly=True)
+        P.add_part_link(obj, "Model", "Operation", "Finished part")
+        P.add(obj, "App::PropertyLink", "Stock", "Operation", "Stock")
+        P.add(obj, "App::PropertyBool", "AutoCreated", "Operation",
+              "Made by Auto-program / Add suggested operations (replaced when they run again)", False)
+        P.add(obj, "App::PropertyLinkList", "PriorOps", "Operation",
+              "Earlier operations that remove material (this one works on the stock they leave)", hidden=True)
+        P.add(obj, "App::PropertyString", "ToolName", "Tool", "Tool from your library (blank = match automatically)", "")
+        P.add(obj, "App::PropertyString", "ToolData", "Tool", "Copy of the tool definition", "", hidden=True)
+        P.add(obj, "App::PropertyEnumeration", "Direction", "Operation", "Side the tool works from",
+              enum=G.DIRECTION_NAMES)
+        P.add(obj, "App::PropertyVector", "CustomDirection", "Operation", "Direction when Direction = Custom",
+              App.Vector(0, 0, 1))
+        if self.HOLES:
+            P.add(obj, "App::PropertyEnumeration", "HoleSelection", "Features",
+                  "Auto: every suitable hole on this side", enum=["Auto", "Manual"])
+            P.add(obj, "App::PropertyStringList", "Holes", "Features", "Manual: hole ids")
+            P.add(obj, "App::PropertyAngle", "MaxAngle", "Features", "Auto: holes within this angle of the side", 30.0)
+        if self.FACES_HELP:
+            P.add(obj, "App::PropertyStringList", "Faces", "Features", self.FACES_HELP[1], [])
+        P.add_all(obj, self.FIELDS)
+        P.add(obj, "App::PropertyStringList", "Program", "Output", "Steps", readonly=True)
+        P.add(obj, "App::PropertyStringList", "Warnings", "Output", "Problems", readonly=True)
+        P.add(obj, "App::PropertyString", "Summary", "Output", "Summary", "", readonly=True)
+
+    # ---------------------------------------------------------------- what every kind can be asked
+    def direction(self, obj):
+        return G.direction_vector(obj.Direction, obj.CustomDirection)
+
+    def view(self, obj):
+        return View(obj)
+
+    def holes(self, v):
+        return H.find_holes(v.model)
+
+    def auto_match(self, v, h, tool):
+        """Auto selection: does this hole suit this operation?"""
+        return True
+
+    def selected(self, obj):
+        """[(hole, entry, dir, depth, through, exists)] this operation works on."""
+        v = self.view(obj)
+        if not self.HOLES or not v.ready:
+            return []
+        return self.select(v)
+
+    def select(self, v):
+        obj = v.obj
+        D = v.direction
+        lim = math.cos(math.radians(v.num("MaxAngle")))
+        manual = obj.HoleSelection == "Manual"
+        chosen = set(obj.Holes)
+        tool = v.tool
+        claimed = claimed_holes(obj) if not manual else set()
+        out = []
+        for h in self.holes(v):
+            if manual and h.key not in chosen:
+                continue
+            res = H.hole_step(h, v.stock, D)
+            if res is None:
+                continue
+            entry, d, depth, through, exists = res
+            if exists and not self.ALLOW_EXISTING:
+                continue
+            if not manual and (d.dot(D) < lim - 1e-9 or h.key in claimed or not self.auto_match(v, h, tool)):
+                continue
+            out.append((h, entry, d, depth, through, exists))
+        return out
+
+    def steps(self, obj, family):
+        """Guide steps (jigs.steps.DrillOp) for one jig family."""
+        v = self.view(obj)
+        return self.make_steps(v, family) if v.ready else []
+
+    def make_steps(self, v, family):
+        return []
+
+    def removal(self, obj):
+        """Metal this operation takes away (its preview shape; later operations see the stock without it)."""
+        v = self.view(obj)
+        return self.removed(v) if v.ready else Part.Shape()
+
+    def removed(self, v):
+        bodies = []
+        for fam in self.FAMILIES:
+            for st in self.make_steps(v, fam):
+                if st.kind in ("TAP", "PUNCH"):
+                    continue
+                try:
+                    bodies.append(STEP.step_body(st))
+                except Exception:
+                    pass
+        return Part.makeCompound(bodies) if bodies else Part.Shape()
+
+    def template(self, obj, stock, p):
+        """Template kinds: build the jig (a JigResult) on this stock with the jig's settings p."""
+        return JigResult(warnings=["%s doesn't make a template." % self.KIND])
+
+    def describe(self, v):
+        return []
+
+    def warnings(self, v):
+        return []
+
+    def hand_regions(self, obj):
+        """[(solid, advice)] waste this operation leaves for the hand on purpose."""
+        return []
+
+    # ---------------------------------------------------------------- recompute
+    def run(self, obj):
+        v = self.view(obj)
+        if not v.ready:
+            return
+        warnings = []
+        if self.TOOL_REQUIRED and not v.tool:
+            warnings.append("Choose a %s from your tool library." % " / ".join(self.TOOL_KINDS).lower())
+        units = v.units
+        f = (lambda x: "%.3f" % (x / 25.4)) if units == "inch" else (lambda x: "%.2f" % x)
+        ul = "in" if units == "inch" else "mm"
+        lines, n, sized = [], 0, {}
+        for fam in self.FAMILIES:
+            for st in self.make_steps(v, fam):
+                if isinstance(self, Drill) and st.kind == "DRILL" and \
+                        not any(("pilot" in x or "LARGE" in x) for x in st.notes):   # taps / reams drill under on purpose
+                    sized.setdefault(round(2 * st.hole.radius, 2), st)
+                lines.append("%-5s %-14s at (%s, %s, %s) %s  depth %s%s" % (
+                    st.kind, st.drill_name, f(st.entry.x), f(st.entry.y), f(st.entry.z), ul,
+                    "THRU" if st.through else f(st.depth), ("  " + "; ".join(st.notes)) if st.notes else ""))
+                n += st.kind in STEP.GUIDE_KINDS + ("CHAIN", "CLEAR")
+        lines += self.describe(v)
+        if not lines and isinstance(self, Drill) and claimed_holes(obj):
+            lines = ["(nothing left to drill here: the Tap / Ream operations drill these holes themselves - you can "
+                     "delete this operation)"]
+        obj.Program = lines or ["(nothing to do - check the tool and features)"]
+        t = v.tool
+        mat = materials.get(v.shop()["Material"])
+        if t and t.get("kind") == "Rotary bit (Dremel)" and "carbide" not in t["name"].lower() and mat.steel:
+            warnings.append("%s won't cut %s - choose a carbide cutter (tungsten carbide, Dremel 9901 style) for "
+                            "this operation." % (t["name"], mat.name.split(" (")[0].lower()))
+        if removes_material(obj) and str(getattr(obj.Stock, "StockType", "")).startswith("Part"):
+            warnings.append("The stock is set to the finished part itself, so there's no metal for this to cut away. "
+                            "Choose stock: the bar / plate you start from (or Bounding box).")
+        for hd, st in sorted(sized.items()):         # the drills you have vs the hole sizes in the model
+            diff = st.drill_d - hd
+            if diff < -0.21:
+                warnings.append("The Ø%.2f mm hole(s) would be drilled %s - %.2f mm under size, the closest drill in "
+                                "your set. Get a %s drill (then add it in Settings > My drills), or open the hole "
+                                "up with a round file." % (hd, st.drill_name, -diff, DR.suggest(hd)))
+            elif diff > 0.3:
+                warnings.append("The Ø%.2f mm hole(s) would be drilled %s - %.2f mm over size, the closest drill in "
+                                "your set. If the fit matters, get a %s drill (then add it in Settings > My drills)."
+                                % (hd, st.drill_name, diff, DR.suggest(hd)))
+        obj.Warnings = warnings + self.warnings(v)
+        obj.Summary = "%s%s%s" % (self.KIND, (" - " + t["name"]) if t else "", (", %d hole(s)" % n) if n else "")
+        try:
+            obj.Shape = self.removed(v)
+        except Exception as ex:
+            obj.Warnings = list(obj.Warnings) + ["Preview failed: %s" % ex]
+
+
+def claimed_holes(obj):
+    """Holes another active operation drills itself (taps / reams drill their own pilot)."""
+    if not isinstance(obj.Proxy, Drill):
+        return set()
+    keys = set()
+    for o in tree.operations(tree.find_job(obj)):
+        if o is not obj and o.Active and getattr(o, "DrillFirst", False):
+            keys.update(h.key for h, *_ in o.Proxy.selected(o))
+    return keys
+
+
+def _template_offset(t):
+    return max(0.0, (t["bushing_od"] - t["diameter"]) / 2.0) if t else 0.0
+
+
+# ====================================================================== drill press
+
+class Drill(Operation):
+    KIND = "Drill"
+    ICON = "OpDrill.svg"
+    HELP = "Drill holes. Leave the tool blank to match every hole to a drill in your set."
+
+    def auto_match(self, v, h, tool):
+        return tool is None or abs(tool["diameter"] - h.diameter) <= 0.1
+
+    def select(self, v):
+        """A through hole a drill operation from the other side can also reach is drilled once, from the end
+        with the least metal to go through to its far end, if a drill reaches; otherwise half from each end
+        so the two holes meet inside (a long small hole is beyond an ordinary drill's flutes)."""
+        out = Operation.select(self, v)
+        obj = v.obj
+        D = G.unit(v.direction)
+        order = tree.operations(v.job)
+        others = [o for o in order if o is not obj and o.Active and isinstance(o.Proxy, Drill)
+                  and G.unit(o.Proxy.direction(o)).dot(D) < -0.9]
+        v.meet, v.short = set(), {}
+        if not others:
+            return out
+        res = []
+        for h, entry, d, depth, through, exists in out:
+            other = [o for o in others if o.HoleSelection != "Manual" or h.key in o.Holes]
+            if not through or exists or not other:
+                res.append((h, entry, d, depth, through, exists))
+                continue
+            o = other[0]
+            try:
+                r_o = H.hole_step(h, work_stock(o), o.Proxy.direction(o))
+            except Exception:
+                r_o = None
+            if r_o is None:
+                res.append((h, entry, d, depth, through, exists))
+                continue
+            inward = d * -1
+            u_o = (r_o[0] - entry).dot(inward)                   # where the other end's drill starts
+            u_a, u_b = sorted((h.point(t) - entry).dot(inward) for t in (h.t0, h.t1))
+            l_self, l_other = u_b, u_o - u_a                     # drill length to reach the far end
+            reach = DR.flute(h.diameter) - 12.0                  # the guide uses ~12 mm of flute
+            if min(l_self, l_other) <= reach:
+                mine = l_self < l_other - 0.5 or (abs(l_self - l_other) <= 0.5 and
+                                                  order.index(obj) < min(order.index(x) for x in other))
+                if not mine:
+                    continue
+                dep = min(depth, l_self + 1.0)
+                if dep < depth - 0.5:
+                    v.short[h.key] = l_self
+                    res.append((h, entry, d, dep, False, exists))
+                else:
+                    res.append((h, entry, d, depth, through, exists))
+                continue
+            u_m = min(max(0.5 * u_o, u_a + 1.0), u_b - 1.0)     # meet inside the hole
+            v.meet.add(h.key)
+            res.append((h, entry, d, u_m + 1.0, False, exists))
+        return res
+
+    def make_steps(self, v, family):
+        if family != "drill":
+            return []
+        p, tool = v.shop(), v.tool
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            notes = []
+            if h.key in getattr(v, "meet", ()):
+                notes.append("half from each end - stops just past the middle")
+            if h.key in getattr(v, "short", {}):
+                notes.append("drilled from this end only: it breaks through into the hole's far end at %.0f mm"
+                             % v.short[h.key])
+            if getattr(h, "open_side", False):
+                notes.append("breaks out of the side: clamp hard, ease off as it breaks through")
+            st = STEP.make(h, entry, d, depth, through, h.diameter, "", "DRILL", family, v.label, notes)
+            if tool:
+                st.drill_name, st.drill_d = tool["name"].replace("Drill ", ""), tool["diameter"]
+            else:
+                STEP.pick_drill(st, h.diameter, p)
+            st.tip_extra = 0.3 * st.drill_d
+            out.append(st)
+        return out
+
+
+class ChainDrill(Operation):
+    KIND = "Chain drill"
+    HOLES = False
+    ICON = "OpChain.svg"
+    HELP = ("Rough out the outline and pockets with a row of holes (needs stock bigger than the part). Break the "
+            "webs and file / Dremel to the line.")
+    FIELDS = [("App::PropertyLength", "ChainDiameter", "Chain", "Drill for the chain (if no tool is chosen)", 4.0),
+              ("App::PropertyLength", "ChainWeb", "Chain", "Material left between holes", 0.6),
+              ("App::PropertyLength", "FinishAllowance", "Chain", "Material left outside the line", 0.5),
+              ("App::PropertyBool", "ClearPockets", "Chain", "Grid of holes inside blind pockets", True)]
+    FACES_HELP = ("Roughing out down to: %s (a grid of holes, each as deep as the waste goes).",
+                  "None chosen: a chain round the part's outline (and a grid in blind pockets). Pick the floor or a "
+                  "wall of a pocket / step / slot to rough out just that.")
+
+    def make_steps(self, v, family):
+        if family != "drill":
+            return []
+        p = v.shop()
+        tool = v.tool
+        p.update(ChainDiameter=tool["diameter"] if tool else v.num("ChainDiameter"), ChainWeb=v.num("ChainWeb"),
+                 FinishAllowance=v.num("FinishAllowance"), ClearPockets=v.obj.ClearPockets)
+        region = None
+        if v.faces:
+            try:
+                region = JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"]
+            except Exception:
+                return []
+            if region is None or region.isNull():
+                return []
+        try:
+            ops = JC.chain_ops(v.model, v.stock, v.direction, p, region=region)
+        except Exception:
+            return []
+        for st in ops:
+            st.family, st.op_label = family, v.label
+            st.tip_extra = 0.3 * st.drill_d
+        return ops
+
+    def _web_cylinders(self, v, extra):
+        """The chain holes grown by half a web (+ extra): touching neighbours = the webs broken."""
+        out = []
+        for st in self.make_steps(v, "drill"):
+            d = G.unit(st.direction)
+            r = 0.5 * st.drill_d + 0.5 * v.num("ChainWeb") + extra
+            out.append(Part.makeCylinder(r, st.depth + 0.4, st.entry - d * (st.depth + 0.2), d))
+        return out
+
+    def removed(self, v):
+        sh = Operation.removed(self, v)
+        if v.faces or sh.isNull():
+            return sh
+        # a closed ring of chain holes (round a window, or round the whole outline of an oversize plate)
+        # frees the slug inside once the webs are broken: count the slug as removed
+        try:
+            grown = self._web_cylinders(v, 0.05)
+            if not grown:
+                return sh
+            rest = v.stock.cut(grown)
+            M = H.fill_holes(v.model)
+            sols = [x for x in rest.Solids if x.Volume > 1e-3]
+            if len(sols) < 2:
+                return sh
+            keep = max(sols, key=lambda x: x.common(M).Volume)
+            slugs = [x for x in sols if x is not keep and x.common(M).Volume < 0.01 * x.Volume + 1e-3]
+            if slugs:
+                return Part.makeCompound(list(sh.Solids) + slugs)
+        except Exception:
+            pass
+        return sh
+
+    def web_volume(self, obj):
+        """Metal left round the chain holes for the hand (webs + finish allowance; an over-estimate is fine -
+        it only explains leftovers)."""
+        v = self.view(obj)
+        try:
+            return sum(c.Volume for c in self._web_cylinders(v, v.num("FinishAllowance") + 0.5)) - \
+                sum(c.Volume for c in self._web_cylinders(v, -0.5 * v.num("ChainWeb")))
+        except Exception:
+            return 0.0
+
+    def roughed_out(self, obj):
+        """Volume this operation roughs out of picked pockets (for the leftover advice)."""
+        v = self.view(obj)
+        try:
+            return sum(x.Volume for x in JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"].Solids)
+        except Exception:
+            return 0.0
+
+
+class Tap(Operation):
+    KIND = "Tap"
+    FAMILIES = ("drill", "tap")
+    TOOL_KINDS = ("Tap",)
+    TOOL_REQUIRED = True
+    ALLOW_EXISTING = True
+    ICON = "OpTap.svg"
+    HELP = ("Tap threaded holes: drills the tap drill through the drill guide, then a tap guide keeps the tap "
+            "square. Auto picks the holes modelled at the tap's tap-drill or nominal size. (One Tap operation per "
+            "thread size, like one tool per operation in CAM.)")
+    FIELDS = [("App::PropertyBool", "DrillFirst", "Tap", "Also drill the tap-drill holes (in the drill guide)", True)]
+
+    def auto_match(self, v, h, tool):
+        return tool is not None and TL.match_tap([tool], h.diameter) is not None
+
+    def make_steps(self, v, family):
+        t = v.tool
+        if t is None:
+            return []
+        p = v.shop()
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            if family == "drill":
+                if not v.obj.DrillFirst or exists:
+                    continue
+                st = STEP.make(h, entry, d, depth, through, t["tap_drill"], "", "DRILL", family, v.label,
+                               ["tap drill for %s" % t["thread"]])
+                name, dd, _ = DR.snap(t["tap_drill"], p["DrillSet"], "Nearest", p["MyDrills"])
+                if abs(dd - t["tap_drill"]) > 0.05:     # a smaller drill breaks taps, a bigger one strips threads
+                    name, dd = "%.2f mm" % t["tap_drill"], t["tap_drill"]
+                    st.notes.append("%s is not in your drill set - get one (the %s tap drill)" % (name, t["thread"]))
+                st.drill_name, st.drill_d, st.tip_extra = name, dd, 0.3 * dd
+                out.append(st)
+            elif family == "tap":
+                tdepth = depth if through else max(depth - 2 * (t["pitch"] or 0.0), 1.0)
+                out.append(STEP.make(h, entry, d, tdepth, through, t["diameter"], t["thread"], "TAP", family,
+                                     v.label, ["thread %s - back off every half turn" %
+                                               ("through" if through else "%.1f deep" % tdepth)], tip=0.0))
+        return out
+
+
+class Ream(Operation):
+    KIND = "Ream"
+    FAMILIES = ("drill", "ream")
+    TOOL_KINDS = ("Reamer",)
+    TOOL_REQUIRED = True
+    ALLOW_EXISTING = True
+    ICON = "OpReam.svg"
+    HELP = "Accurate holes: drills slightly undersize, then reams through a reamer guide."
+    FIELDS = [("App::PropertyBool", "DrillFirst", "Ream", "Also drill the undersize holes (in the drill guide)", True)]
+
+    def auto_match(self, v, h, tool):
+        return tool is not None and abs(tool["diameter"] - h.diameter) <= 0.05
+
+    def make_steps(self, v, family):
+        t = v.tool
+        if t is None:
+            return []
+        p = v.shop()
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            if family == "drill":
+                if not v.obj.DrillFirst or exists:
+                    continue
+                under = t["diameter"] - (0.2 if t["diameter"] <= 6 else 0.3)
+                name, dd, _ = DR.snap(under, p["DrillSet"], "Next smaller", p["MyDrills"])
+                out.append(STEP.make(h, entry, d, depth, through, dd, name, "DRILL", family, v.label,
+                                     ["undersize for %.2f reamer" % t["diameter"]]))
+            elif family == "ream":
+                out.append(STEP.make(h, entry, d, depth, through, t["diameter"], t["name"].replace("Reamer ", ""),
+                                     "REAM", family, v.label, ["slow, plenty of oil, don't reverse"], tip=0.5))
+        return out
+
+
+class Countersink(Operation):
+    KIND = "Countersink"
+    FAMILIES = ("countersink",)
+    TOOL_KINDS = ("Countersink",)
+    TOOL_REQUIRED = True
+    ALLOW_EXISTING = True
+    ICON = "OpCsink.svg"
+    HELP = "Countersinks for flat-head screws, with a depth stop so they all come out the same size."
+    FIELDS = [("App::PropertyLength", "CsinkDiameter", "Countersink", "Diameter at the surface (0 = from the model)",
+               0.0)]
+
+    def auto_match(self, v, h, tool):
+        return bool(h.csinks)
+
+    def make_steps(self, v, family):
+        t = v.tool
+        if family != "countersink" or not t:
+            return []
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            dc = v.num("CsinkDiameter") or (max(c[0] for c in h.csinks) if h.csinks else 0.0)
+            if dc <= h.diameter:
+                continue
+            ang = t["angle"] or 90.0
+            plunge = (dc / 2) / math.tan(math.radians(ang / 2))
+            st = STEP.make(h, entry, d, plunge, False, t["diameter"], "%g° csink" % ang, "CSINK", family, v.label,
+                           ["to Ø%.2f at the surface" % dc], tip=0.0)
+            st.angle = ang
+            out.append(st)
+        return out
+
+
+class Counterbore(Operation):
+    KIND = "Counterbore"
+    FAMILIES = ("counterbore",)
+    TOOL_KINDS = ("Counterbore",)
+    TOOL_REQUIRED = True
+    ALLOW_EXISTING = True
+    ICON = "OpCbore.svg"
+    HELP = "Counterbores for socket-head screws, with a depth stop."
+
+    def auto_match(self, v, h, tool):
+        return bool(h.cbore_info) and (not tool or any(abs(c[0] - tool["diameter"]) < 0.2 for c in h.cbore_info))
+
+    def make_steps(self, v, family):
+        t = v.tool
+        if family != "counterbore" or not t:
+            return []
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            if not h.cbore_info:
+                continue
+            dcb, c0, c1 = max(h.cbore_info, key=lambda c: c[0])
+            out.append(STEP.make(h, entry, d, abs(c1 - c0), False, t["diameter"], t["name"], "CBORE", family, v.label,
+                                 ["Ø%.2f x %.2f deep" % (dcb, abs(c1 - c0))], tip=0.0))
+        return out
+
+
+class Punch(Operation):
+    KIND = "Punch template"
+    FAMILIES = ("punch",)
+    TOOL_KINDS = ("Center punch",)
+    ICON = "OpPunch.svg"
+    HELP = ("Quickest jig: a thin template to centre-punch every hole, then drill on the drill press without a "
+            "guide. Good for one-offs.")
+
+    def make_steps(self, v, family):
+        if family != "punch":
+            return []
+        dia = v.tool["diameter"] if v.tool else 6.35
+        return [STEP.make(h, entry, d, 0.0, True, dia, "punch", "PUNCH", family, v.label,
+                          ["then drill %.2f" % h.diameter], tip=0.0)
+                for h, entry, d, depth, through, exists in self.select(v)]
+
+
+# ====================================================================== templates (hand tools)
+
+class TemplateOp(Operation):
+    HOLES = False
+    REMOVAL = "outline"          # what jigs.outline.removal takes away
+
+    def removed(self, v):
+        try:
+            return JO.removal(v.stock, v.model, v.direction, self.REMOVAL)
+        except Exception:
+            return Part.Shape()
+
+
+class DremelProfile(TemplateOp):
+    KIND = "Dremel profile"
+    FAMILIES = ("dremel-profile",)
+    TOOL_KINDS = ("Rotary bit (Dremel)",)
+    TOOL_REQUIRED = True
+    ICON = "OpProfile.svg"
+    HELP = ("Cut the part's outline to the line with a Dremel / trim router: the guide bushing (or bearing) runs "
+            "round a template that sits on the part, pegged into holes drilled earlier.")
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        if not v.tool:
+            return JigResult(warnings=["%s: choose a tool first." % v.label])
+        return JigResult.of(JO.profile_template(stock, v.model, v.direction, p, _template_offset(v.tool), 0.0))
+
+    def describe(self, v):
+        t = v.tool
+        if not t:
+            return []
+        T = v.stock.BoundBox
+        return ["ROUTE outline with %s - set the bit to reach %.1f mm below the template, several shallow passes"
+                % (t["name"], min(T.XLength, T.YLength, T.ZLength) + 0.5)]
+
+    def warnings(self, v):
+        t = v.tool
+        if t and t.get("max_depth") and v.stock.BoundBox.ZLength > t["max_depth"]:
+            return ["The stock may be thicker than the bit can cut (%.1f mm) - check the depth." % t["max_depth"]]
+        return []
+
+
+class DremelPocket(TemplateOp):
+    KIND = "Dremel pocket"
+    FAMILIES = ("dremel-pocket",)
+    TOOL_KINDS = ("Rotary bit (Dremel)",)
+    TOOL_REQUIRED = True
+    ICON = "OpPocket.svg"
+    REMOVAL = "pockets"
+    HELP = ("Clear a pocket, window or step with a Dremel / trim router. Pick the FLOOR of each pocket or step (or "
+            "one wall of a through window): only those are cleared, and the template gets an opening for each. "
+            "The bushing runs round the inside of each opening; open sides run off the edge of the stock. With no "
+            "floors chosen it clears everything below the top of the stock that isn't part.")
+    FACES_HELP = ("Clearing down to: %s.", "None chosen: everything below the top of the stock that isn't part is "
+                  "cleared (including an oversize border). Pick the floor of each pocket / step (or a wall of a "
+                  "through window).")
+
+    def _chosen(self, v):
+        return JP.pocket_regions(v.stock, v.model, v.direction, v.faces)
+
+    def removed(self, v):
+        if v.faces:
+            try:
+                return self._chosen(v)["removal"] or Part.Shape()
+            except Exception:
+                return Part.Shape()
+        return TemplateOp.removed(self, v)
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        if not v.tool:
+            return JigResult(warnings=["%s: choose a tool first." % v.label])
+        return JigResult.of(JP.pocket_template(stock, v.model, v.direction, p, _template_offset(v.tool),
+                                               faces=v.faces))
+
+    def describe(self, v):
+        t = v.tool
+        if not t:
+            return []
+        lines = []
+        if v.faces:
+            try:
+                for nm, d in zip(v.faces, self._chosen(v)["depths"]):
+                    desc = describe_face(v.model, nm)
+                    if " wall " in desc:
+                        lines.append("ROUTE the opening beside %s (%s): right through, %.1f mm - drill a start hole "
+                                     "in the middle first" % (desc, nm, d))
+                    else:
+                        lines.append("ROUTE down to %s (%s): %.1f mm deep, in shallow passes" % (desc, nm, d))
+            except Exception:
+                pass
+        return lines + ["ROUTE pockets with %s - set depth with the template on, inside corners come out R%.2f"
+                        % (t["name"], t["diameter"] / 2)]
+
+    def warnings(self, v):
+        if not v.faces:
+            return []
+        try:
+            ch = self._chosen(v)
+        except Exception as ex:
+            return ["Could not work out the pockets: %s" % ex]
+        out = list(ch["warnings"])
+        t = v.tool
+        if not t:
+            return out
+        reach = t.get("max_depth") or 0.0
+        for nm, op_, d in zip(v.faces, ch.get("openings", []), ch.get("depths", [])):
+            if reach and d > reach + 0.05:
+                out.append("%s is %.1f mm deep but %s only cuts %.1f mm: drill the bulk out first (a Chain drill on "
+                           "the same floor), Dremel the top %.0f mm and file the rest - or swap in a longer bit and "
+                           "set its reach in the tool library." % (nm, d, t["name"], reach, reach))
+            try:
+                inner = op_.makeOffset2D(-(t["bushing_od"] / 2.0 + 0.05), 0, False, False, False)
+                too_small = inner.isNull() or inner.Area < 1e-3
+            except Exception:
+                too_small = False
+            if too_small and t.get("bushing_od", 0) > 0:
+                out.append("%s: the opening is narrower than the %.1f mm guide bushing, so the template can't steer "
+                           "the bit there. Drill it to just under size and file to the line (a needle file for small "
+                           "pockets)." % (nm, t["bushing_od"]))
+        return out
+
+
+class FileGuide(TemplateOp):
+    KIND = "Filing guide"
+    FAMILIES = ("file",)
+    REMOVAL = "file"
+    TOOL_KINDS = ("File",)
+    ICON = "OpFile.svg"
+    HELP = ("Finish by hand: a guide holds steel strips exactly on the finish line of the outline - file until the "
+            "file rides on the steel. Or pick the floor of a flat / step / keyway: a cradle with two hardened pins "
+            "at its height.")
+    FIELDS = [("App::PropertyLength", "RailDiameter", "Filing",
+               "Hardened pins the file rides on when filing a floor (1/4\" dowel pins = 6.35 mm)", 6.35)]
+    FACES_HELP = ("Filing down to: %s - a cradle with two hardened pins at that height.",
+                  "None chosen: a guide round the whole outline. Pick the floor of a flat, step or keyway (open at "
+                  "both ends) to file just that, with two pins at its height.")
+
+    def removed(self, v):
+        if v.faces:
+            try:
+                return JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"] or Part.Shape()
+            except Exception:
+                return Part.Shape()
+        return TemplateOp.removed(self, v)
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        if v.faces:
+            return JigResult.of(JF.floor_file_guide(stock, v.model, v.direction,
+                                                    dict(p, RailDiameter=v.num("RailDiameter", 6.35)), v.faces,
+                                                    units=v.units))
+        insert = v.tool["insert"] if v.tool else 3.0
+        return JigResult.of(JO.profile_template(stock, v.model, v.direction, p, 0.0, insert))
+
+    def jig_type(self, obj):
+        return "file-floor" if self.view(obj).faces else "file"
+
+    def describe(self, v):
+        if v.faces:
+            return ["FILE %s flat down to the two pins in the cradle" % ", ".join(v.faces)]
+        return ["FILE outline to the steel strips"]
+
+
+class Straightedge(TemplateOp):
+    KIND = "Straightedge cut"
+    FAMILIES = ("straightedge",)
+    TOOL_KINDS = ("Straightedge tool",)
+    TOOL_REQUIRED = True
+    ICON = "OpGrinder.svg"
+    HELP = ("Straight cuts with an angle grinder or jigsaw: a template sets a steel straightedge at the tool's "
+            "offset from the line; the template comes off before you cut.")
+    FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Cut this far outside the line (file / sand after)",
+               0.5)]
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        if not v.tool:
+            return JigResult(warnings=["%s: choose a tool first." % v.label])
+        # straightedge edge = finish line moved into the part by (offset - allowance): the blade's keeper side
+        # runs FinishAllowance outside the line
+        return JigResult.of(JO.straightedge_template(stock, v.model, v.direction, p,
+                                                     v.tool["offset"] - v.num("FinishAllowance")))
+
+    def describe(self, v):
+        return ["CUT straight edges along the clamped straightedge, %.1f mm outside the line - lift the printed "
+                "template off first, plastic and a grinder / blade don't mix" % v.num("FinishAllowance")]
+
+    def warnings(self, v):
+        return [TL.offset_warning(v.tool)] if v.tool and v.tool["offset"] <= 0 else []
+
+
+class BlankTemplate(TemplateOp):
+    KIND = "Blank template"
+    FAMILIES = ("blank",)
+    TOOL_KINDS = ("Straightedge tool",)
+    ICON = "OpBlank.svg"
+    HELP = ("Cut the blank (the job's stock) out of a bigger sheet or plate: a printed corner template hooks over a "
+            "square factory corner of the sheet, and its two far edges set the straightedge for the two cuts (or "
+            "are the lines to scribe, with no tool chosen). Always the first step.")
+    FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Cut this far outside the blank's size", 0.5)]
+
+    def removed(self, v):
+        return Part.Shape()
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        off = v.tool["offset"] if v.tool else 0.0
+        # the straightedge sits `offset` inside the cut line; the cut runs FinishAllowance outside the blank
+        off = max(0.0, off - v.num("FinishAllowance")) if off > 0 else 0.0
+        return JigResult.of(JB.blank_template(stock, v.direction, p, off, units=v.units))
+
+    def describe(self, v):
+        cl = getattr(v.obj.Stock, "CutList", "") or "the stock size"
+        t = v.tool
+        return ["BLANK %s - hook the template on a square factory corner, %s" % (
+            cl, "set the straightedge to its far edges and cut" if t and t["offset"] > 0 else
+            "scribe along its far edges and cut just outside the lines")]
+
+    def warnings(self, v):
+        w = []
+        if v.tool and v.tool["offset"] <= 0:
+            w.append(TL.offset_warning(v.tool) + " (Or choose no tool here and scribe the blank's lines instead.)")
+        if not str(getattr(v.obj.Stock, "StockType", "")).startswith(("Standard", "Bounding", "Custom")):
+            w.append("A blank template is for stock you cut from a bigger sheet - set the stock to a sheet / plate "
+                     "size or Bounding box first.")
+        return w
+
+
+class Cutoff(TemplateOp):
+    KIND = "Cut-off"
+    FAMILIES = ("cutoff",)
+    TOOL_KINDS = ("Saw",)
+    ICON = "OpSaw.svg"
+    REMOVAL = "ends"
+    HELP = "Cut bar stock to length: a sleeve with an end stop and a saw slot at each end of the part."
+    FIELDS = [("App::PropertyLength", "EndAllowance", "Cut", "Leave this much to file / face the ends", 0.5)]
+
+    @staticmethod
+    def bar_axis(obj):
+        """The axis the bar runs along: where the stock sticks out past the part most."""
+        try:
+            sb, mb = obj.Stock.Shape.BoundBox, obj.Model.Shape.BoundBox
+        except Exception:
+            return None
+        extra, ax = max((sb.XLength - mb.XLength, 0), (sb.YLength - mb.YLength, 1), (sb.ZLength - mb.ZLength, 2))
+        return App.Vector(*[1.0 if i == ax else 0.0 for i in range(3)]) if extra >= 0.1 else None
+
+    def direction(self, obj):
+        """Always across the bar, whatever Direction says (a bar standing on end has no 'top' to saw from)."""
+        D = Operation.direction(self, obj)
+        ax = self.bar_axis(obj)
+        if ax is not None and abs(G.unit(D).dot(ax)) > 0.9:
+            return App.Vector(0, 0, 1) if abs(ax.z) < 0.9 else App.Vector(0, 1, 0)
+        return D
+
+    def fix_direction(self, obj):
+        """Set Direction across the bar if it looks down the bar. Returns True if it changed."""
+        ax = self.bar_axis(obj)
+        if ax is None or abs(G.unit(Operation.direction(self, obj)).dot(ax)) < 0.9:
+            return False
+        obj.Direction = "+Z (Top)" if abs(ax.z) < 0.9 else "+Y (Back)"
+        return True
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        kerf = v.tool["kerf"] if v.tool else 1.0
+        return JigResult.of(JCO.cutoff_sleeve(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
+
+    def describe(self, v):
+        return ["SAW to length in the cut-off sleeve, %.1f mm left to file" % v.num("EndAllowance")]
+
+
+class SawCut(TemplateOp):
+    KIND = "Saw cut"
+    FAMILIES = ("saw",)
+    TOOL_KINDS = ("Saw",)
+    ICON = "OpSawCut.svg"
+    REMOVAL = "pockets"
+    HELP = ("Hacksaw away a step, shoulder or rebate along printed fences. Pick the faces of the part to cut along "
+            "(for a step: its wall AND its floor) - each cut comes from the side with the shortest cut. With no "
+            "faces chosen it makes a fence for every flat face that runs straight down from Direction.")
+    FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Leave this much outside the line to file", 0.5)]
+    FACES_HELP = ("Cutting along: %s.\nFor a step, pick both its wall and its floor.",
+                  "None chosen: every straight cut from the Direction side. Click the faces to cut along on the part.")
+
+    def plan(self, obj):
+        v = self.view(obj)
+        if not v.ready or not v.faces:
+            return [], []
+        return JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+
+    def removed(self, v):
+        if not v.faces:      # a cut from one side frees nothing by itself (a step needs its wall AND floor cut)
+            return Part.Shape()
+        try:
+            return JSAW.saw_removal(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+        except Exception:
+            return Part.Shape()
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        kerf = v.tool["kerf"] if v.tool else 1.0
+        return JigResult.of(JSAW.saw_fences(stock, v.model, v.direction, p, kerf, v.num("FinishAllowance"),
+                                            faces=v.faces))
+
+    def describe(self, v):
+        if v.faces:
+            try:
+                plan, _ = JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+            except Exception:
+                return []
+            return ["SAW from the %s along fence %d, %.1f mm deep - %s (%s)"
+                    % (side_name(D), i + 1, depth, describe_face(v.model, nm), nm)
+                    for i, (nm, f, n, D, depth) in enumerate(plan)] or ["(none of the chosen faces can be sawn)"]
+        try:
+            faces, _, _ = JSAW.saw_faces(v.stock, v.model, v.direction)
+        except Exception:
+            return []
+        return ["SAW straight down %.1f mm along fence %d" % (d, i + 1) for i, (_, _, d) in enumerate(faces)] or \
+            ["(no straight cuts from this side - pick the faces to cut along)"]
+
+    def warnings(self, v):
+        if not v.faces:
+            return []
+        try:
+            return JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))[1]
+        except Exception as ex:
+            return ["Could not plan the saw cuts: %s" % ex]
+
+
+class SanderRadius(TemplateOp):
+    KIND = "Sander radius"
+    FAMILIES = ("sander",)
+    TOOL_KINDS = ("Sander",)
+    ICON = "OpSander.svg"
+    HELP = ("Perfect round ends: the part pivots on a pin through its hole against the disc sander. A printed gauge "
+            "sets the pivot at the right distance.")
+
+    def removed(self, v):
+        return Part.Shape()
+
+    def template(self, obj, stock, p):
+        v = self.view(obj)
+        bb = stock.BoundBox
+        return JigResult.of(JS.sander_pivots(v.model, v.direction, p, App.Vector(bb.XMax + 20, bb.YMin, bb.ZMin)))
+
+    def describe(self, v):
+        return ["SAND R%.2f round end%s" % (R, "" if h else " (no pivot hole!)")
+                for R, h in JS.radius_arcs(v.model, v.direction)]
+
+
+KINDS = [BlankTemplate, Drill, ChainDrill, Tap, Ream, Countersink, Counterbore, Punch, Cutoff, SawCut, DremelProfile,
+         DremelPocket, Straightedge, FileGuide, SanderRadius]
+BY_KIND = {k.KIND: k for k in KINDS}

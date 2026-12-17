@@ -1,0 +1,167 @@
+"""The program: adding operations in shop order, moving them, the in-process stock chain, tools,
+and Auto-program (one drill operation per side)."""
+import json
+import re
+
+import FreeCAD as App
+
+from ..doc import operations as OPS
+from ..doc import props as P
+from ..doc import tree
+from ..geom import base as G
+from ..geom import holes as H
+from ..shop import drills as DR, settings, tools as TL
+
+
+def operations(job):
+    return tree.operations(job)
+
+
+def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, faces=None, label=None, auto=False):
+    """A new operation of this kind (an operations class or its KIND name) at the end of the program
+    (a Blank template goes first: you cut the blank before anything else)."""
+    cls = OPS.BY_KIND[kind] if isinstance(kind, str) else kind
+    doc = job.Document
+    o = doc.addObject("Part::FeaturePython", "Op")
+    cls(o)
+    o.Model, o.Stock = job.Model, job.Stock
+    if custom is not None:
+        o.Direction, o.CustomDirection = "Custom", custom
+    else:
+        o.Direction = direction
+    if tool is None and (cls.TOOL_REQUIRED or cls.TOOL_KINDS[0] != "Drill"):
+        tool = last_tool(cls)
+    if tool:
+        set_tool(o, tool)
+    if holes and cls.HOLES:
+        o.HoleSelection, o.Holes = "Manual", list(holes)
+    if faces and cls.FACES_HELP:
+        o.Faces = list(faces)
+    o.AutoCreated = auto
+    o.Label = label or "%02d %s" % (len(operations(job)) + 1, cls.KIND)
+    P.view_provider(o, "VPOperation")
+    grp = list(job.Group)
+    first_jig = next((i for i, x in enumerate(grp) if tree.role(x) in ("jig", "simulation")), len(grp))
+    if cls is OPS.BlankTemplate:
+        first_op = next((i for i, x in enumerate(grp) if tree.role(x) == "operation"
+                         and not isinstance(x.Proxy, OPS.BlankTemplate)), first_jig)
+        grp.insert(first_op, o)
+    else:
+        grp.insert(first_jig, o)
+    job.Group = grp
+    if cls is OPS.Cutoff and custom is None:
+        o.Proxy.fix_direction(o)
+    if cls is OPS.BlankTemplate and label is None:
+        renumber(job)
+    refresh_chain(job)
+    return o
+
+
+def remove(job, op):
+    job.Group = [x for x in job.Group if x is not op]
+    job.Document.removeObject(op.Name)
+
+
+def renumber(job):
+    """Keep the '01 Drill' numbering in program order (labels you typed yourself are left alone)."""
+    for n, o in enumerate(operations(job)):
+        m = re.match(r"^\d\d (.*)$", o.Label)
+        if m:
+            o.Label = "%02d %s" % (n + 1, m.group(1))
+
+
+def reorder(job, ops_in_order):
+    """Put the operations in this order (other objects keep their places)."""
+    it = iter(ops_in_order)
+    job.Group = [next(it) if tree.role(o) == "operation" else o for o in job.Group]
+    renumber(job)
+    refresh_chain(job)
+
+
+def move(op, delta):
+    """Move an operation up (-1) or down (+1). Returns True if it moved."""
+    job = tree.find_job(op)
+    ops = operations(job)
+    if op not in ops:
+        return False
+    i, k = ops.index(op), ops.index(op) + delta
+    if not 0 <= k < len(ops):
+        return False
+    ops[i], ops[k] = ops[k], ops[i]
+    reorder(job, ops)
+    for o in operations(job):
+        o.touch()
+    return True
+
+
+def refresh_chain(job):
+    """Point every operation at the material-removing operations before it (its in-process stock)."""
+    prior = []
+    for o in operations(job):
+        if list(o.PriorOps or []) != prior:
+            try:
+                o.PriorOps = list(prior)
+            except Exception:
+                pass
+        if OPS.removes_material(o):
+            prior.append(o)
+
+
+def set_tool(op, tool):
+    op.ToolData = json.dumps(tool) if tool else ""
+    op.ToolName = tool["name"] if tool else ""
+    op.touch()
+    if tool:                 # the next operation of this kind starts with the same tool
+        try:
+            settings.save({"LastTool_" + type(op.Proxy).__name__: tool["name"]})
+        except Exception:
+            pass
+
+
+def last_tool(cls):
+    """The tool last used for this kind of operation (if it's still in the library)."""
+    name = settings.raw("LastTool_" + cls.__name__)
+    if name:
+        t = TL.find(TL.load(), name)
+        if t and t["kind"] in cls.TOOL_KINDS:
+            return t
+    return None
+
+
+def job_tools(job):
+    return TL.everything(getattr(job, "DrillSet", settings.get("DrillSet")), settings.get("MyDrills"))
+
+
+def auto_program(job):
+    """Drill operations for every hole, one per side (replaces earlier auto-made operations). A through hole too
+    long for one jobber drill gets a drill operation from the other end too (the two meet in the middle)."""
+    for o in operations(job):
+        if o.AutoCreated:
+            remove(job, o)
+    holes = H.find_holes(job.Model.Shape)
+    try:
+        job.Stock.touch()
+        job.Stock.recompute()
+        holes = [h for h in holes if H.still_to_drill(h, job.Stock.Shape)]
+    except Exception:
+        pass
+    made = []
+    sides = H.plan_setups(holes)
+    for d, name, keys in sides:
+        made.append(add(job, OPS.Drill, name or "+Z (Top)", None if name else d,
+                        holes=None if len(sides) == 1 else keys, auto=True))
+    by_key = {h.key: h for h in holes}
+    extra = {}
+    for d, name, keys in sides:
+        for k in keys:
+            h = by_key.get(k)
+            if h is None or not h.through or h.length + 12.0 <= DR.reach(h.diameter):
+                continue
+            opp = G.unit(d) * -1
+            extra.setdefault((G.direction_name(opp), (round(opp.x, 6), round(opp.y, 6), round(opp.z, 6))),
+                             []).append(k)
+    for (nm, v), keys in extra.items():
+        if nm and any(name == nm for _, name, _ in sides):
+            continue          # that side already has a drill operation: it takes these holes too
+        made.append(add(job, OPS.Drill, nm or "+Z (Top)", None if nm else App.Vector(*v), holes=keys, auto=True))
+    return made

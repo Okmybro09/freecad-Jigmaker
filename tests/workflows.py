@@ -1,0 +1,855 @@
+"""Jig Maker workflow tests: many different parts, each taken the whole way a user would take it -
+New jig job -> choose stock -> add operations (picking faces where needed) -> Generate jigs ->
+Check job -> Post process (STLs + setup sheet).
+
+Run inside FreeCAD (Macro / Python console):  exec(open(".../tests/workflows.py").read())
+or without FreeCAD on real OpenCASCADE geometry:
+    PYTHONPATH=tests/occ_shim python3 tests/workflows.py [name-filter]
+
+Every workflow gets the same generic checks (no crash, valid jigs, jigs clear of the stock they sit on,
+Check job without errors, nothing left un-cut inside the part, STLs written and fitting the bed, a setup
+sheet with shop steps), plus checks of its own.
+"""
+import math
+import subprocess
+import os
+import sys
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import FreeCAD as App  # noqa: E402
+import Part  # noqa: E402
+
+import jigmaker.api as jm  # noqa: E402
+from jigmaker.doc import jig as JIG, operations as OPS  # noqa: E402
+from jigmaker.geom import faces as FACES  # noqa: E402
+from jigmaker.gui import samples  # noqa: E402
+from jigmaker.output import post, printing as PRN  # noqa: E402
+from jigmaker.plan import advisor as AD  # noqa: E402
+from jigmaker.shop import settings, tools as TL  # noqa: E402
+
+V = App.Vector
+OUT = os.path.join(HERE, "test_output", "workflows")
+LIB = TL.defaults()
+RESULTS = []
+
+
+def tool(name):
+    t = TL.find(LIB, name)
+    assert t is not None, "no tool " + name
+    return t
+
+
+def feature(doc, name, shape):
+    o = doc.addObject("Part::Feature", name)
+    o.Shape = shape.removeSplitter() if hasattr(shape, "removeSplitter") else shape
+    doc.recompute()
+    return o
+
+
+def face(shape, want):
+    """Name of the flat face whose (centre, normal) satisfies want."""
+    hits = ["Face%d" % (i + 1) for i, f in enumerate(shape.Faces)
+            if isinstance(f.Surface, Part.Plane) and want(*FACES.face_frame(f))]
+    assert hits, "no face matches"
+    return hits[0]
+
+
+def up(z):
+    return lambda c, n: abs(n.z - 1) < 1e-6 and abs(c.z - z) < 1e-3
+
+
+def facing(axis, sign, at):
+    i = "xyz".index(axis)
+    return lambda c, n: abs((n.x, n.y, n.z)[i] - sign) < 1e-6 and abs((c.x, c.y, c.z)[i] - at) < 1e-3
+
+
+def set_stock(job, **kw):
+    for k, v in kw.items():
+        setattr(job.Stock, k, v)
+    job.Document.recompute()
+
+
+def holes(shape, *pts_r, axis=V(0, 0, 1), z0=-5.0, length=200.0):
+    """Cut through holes: pts_r = ((x, y, r), ...) along axis."""
+    for x, y, r in pts_r:
+        if axis.z:
+            shape = shape.cut(Part.makeCylinder(r, length, V(x, y, z0), axis))
+        elif axis.y:
+            shape = shape.cut(Part.makeCylinder(r, length, V(x, z0, y), axis))
+        else:
+            shape = shape.cut(Part.makeCylinder(r, length, V(z0, x, y), axis))
+    return shape
+
+
+# ------------------------------------------------------------------------------------- the parts
+def wf_plate_drill_tap(doc):
+    """Mounting plate from plate stock: 4 clearance holes, 2 tapped M5."""
+    s = Part.makeBox(100, 60, 6)
+    s = holes(s, (10, 10, 3.25), (90, 10, 3.25), (10, 50, 3.25), (90, 50, 3.25), (40, 30, 2.1), (60, 30, 2.1))
+    job = jm.new_job(feature(doc, "Plate", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Plate / sheet")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Tap, tool=tool("Tap M5x0.8"))
+    return job, dict(min_jigs=2, sheet_has=("TAP",))
+
+
+def wf_csink_cbore_block(doc):
+    """Block with 2 countersunk and 2 counterbored M5 holes."""
+    s = Part.makeBox(60, 40, 15)
+    for x in (15, 45):
+        s = s.cut(Part.makeCylinder(2.75, 30, V(x, 10, -5)))
+        s = s.cut(Part.makeCone(0, 7.5, 7.5, V(x, 10, 7.5)))            # 90 deg countersink, Ø15 at top
+        s = s.cut(Part.makeCylinder(2.75, 30, V(x, 30, -5)))
+        s = s.cut(Part.makeCylinder(5.0, 5.5, V(x, 30, 9.5)))           # Ø10 x 5.5 counterbore
+    job = jm.new_job(feature(doc, "Block", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Countersink, tool=tool("Countersink 90° 12.4 mm"))
+    jm.add(job, OPS.Counterbore,
+                tool=[t for t in LIB if t["kind"] == "Counterbore" and t["name"].startswith("Counterbore M5")][0])
+    return job, dict(min_jigs=3, sheet_has=("CSINK", "CBORE"))
+
+
+def wf_round_bar_crossholes(doc):
+    """Ø20 round bar, 2 cross holes, cut to length from round bar stock."""
+    s = Part.makeCylinder(10, 80, V(0, 0, 0), V(1, 0, 0))
+    s = s.cut(Part.makeCylinder(3, 40, V(20, 0, -20))).cut(Part.makeCylinder(3, 40, V(60, 0, -20)))
+    job = jm.new_job(feature(doc, "Pin", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Round bar", LengthAllowance=8)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Cutoff, tool=tool("Hacksaw"))
+    return job, dict(min_jigs=2)
+
+
+def wf_tube_clamshell_bolted(doc):
+    """Round tube with cross holes in a bolted clamshell."""
+    job = jm.new_job(samples.tube(doc), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Round tube", LengthAllowance=0)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")            # the cross hole
+
+    def tweak(jigs):
+        for j in jigs:
+            j.JigStyle, j.ClampBolts, j.ExplodeDistance = "Clamshell", "M4", 0
+    return job, dict(min_jigs=1, tweak=tweak, sheet_has=("hex pocket",), clamshell=True)
+
+
+def wf_angle_from_angle_stock(doc):
+    """L bracket made from angle stock: holes in both legs."""
+    s = Part.makeBox(80, 50, 5).fuse(Part.makeBox(80, 5, 50))
+    s = holes(s, (20, 30, 2.75), (60, 30, 2.75))
+    s = s.cut(Part.makeCylinder(2.75, 20, V(20, -5, 30), V(0, 1, 0))).cut(
+        Part.makeCylinder(2.75, 20, V(60, -5, 30), V(0, 1, 0)))
+    job = jm.new_job(feature(doc, "Angle", s), doc)
+    set_stock(job, StockType="Custom shape (dimensions)", CustomProfile="Angle (L)", CustomWidth=50,
+              CustomHeight=50, CustomThickness=5, CustomCorner="Low / low", LengthAllowance=0)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+    return job, dict(min_jigs=2)
+
+
+def wf_channel(doc):
+    """U channel: holes in the web and through both flanges."""
+    s = Part.makeBox(100, 60, 30).cut(Part.makeBox(102, 52, 30, V(-1, 4, 4)))
+    s = holes(s, (25, 30, 3.25), (75, 30, 3.25))
+    s = s.cut(Part.makeCylinder(2.5, 80, V(50, -10, 18), V(0, 1, 0)))
+    job = jm.new_job(feature(doc, "Channel", s), doc)
+    set_stock(job, StockType="Custom shape (dimensions)", CustomProfile="Channel (U)", CustomWidth=60,
+              CustomHeight=30, CustomThickness=4, LengthAllowance=0)
+    jm.add(job, OPS.Drill, direction="-Z (Bottom)")
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+    return job, dict(min_jigs=2)
+
+
+def wf_slot_bar(doc):
+    """Flat bar with a 30 x 8 slot: chain-drill it, then file to the line."""
+    s = Part.makeBox(100, 25, 6)
+    slot = Part.makeBox(22, 8, 20, V(39, 8.5, -5)).fuse(Part.makeCylinder(4, 20, V(39, 12.5, -5))).fuse(
+        Part.makeCylinder(4, 20, V(61, 12.5, -5)))
+    s = s.cut(slot)
+    job = jm.new_job(feature(doc, "Slotted", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=0)
+    jm.add(job, OPS.ChainDrill)
+    jm.add(job, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    return job, dict(min_jigs=2)
+
+
+def wf_block_three_sides(doc):
+    """Square bar block with holes from the top, front and right; cut off at the end."""
+    s = Part.makeBox(50, 50, 50)
+    s = holes(s, (15, 25, 2.5), (35, 25, 2.5))
+    s = s.cut(Part.makeCylinder(2.5, 30, V(25, -5, 25), V(0, 1, 0)))
+    s = s.cut(Part.makeCylinder(2.1, 20, V(55, 25, 25), V(-1, 0, 0)))         # blind, from the right
+    job = jm.new_job(feature(doc, "Cube", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Square bar", LengthAllowance=8)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+    jm.add(job, OPS.Drill, direction="+X (Right)")
+    jm.add(job, OPS.Cutoff, tool=tool("Hacksaw"))
+    return job, dict(min_jigs=4)
+
+
+def wf_pocket_plate(doc):
+    """Plate with a pocket and two holes in the pocket floor, from an oversize block: pocket, drill, profile."""
+    s = Part.makeBox(80, 60, 10).cut(Part.makeBox(40, 30, 5, V(20, 15, 5)))
+    s = holes(s, (30, 30, 2.5), (50, 30, 2.5))
+    p = feature(doc, "Pocketed", s)
+    job = jm.new_job(p, doc)
+    set_stock(job, StockType="Bounding box", ExtXneg=6, ExtXpos=6, ExtYneg=6, ExtYpos=6)
+    bit = tool('Dremel 1/8" router bit + 5/16" bushing')
+    pk = jm.add(job, OPS.DremelPocket, tool=bit)
+    pk.Faces = [face(p.Shape, up(5))]
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.DremelProfile, tool=bit)
+    return job, dict(min_jigs=3, sheet_has=("ROUTE",))
+
+
+def wf_link_arm_radius(doc):
+    """Link arm: drill, Dremel the outline from a block, round the ends on the sander."""
+    job = jm.new_job(samples.link_arm(doc), doc)
+    set_stock(job, StockType="Bounding box", ExtXneg=5, ExtXpos=5, ExtYneg=5, ExtYpos=5)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.DremelProfile, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    jm.add(job, OPS.SanderRadius, tool=tool("Disc sander"))
+    return job, dict(min_jigs=3)
+
+
+def wf_slotted_bar_saw(doc):
+    """Square bar with a slot across the top: saw both walls, Dremel out the floor, then drill."""
+    s = Part.makeBox(100, 25, 25).cut(Part.makeBox(20, 27, 10, V(40, -1, 15)))
+    s = holes(s, (15, 12.5, 2.5), (85, 12.5, 2.5))
+    p = feature(doc, "Notched", s)
+    job = jm.new_job(p, doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Square bar", LengthAllowance=0)
+    saw = jm.add(job, OPS.SawCut, tool=tool("Hacksaw"))
+    saw.Faces = [face(p.Shape, facing("x", 1, 40)), face(p.Shape, facing("x", -1, 60))]
+    pk = jm.add(job, OPS.DremelPocket, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    pk.Faces = [face(p.Shape, up(15))]
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=3)
+
+
+def wf_big_plate_tiles(doc):
+    """Plate bigger than the printer bed: split into tiles."""
+    job = jm.new_job(samples.big_plate(doc), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=1, bed=(220, 220))
+
+
+def wf_chamfered_corner(doc):
+    """Plate with a 45 degree corner cut off by grinder along a straightedge."""
+    s = Part.makeBox(80, 60, 6)
+    cut = Part.makeBox(40, 40, 20)
+    cut.Placement = App.Placement(V(80, 30, -5), App.Rotation(V(0, 0, 1), 45))
+    s = holes(s.cut(cut), (15, 15, 2.5), (15, 45, 2.5))
+    job = jm.new_job(feature(doc, "Chamfered", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    return job, dict(min_jigs=2)
+
+
+def wf_plate_rework(doc):
+    """Existing plate gets new holes; its old holes locate the jig."""
+    old, new = samples.plate_rework(doc)
+    job = jm.new_job(new, doc)
+    set_stock(job, StockType="Existing solid", Source=old)
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=1, rework=True)
+
+
+def wf_svg_plate(doc):
+    """Plate drawn as an SVG."""
+    path = os.path.join(ROOT, "Resources", "samples", "sample_plate.svg")
+    plate = jm.svg_plate(path, thickness=5.0, doc=doc)
+    doc.recompute()
+    job = jm.new_job(plate, doc)
+    set_stock(job, StockType="Bounding box", ExtXneg=5, ExtXpos=5, ExtYneg=5, ExtYpos=5)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.ChainDrill)
+    jm.add(job, OPS.DremelProfile, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    return job, dict(min_jigs=2)
+
+
+def wf_partdesign_body(doc):
+    """Job made by selecting the Pad inside a PartDesign Body."""
+    body = doc.addObject("PartDesign::Body", "Body")
+    pad = doc.addObject("Part::Feature", "Pad")
+    pad.Shape = holes(Part.makeBox(40, 40, 8), (10, 10, 2.5), (30, 30, 2.5))
+    body.Group = [pad]
+    body.Shape = pad.Shape.copy()
+    body.Tip = pad
+    doc.recompute()
+    job = jm.new_job(pad, doc)
+    assert job.Model is body, "job didn't link the Body"
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=6)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Cutoff, tool=tool("Hacksaw"))
+    return job, dict(min_jigs=2)
+
+
+def wf_perforated_sheet(doc):
+    """Thin sheet with a crowded 6 x 4 grid of Ø3 holes: jig set A/B, centre-punch template too."""
+    s = Part.makeBox(70, 46, 1.5)
+    s = holes(s, *[(8 + 10.5 * i, 8 + 10 * j, 1.5) for i in range(6) for j in range(4)])
+    job = jm.new_job(feature(doc, "Sheet", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Punch, tool=tool('Centre punch 1/4" body'))
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=2)
+
+
+def wf_deep_hole(doc):
+    """Tall block with a deep through hole: drill-length warning expected, not an error."""
+    s = holes(Part.makeBox(30, 30, 120), (15, 15, 2.0))
+    job = jm.new_job(feature(doc, "Tall", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=1, expect_warn="drill")
+
+
+def wf_ream_dowel(doc):
+    """Plate with 2 reamed Ø6 H7 dowel holes and 2 clearance holes."""
+    s = holes(Part.makeBox(80, 40, 10), (15, 20, 3.0), (65, 20, 3.0), (40, 10, 2.75), (40, 30, 2.75))
+    job = jm.new_job(feature(doc, "Dowelled", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Ream, tool=tool("Reamer 6 mm H7"))
+    return job, dict(min_jigs=2, sheet_has=("REAM",))
+
+
+def wf_bracket_rework_existing(doc):
+    """Existing L bracket (an Existing solid) gets 3 new holes in its upright."""
+    old = Part.makeBox(80, 60, 6).fuse(Part.makeBox(80, 6, 50))
+    old = holes(old, (15, 38, 3.25), (65, 38, 3.25)).removeSplitter()
+    ex = feature(doc, "OldBracket", old)
+    new = old.cut([Part.makeCylinder(2.75, 10, V(x, -2, 35), V(0, 1, 0)) for x in (20, 40, 60)])
+    job = jm.new_job(feature(doc, "NewBracket", new), doc)
+    set_stock(job, StockType="Existing solid", Source=ex)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+    return job, dict(min_jigs=1, rework=True)
+
+
+def wf_rect_tube_two_sides(doc):
+    """Rectangular tube 50 x 25 x 2: holes through the top wall and through one side wall."""
+    s = Part.makeBox(150, 50, 25).cut(Part.makeBox(152, 46, 21, V(-1, 2, 2)))
+    s = s.cut([Part.makeCylinder(2.5, 10, V(x, 25, 20)) for x in (30, 75, 120)])
+    s = s.cut([Part.makeCylinder(2.0, 10, V(x, -2, 12.5), V(0, 1, 0)) for x in (50, 100)])
+    job = jm.new_job(feature(doc, "RectTube", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Rectangular tube",
+              LengthAllowance=0)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+    return job, dict(min_jigs=2)
+
+
+def wf_flange_bolt_circle(doc):
+    """Round flange Ø90 x 8 with a Ø30 bore and 6 holes on a Ø70 bolt circle, from round bar."""
+    s = Part.makeCylinder(45, 8).cut(Part.makeCylinder(15, 20, V(0, 0, -5)))
+    s = holes(s, *[(35 * math.cos(math.radians(60 * k)), 35 * math.sin(math.radians(60 * k)), 3.25)
+                   for k in range(6)])
+    job = jm.new_job(feature(doc, "Flange", s), doc)
+    set_stock(job, StockType="Cylinder")
+    jm.add(job, OPS.Drill)
+    return job, dict(min_jigs=1)
+
+
+def wf_gusset_triangle(doc):
+    """Triangular gusset from plate: grinder along a straightedge for the long edge, 3 holes."""
+    tri = Part.Face(Part.makePolygon([V(0, 0, 0), V(80, 0, 0), V(0, 80, 0), V(0, 0, 0)]))
+    s = G_extrude(tri, V(0, 0, 5))
+    s = holes(s, (12, 12, 2.75), (55, 12, 2.75), (12, 55, 2.75))
+    job = jm.new_job(feature(doc, "Gusset", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)"))
+    return job, dict(min_jigs=2)
+
+
+def wf_spacer_tapped_ends(doc):
+    """Square spacer 20 x 20 x 40, tapped M6 in both ends."""
+    s = Part.makeBox(40, 20, 20)
+    s = s.cut(Part.makeCylinder(2.5, 15, V(-1, 10, 10), V(1, 0, 0)))
+    s = s.cut(Part.makeCylinder(2.5, 15, V(26, 10, 10), V(1, 0, 0)))
+    job = jm.new_job(feature(doc, "Spacer", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Square bar", LengthAllowance=0)
+    jm.add(job, OPS.Drill, direction="+X (Right)")
+    jm.add(job, OPS.Drill, direction="-X (Left)")
+    jm.add(job, OPS.Tap, direction="+X (Right)", tool=tool("Tap M6x1"))
+    jm.add(job, OPS.Tap, direction="-X (Left)", tool=tool("Tap M6x1"))
+    return job, dict(min_jigs=4, sheet_has=("TAP",))
+
+
+def wf_plate_from_below(doc):
+    """Plate drilled from the underside (blind holes from the bottom)."""
+    s = Part.makeBox(70, 50, 12)
+    s = s.cut([Part.makeCylinder(2.1, 8, V(x, y, -1)) for x, y in ((15, 15), (55, 15), (35, 35))])
+    job = jm.new_job(feature(doc, "Underside", s), doc)
+    set_stock(job, StockType="Bounding box")
+    jm.add(job, OPS.Drill, direction="-Z (Bottom)")
+    return job, dict(min_jigs=1)
+
+
+def wf_sheet_metal_v45_left_side(doc):
+    """Velocity V45-150 LEFT SIDE: 12GA CRS profile with tabs, a notch, a 134.4 deg slope, radii and 4 holes.
+    Drill (US drill set) -> rough the outline with a jigsaw on a straightedge -> filing guide that pegs into
+    the drilled holes."""
+    sys.path.insert(0, HERE)
+    import v45_left_side as P
+    job = jm.new_job(feature(doc, "LeftSide", P.build()), doc)
+    job.DrillSet = "Fractional + number + letter (US full set)"
+    job.SheetUnits = "inch"
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Inch", Profile="Plate / sheet",
+              LengthAllowance=3.175)
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)"))
+    jm.add(job, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(job, OPS.BlankTemplate)     # added last, but it goes first in the program
+
+    def tweak(jigs):
+        assert jm.operations(job)[0].OpType == "Blank template", [o.Label for o in jm.operations(job)]
+        assert jigs[0].Family == "blank" and "J1 blank template" in " ".join(jm.shop_steps(job))
+        assert "12 ga" in job.Stock.CutList, job.Stock.CutList
+        d = [j for j in jigs if j.Family == "drill"][0]
+        assert len(d.Shape.Solids) == 1, "drill jig should fit the bed after trimming to the holes"
+        f = [j for j in jigs if j.Family == "file"][0]
+        assert any("drilled with J2" in x for x in f.PegInfo), list(f.PegInfo)
+        assert "V," in " ".join(jm.shop_steps(job)), "inch drill names in the shop steps"
+    return job, dict(min_jigs=4, tweak=tweak, sheet_has=("12 ga", "#21", "pushing its pegs", "factory corner"))
+
+
+def G_extrude(face, v):
+    from jigmaker.geom import base as G
+    return G.extrude(face, v)
+
+
+def wf_side_channel_hand_tools(doc):
+    """Like a machined block (cf. Front_half): a lip on the left over a channel that is open to the
+    side and bottom but closed at the top, a U-slot down from the top with a small hole carrying on
+    under it. Hand tools only: the slab beside the lip is sawn off (a partial cut stops at the lip),
+    the channel is chain-drilled from the side, the small hole is drilled once from the short end."""
+    s = Part.makeBox(30, 30, 60)
+    s = s.fuse(Part.makeBox(3, 10, 8, V(-3, 10, 50))).removeSplitter()          # the lip
+    s = s.cut(Part.makeBox(11, 14, 46, V(-1, 8, -1)))                            # channel, closed at z 45
+    u = Part.makeCylinder(3.5, 43, V(22, 27, 18)).fuse(Part.makeBox(7, 5, 43, V(18.5, 27, 18)))
+    s = s.cut(u)                                                                 # U-slot from the top
+    s = s.cut(Part.makeCylinder(1.65, 32, V(22, 27, -1)))                        # hole under it
+    p = feature(doc, "SideChannel", s)
+    job = jm.new_job(p, doc)
+    set_stock(job, StockType="Bounding box")
+    job.Material = "Alloy steel (4140 / 4130)"
+    hs = tool("Hacksaw")
+    jm.add(job, OPS.Drill)
+    jm.add(job, OPS.Drill, direction="-Z (Bottom)")
+    saw = jm.add(job, OPS.SawCut, direction="-Z (Bottom)", tool=hs)
+    sh = p.Shape
+    saw.Faces = [face(sh, facing("x", -1, 0)), face(sh, lambda c, n: abs(n.z + 1) < 1e-6 and abs(c.z - 50) < 1e-3)]
+    ch = jm.add(job, OPS.ChainDrill, direction="-X (Left)")
+    ch.Faces = [face(sh, facing("x", -1, 10))]
+    ch.ChainDiameter = 6.35
+
+    def checks(job):
+        ops = jm.operations(job)
+        top, bot, saw_, chain = ops[0], ops[1], ops[2], ops[3]
+        prog_b = " ".join(bot.Program)
+        prog_t = " ".join(top.Program)
+        return [("small hole drilled once, from the bottom", "drilled from this end only" in prog_b, prog_b),
+                ("small hole not drilled from the top", prog_t.count("DRILL") == 1, prog_t),
+                ("U-slot end breaks out of the side", "breaks out of the side" in prog_t, prog_t),
+                ("chain drill fills the channel", sum(1 for l in chain.Program if "CLEAR" in l) >= 4,
+                 list(chain.Program)),
+                ("saw: lip underside is a partial cut", any("only part of it can be sawn" in w or "two cuts" in w
+                                                            for w in saw_.Warnings), list(saw_.Warnings)),
+                ("saw frees the slab", not saw_.Shape.isNull() and saw_.Shape.Volume > 100,
+                 0 if saw_.Shape.isNull() else saw_.Shape.Volume),
+                ("leftover is only chain webs", any("webs left between the chain-drilled holes" in st_
+                                                    for st_ in jm.shop_steps(job)), jm.shop_steps(job)[-3:])]
+    return job, dict(min_jigs=4, checks=checks, sheet_has=("cobalt",))
+
+
+def wf_suggested_programs(doc):
+    """Add suggested operations on a turned pin, a drilled block from bar and a slotted plate: each program
+    must make the part with nothing left un-cut, and pressing it again must not duplicate operations."""
+    a = Part.makeCylinder(3.175, 52.4, V(0, 0, 0))            # 1/4" drill rod pin with a flat
+    a = a.cut(Part.makeBox(10, 5, 6.7, V(-5, 0.5, 12.8)))
+    b = Part.makeBox(40, 25, 20)
+    for x in (10, 30):
+        b = b.cut(Part.makeCylinder(2.5, 30, V(x, 12.5, -5)))
+    c = Part.makeBox(80, 30, 6).cut(Part.makeBox(30, 8, 10, V(25, 11, -2)))
+    jobs = []
+    for nm, sh, prof, cat in (("SugPin", a, "Round bar", "Inch"), ("SugBlock", b, "Flat bar", "Metric"),
+                              ("SugPlate", c, "Flat bar", "Metric")):
+        p = feature(doc, nm, sh)
+        j = jm.new_job(p, doc)
+        set_stock(j, StockType="Standard stock (catalog)", Catalog=cat, Profile=prof, LengthAllowance=4.0)
+        jobs.append(j)
+    for j in jobs:
+        AD.add_suggested(j)
+        AD.add_suggested(j)                 # twice: replaces its own, no duplicates
+    doc.recompute()
+    for j in jobs[1:]:
+        jm.generate(j)
+    doc.recompute()
+
+    def checks(job):
+        out = []
+        for j in jobs:
+            labels = [o.Label for o in jm.operations(j)]
+            kinds = [o.Proxy.KIND for o in jm.operations(j)]
+            left = [m for l, m in jm.check(j) if "isn't cut by any operation" in m]
+            out.append(("%s: suggested program leaves nothing un-cut" % j.Model.Label, not left, left))
+            out.append(("%s: no duplicate operations" % j.Model.Label, len(kinds) == len(set(zip(kinds,
+                        [o.Direction for o in jm.operations(j)]))), labels))
+        pin = [o.Proxy.KIND for o in jm.operations(jobs[0])]
+        out.append(("pin: cut-off, saw, filing guide (no turning)", pin == ["Cut-off", "Saw cut", "Filing guide"], pin))
+        blk = [o.Proxy.KIND for o in jm.operations(jobs[1])]
+        out.append(("block: drill + cut-off", "Drill" in blk and "Cut-off" in blk, blk))
+        plt = [o.Proxy.KIND for o in jm.operations(jobs[2])]
+        out.append(("plate: chain drill + filing guide for the window", "Chain drill" in plt and "Filing guide" in plt,
+                    plt))
+        return out
+    return jobs[0], dict(min_jigs=1, checks=checks)
+
+
+def wf_step_block_stock_deleted(doc):
+    """A user report (v0.20.0): the job's Stock was deleted, then Add suggested operations crashed
+    ('NoneType' has no attribute 'Shape'). The Stock must come back and the step block still be programmed."""
+    s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
+    s = s.cut(Part.makeCylinder(5.19 / 2, 20, V(22, 9, -2))).cut(Part.makeCylinder(3.46 / 2, 20, V(24, 22, -2)))
+    p = feature(doc, "StepNoStock", s)
+    j = jm.new_job(p, doc)
+    st = j.Stock
+    j.Group = [o for o in j.Group if o is not st]
+    j.Stock = None
+    doc.removeObject(st.Name)
+    AD.add_suggested(j)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+
+    def checks(job):
+        kinds = [o.Proxy.KIND for o in jm.operations(job)]
+        res = jm.check(job)
+        left = [m for l, m in res if "isn't cut by any operation" in m]
+        errs = [m for l, m in res if l == "error"]
+        return [("stock put back", job.Stock is not None and not job.Stock.Shape.isNull(), job.Stock),
+                ("drill suggested", "Drill" in kinds, kinds),
+                ("nothing left un-cut", not left, left),
+                ("no check errors", not errs, errs)]
+    return j, dict(min_jigs=1, checks=checks)
+
+
+def wf_flush_corner_right_back(doc):
+    """Stock Alignment Flush with FlushCorner 'Right, back, bottom': the bar hugs the part's back and bottom,
+    and the drill jig's datum notch moves to that corner."""
+    s = holes(Part.makeBox(60, 22, 8), (15, 11, 2.5), (45, 11, 2.5))
+    p = feature(doc, "CornerBar", s)
+    j = jm.new_job(p, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Inch", Profile="Flat bar", LengthAllowance=3.0,
+              FlushCorner="Right, back, bottom")
+    jm.add(j, OPS.Drill)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+
+    def checks(job):
+        sb, pb = job.Stock.Shape.BoundBox, job.Model.Shape.BoundBox
+        g = jm.jigs(job)[0]
+        jb = g.Shape.BoundBox
+
+        def solid(x, y):
+            return g.Shape.isInside(V(x, y, jb.ZMax - 0.5), 1e-3, True)
+        return [("bar flush at the back and bottom", abs(sb.YMax - pb.YMax) < 1e-6 and abs(sb.ZMin - pb.ZMin) < 1e-6,
+                 (sb.YMax, sb.ZMin)),
+                ("notch on the right-back corner", not solid(jb.XMax - 0.4, jb.YMax - 0.4), jb),
+                ("no notch at the old left-front corner", solid(jb.XMin + 0.4, jb.YMin + 0.4), jb),
+                ("shop steps name the corner", any("right, back, bottom" in x for x in jm.shop_steps(job)),
+                 jm.shop_steps(job))]
+    return j, dict(min_jigs=1, checks=checks)
+
+
+def wf_suggestions_one_group_at_a_time(doc):
+    """Add suggested operations, ticked group by group (holes, then the step, then cut-off + taps): the program
+    still runs in shop order (saw, drill, taps, cut-off), the drill op leaves the tapped holes to the taps,
+    and tap / ream suggestions start unticked."""
+    s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
+    s = s.cut(Part.makeCylinder(2.5, 20, V(22, 9, -2)))
+    for y in (5, 25):
+        s = s.cut(Part.makeCylinder(2.1, 20, V(5, y, -2)))          # M5 tap drill
+    s = s.cut(Part.makeCylinder(1.5, 20, V(5, 15, -2)))             # 3 mm dowel
+    p = feature(doc, "GroupBlock", s)
+    j = jm.new_job(p, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=6.0)
+    gs = AD.groups(j)
+    AD.add_suggested(j, only=["holes"])
+    AD.add_suggested(j, only=["shaping"])
+    taps = [k for k, _, on in gs if k.startswith("tap:M5") or k.startswith("tap:Tap M5")]
+    AD.add_suggested(j, only=["cutoff"] + taps)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+
+    def checks(job):
+        kinds = [o.Proxy.KIND for o in jm.operations(job)]
+        drill = [o for o in jm.operations(job) if o.Proxy.KIND == "Drill"]
+        drilled = [l for o in drill for l in o.Program if "DRILL" in l]
+        return [("groups offered", {"holes", "shaping", "cutoff"} <= {k for k, _, _ in gs}, gs),
+                ("taps / reamers start unticked", all(not on for k, _, on in gs if k.startswith(("tap:", "ream:"))),
+                 gs),
+                ("M5 tap offered", bool(taps), gs),
+                ("shop order", kinds == ["Saw cut", "Drill", "Tap", "Cut-off"], kinds),
+                ("drill op leaves the tapped holes", not any("4.20" in l or "(5.00, 5.00" in l for l in drilled),
+                 drilled),
+                ("check clean", not [m for l, m in jm.check(job) if l in ("error", "warn")],
+                 [m for l, m in jm.check(job) if l != "ok"])]
+    return j, dict(min_jigs=2, checks=checks)
+
+
+def wf_blank_then_datum_edges(doc):
+    """A plate cut from a sheet with a Blank template: its two far edges are hand-cut, so the drill jig
+    locates only on the two factory (datum) edges - no walls on the hand-cut sides. LocateOn = All sides
+    puts them back."""
+    s = holes(Part.makeBox(90, 50, 3), (10, 10, 2.5), (80, 40, 2.5), (80, 10, 2.5))
+    p = feature(doc, "BlankPlate", s)
+    j = jm.new_job(p, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Plate / sheet",
+              LengthAllowance=0.0)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.BlankTemplate)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+
+    def walls(g):
+        sb = job_stock_bb[0]
+        z = sb.ZMax - 1.0
+        ym, xm = 0.5 * (sb.YMin + sb.YMax), 0.5 * (sb.XMin + sb.XMax)
+        w = 0.25 + 1.5
+        sh = g.Shape
+        return dict(lo_x=sh.isInside(V(sb.XMin - w, ym, z), 1e-3, True),
+                    hi_x=sh.isInside(V(sb.XMax + w, ym, z), 1e-3, True),
+                    lo_y=sh.isInside(V(xm, sb.YMin - w, z), 1e-3, True),
+                    hi_y=sh.isInside(V(xm, sb.YMax + w, z), 1e-3, True))
+    job_stock_bb = [j.Stock.Shape.BoundBox]
+
+    def checks(job):
+        d = [g for g in jm.jigs(job) if g.Family == "drill"][0]
+        auto = walls(d)
+        d.LocateOn = "All sides"
+        doc.recompute()
+        allw = walls(d)
+        d.LocateOn = "Auto"
+        doc.recompute()
+        return [("datum edges kept", auto["lo_x"] and auto["lo_y"], auto),
+                ("hand-cut sides open", not auto["hi_x"] and not auto["hi_y"], auto),
+                ("All sides puts the walls back", all(allw.values()), allw)]
+    return j, dict(min_jigs=2, checks=checks)
+
+
+def wf_round_part_no_turning(doc):
+    """Jig Maker doesn't plan turning: a stepped round part gets no turning, the advice says the smaller
+    diameters need a lathe, and Check job says so too."""
+    a = Part.makeCylinder(3.4, 21, V(0, 0, 0)).fuse([Part.makeCylinder(1.85, 13.4, V(0, 0, 21))]).removeSplitter()
+    p = feature(doc, "SteppedPin", a)
+    j = jm.new_job(p, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Inch", Profile="Round bar", LengthAllowance=4.0)
+    adv = AD.advise(j)
+    groups = AD.groups(j)
+    AD.add_suggested(j)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+
+    def checks(job):
+        kinds = [o.Proxy.KIND for o in jm.operations(job)]
+        return [("no turning suggested", not any("urn" in k for k, _, _ in groups) and "Drill-press turning" not in kinds,
+                 (groups, kinds)),
+                ("advice says lathe", any("lathe" in a_ for a_ in adv), adv),
+                ("cut-off still suggested", "Cut-off" in kinds, kinds),
+                ("no turning operation kind", not any("urn" in c.KIND for c in OPS.KINDS), OPS.KINDS),
+                ("check job says lathe", any("need a lathe" in m for _, m in jm.check(job)),
+                 jm.check(job))]
+    return j, dict(min_jigs=1, checks=checks, allow_uncut="need a lathe")
+
+
+WORKFLOWS = [(n[3:], f) for n, f in sorted(globals().items()) if n.startswith("wf_") and callable(f)]
+
+
+# ------------------------------------------------------------------------------------- the checks
+def run_one(name, fn):
+    res = dict(name=name, fails=[], notes=[], secs=0.0)
+    RESULTS.append(res)
+
+    def check(what, ok, detail=""):
+        if not ok:
+            res["fails"].append("%s%s" % (what, (" - " + str(detail)[:300]) if detail else ""))
+
+    doc = App.newDocument("wf_" + name)
+    t0 = time.time()
+    saved = {k: settings.raw(k) for k in ("BedX", "BedY")}
+    try:
+        job, exp = fn(doc)
+        if exp.get("bed"):
+            pr = App.ParamGet("User parameter:BaseApp/Preferences/Mod/JigMaker")
+            pr.SetString("BedX", str(exp["bed"][0]))
+            pr.SetString("BedY", str(exp["bed"][1]))
+        doc.recompute()
+        check("stock fits the part", not str(getattr(job.Stock, "FitWarning", "")).strip(), job.Stock.FitWarning)
+        for o in jm.operations(job):
+            check("%s has a program" % o.Label, o.Program and (not o.Program[0].startswith("(nothing") or
+                                                                o.Program[0].startswith("(nothing left to drill")),
+                  "%s | %s" % (list(o.Program)[:2], list(o.Warnings)[:2]))
+        jigs = jm.generate(job)
+        doc.recompute()
+        if exp.get("tweak"):
+            exp["tweak"](jm.jigs(job))
+            doc.recompute()
+        jigs = jm.jigs(job)
+        check("at least %d jigs" % exp.get("min_jigs", 1), len(jigs) >= exp.get("min_jigs", 1),
+              ", ".join(j.Label for j in jigs))
+        for j in jigs:
+            sh = j.Shape
+            check("%s has a shape" % j.Label, not sh.isNull() and sh.Solids, list(j.Warnings))
+            if sh.isNull() or not sh.Solids:
+                continue
+            check("%s valid" % j.Label, sh.isValid() and all(x.Volume > 0 for x in sh.Solids))
+            fam = getattr(j, "Family", "")
+            ref = j.Model.Shape if (fam in ("dremel-profile", "file", "sander") or j.PegInfo) else JIG.jig_stock(j)
+            try:
+                ov = sh.common(ref).Volume
+            except Exception as ex:
+                ov = -1
+                res["notes"].append("overlap test failed on %s: %s" % (j.Label, ex))
+            check("%s clear of the %s" % (j.Label, "part" if ref is j.Model.Shape else "stock"),
+                  0 <= ov < 0.5, "%.2f mm3" % ov)
+            bad = [w for w in j.Warnings if "not guided" in w or "outside the jig" in w or "Could not" in w]
+            check("%s no build problems" % j.Label, not bad, bad)
+        for j in jigs:
+            for lvl, m in PRN.check_jig(j):
+                if lvl in ("error", "warn") and not (lvl == "warn" and "sag a little" in m):
+                    check("printable", False, m)
+                elif lvl != "ok" or "brim" in m:
+                    res["notes"].append("print: " + m)
+        msgs = jm.check(job)
+        errs = [m for lvl, m in msgs if lvl == "error"]
+        warns = [m for lvl, m in msgs if lvl == "warn"]
+        check("Check job: no errors", not errs, errs)
+        left = [w for w in warns if "isn't removed by any operation" in w or "isn't cut by any operation" in w]
+        # manufacturable: every bit of waste is taken off by an operation or is a named hand step
+        # (chain-drill webs, outside edge rounds, filing to size)
+        if exp.get("allow_uncut"):
+            left = [w for w in left if exp["allow_uncut"] not in w]
+        check("nothing left un-cut inside the part", not left, left)
+        check("every hole programmed", not [w for w in warns if w.startswith("Not programmed")],
+              [w for w in warns if w.startswith("Not programmed")])
+        for o in jm.operations(job):
+            bad = [w for w in o.Warnings if "can't be sawn" in w or "Could not" in w or "came out empty" in w]
+            check("%s does its job" % o.Label, not bad, bad)
+        if exp.get("expect_warn"):
+            check("expected warning about '%s'" % exp["expect_warn"],
+                  any(exp["expect_warn"] in w.lower() for w in warns), warns)
+        other = [w for w in warns if w not in left and not (exp.get("expect_warn") and exp["expect_warn"] in w.lower())]
+        res["notes"] += ["warn: " + w for w in other]
+        for what, ok, detail in (exp["checks"](job) if exp.get("checks") else []):
+            check(what, ok, detail)
+        steps = jm.shop_steps(job)
+        check("shop steps", len(steps) >= 4, steps)
+        path, files = post.post_process(job, os.path.join(OUT, name))
+        html = open(path).read()
+        check("sheet has shop steps", "Shop steps" in html)
+        for w in exp.get("sheet_has", ()):
+            check("sheet mentions %s" % w, w in html)
+        stls = [f for f in files if f.lower().endswith(".stl")]
+        n_pieces = sum(len(j.Shape.Solids) for j in jigs if not j.Shape.isNull())
+        check("an STL per printed piece", len(stls) >= n_pieces - 0, "%d STLs for %d pieces" % (len(stls), n_pieces))
+        bx, by = (exp.get("bed") or (float(settings.get("BedX")), float(settings.get("BedY"))))
+        for j in jigs:
+            for sol in j.Shape.Solids:
+                b = post.orient_for_print(sol).BoundBox
+                fits = (b.XLength <= bx + 0.5 and b.YLength <= by + 0.5) or (b.XLength <= by + 0.5 and b.YLength <= bx + 0.5)
+                check("%s piece fits the %gx%g bed" % (j.Label, bx, by), fits, "%.0f x %.0f" % (b.XLength, b.YLength))
+                check("%s piece sits on the bed" % j.Label, abs(b.ZMin) < 1e-3, "%.3f" % b.ZMin)
+        if exp.get("rework"):
+            check("rework: jig located by the existing holes",
+                  any(j.PegInfo for j in jigs) or "existing holes" in " ".join(steps), [j.PegInfo for j in jigs])
+        if exp.get("clamshell"):
+            check("clamshell built", any(j.JigType == "Clamshell" for j in jigs), [j.JigType for j in jigs])
+        res["summary"] = "; ".join("%s: %s" % (j.Label, j.Summary) for j in jigs)
+    except Exception:
+        res["fails"].append("crashed:\n" + traceback.format_exc())
+    finally:
+        pr = App.ParamGet("User parameter:BaseApp/Preferences/Mod/JigMaker")
+        for k, v in saved.items():
+            if not v:
+                try:
+                    pr.RemString(k)
+                except Exception:
+                    pass
+            else:
+                pr.SetString(k, v)
+        res["secs"] = time.time() - t0
+        try:
+            App.closeDocument(doc.Name)
+        except Exception:
+            pass
+    return res
+
+
+def report(r):
+    print("%-4s %-26s %5.1fs  %s" % ("ok" if not r["fails"] else "FAIL", r["name"], r["secs"],
+                                     r.get("summary", "")[:150]))
+    for f in r["fails"]:
+        print("       x " + f.replace("\n", "\n         "))
+    for n in r["notes"]:
+        print("       - " + n[:200])
+    sys.stdout.flush()
+
+
+def main_isolated(filt=""):
+    """One process per workflow (OpenCASCADE keeps memory; a long run otherwise gets killed)."""
+    passed = total = 0
+    for name, _ in WORKFLOWS:
+        if filt and filt not in name:
+            continue
+        total += 1
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--one", name], capture_output=True,
+                           text=True, env=dict(os.environ))
+        out = r.stdout.strip()
+        print(out if out else "FAIL %s (process died: %s)\n%s" % (name, r.returncode, r.stderr[-1500:]))
+        sys.stdout.flush()
+        passed += int(r.returncode == 0)
+    print("\n%d / %d workflows passed" % (passed, total))
+    return passed == total
+
+
+def main(filt=""):
+    os.makedirs(OUT, exist_ok=True)
+    for name, fn in WORKFLOWS:
+        if filt and filt not in name:
+            continue
+        r = run_one(name, fn)
+        report(r)
+    bad = [r for r in RESULTS if r["fails"]]
+    print("\n%d / %d workflows passed" % (len(RESULTS) - len(bad), len(RESULTS)))
+    return not bad
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--one":
+        os.makedirs(OUT, exist_ok=True)
+        fn = dict(WORKFLOWS)[sys.argv[2]]
+        r = run_one(sys.argv[2], fn)
+        report(r)
+        sys.exit(0 if not r["fails"] else 1)
+    if hasattr(App, "GuiUp"):           # inside FreeCAD: no subprocesses
+        ok = main(sys.argv[1] if len(sys.argv) > 1 else "")
+    else:
+        ok = main_isolated(sys.argv[1] if len(sys.argv) > 1 else "")
+    sys.exit(0 if ok else 1)

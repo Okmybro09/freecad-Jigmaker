@@ -1,0 +1,339 @@
+"""Task panels with real Qt (offscreen), the OCC shim document and a stand-in FreeCADGui.
+
+Run:  PYTHONPATH=tests/occ_shim:. python3 -m pytest -q tests/test_panels.py
+Opens every panel on a real job, clicks faces / holes on the part, and checks OK writes back and Cancel doesn't.
+"""
+import os
+import sys
+import types
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+from PySide6 import QtCore, QtGui as _QtGui, QtWidgets  # noqa: E402
+
+
+def _install_gui():
+    gui = types.ModuleType("PySide.QtGui")
+    for mod in (_QtGui, QtWidgets):
+        for k in dir(mod):
+            if not k.startswith("_"):
+                setattr(gui, k, getattr(mod, k))
+    pyside = types.ModuleType("PySide")
+    pyside.QtGui, pyside.QtCore, pyside.QtWidgets = gui, QtCore, QtWidgets
+    sys.modules.update({"PySide": pyside, "PySide.QtGui": gui, "PySide.QtCore": QtCore,
+                        "PySide.QtWidgets": QtWidgets})
+    sel = types.SimpleNamespace(ex=[], plain=[], observers=[])
+    sel.clearSelection = lambda: sel.ex.clear()
+    sel.addSelection = lambda o, sub="": None
+    sel.getSelectionEx = lambda: sel.ex
+    sel.getSelection = lambda: sel.plain
+    sel.addObserver = lambda o: sel.observers.append(o)
+    sel.removeObserver = lambda o: sel.observers.remove(o) if o in sel.observers else None
+    fc = types.ModuleType("FreeCADGui")
+    fc.Selection = sel
+    fc.Control = types.SimpleNamespace(closeDialog=lambda: None, showDialog=lambda d: None)
+    fc.ActiveDocument = types.SimpleNamespace(resetEdit=lambda: None)
+    fc.getMainWindow = lambda: None
+    fc.addCommand = lambda *a: None
+    sys.modules["FreeCADGui"] = fc
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([]), fc
+
+
+APP, GUI = _install_gui()
+import workflows as W  # noqa: E402
+from workflows import App, jm  # noqa: E402
+from jigmaker.gui import panels as PN  # noqa: E402
+
+
+def _click(obj, *faces):
+    GUI.Selection.ex[:] = [types.SimpleNamespace(Object=obj, SubElementNames=list(faces), SubObjects=[])]
+
+
+@pytest.fixture(scope="module")
+def job():
+    doc = App.newDocument("panels")
+    j, _ = W.wf_plate_drill_tap(doc)
+    doc.recompute()
+    return j
+
+
+def test_operation_panel_hole_pick_and_ok(job):
+    op = jm.operations(job)[0]
+    p = PN.OperationPanel(op)
+    assert p.hole_list is not None and p.hole_list.count() == 6
+    for i in range(p.hole_list.count()):
+        p.hole_list.item(i).setCheckState(QtCore.Qt.Unchecked)
+    p.hole_pick.setChecked(True)
+    assert p.live_enabled()
+    hole = p.holes[0]
+    _click(job.Model, hole.faces[0])
+    p.live_pick()
+    ticked = [p.holes[i].key for i in range(p.hole_list.count())
+              if p.hole_list.item(i).checkState() == QtCore.Qt.Checked]
+    assert ticked == [hole.key] and hole.key in p.info.text()
+    p.accept()
+    assert list(op.Holes) == [hole.key]
+
+
+def test_operation_panel_cancel_keeps_old_tool(job):
+    tap = jm.operations(job)[1]
+    before = tap.ToolName
+    p = PN.OperationPanel(tap)
+    p.tool.setCurrentIndex((p.tool.currentIndex() + 1) % p.tool.count())
+    p.reject()
+    assert tap.ToolName == before
+
+
+def test_face_operation_panel_adds_clicked_faces():
+    doc = App.newDocument("panels_faces")
+    j, _ = W.wf_slot_bar(doc)
+    doc.recompute()
+    op = [o for o in jm.operations(j) if type(o.Proxy).FACES_HELP][0]
+    p = PN.OperationPanel(op)
+    assert p.face_list is not None
+    p.pick.setChecked(True)
+    names = ["Face%d" % (i + 1) for i in range(len(j.Model.Shape.Faces))][:2]
+    _click(j.Model, *names)
+    p.live_pick()
+    p.accept()
+    assert set(names) <= set(op.Faces)
+
+
+def test_jig_and_stock_panels_open_and_close(job):
+    jigs = jm.generate(job)
+    job.Document.recompute()
+    jp = PN.JigPanel(jigs[0])
+    assert isinstance(jp.form, list) and all(w.windowTitle() for w in jp.form)   # FreeCAD task boxes
+    jp.accept()
+    sp = PN.StockPanel(job.Stock)
+    sp.reject()
+    assert job.Stock.Shape.isValid()
+
+
+def test_tool_library_dialog(tmp_path):
+    d = PN.ToolLibraryDialog(path=str(tmp_path / "tools.json"))
+    assert d is not None
+
+
+def _capture(monkeypatch, module):
+    shown = []
+    monkeypatch.setattr(module, "run", lambda d: shown.append(d))
+    return shown
+
+
+def test_check_dialog_shows_codes_and_copies_problems(monkeypatch):
+    from jigmaker.gui import dialogs
+    shown = _capture(monkeypatch, dialogs)
+    res = [("error", "JM-E102 The stock has no shape - double-click Stock."), ("ok", "Part 10 x 10 x 5 mm"),
+           ("warn", "JM-W203 Not programmed: Face7")]
+    dialogs.show_check(res, "Check job")
+    dlg = shown[0]
+    html = dlg.findChildren(QtWidgets.QTextBrowser)[0].toHtml()
+    assert "code:JM-E102" in html and "code:JM-W203" in html
+    btn = [b for b in dlg.findChildren(QtWidgets.QPushButton) if b.text().startswith("Copy problems")][0]
+    assert btn.text() == "Copy problems (2)"
+    btn.click()
+    assert QtWidgets.QApplication.clipboard().text().splitlines() == [res[0][1], res[2][1]]
+    label = [lb for lb in dlg.findChildren(QtWidgets.QLabel) if "Click a code" in lb.text()][0]
+    dlg.findChildren(QtWidgets.QTextBrowser)[0].anchorClicked.emit(QtCore.QUrl("code:JM-E102"))
+    assert "Double-click Stock" in label.text()
+
+
+def test_error_codes_dialog_finds_a_pasted_message(monkeypatch):
+    from jigmaker.gui import dialogs
+    from jigmaker import errors
+    shown = _capture(monkeypatch, dialogs)
+    dialogs.error_codes_dialog("JM-W301")
+    dlg = shown[0]
+    table = dlg.findChildren(QtWidgets.QTableWidget)[0]
+    visible = [table.item(r, 0).text() for r in range(table.rowCount()) if not table.isRowHidden(r)]
+    assert visible == ["JM-W301"]
+    find = dlg.findChildren(QtWidgets.QLineEdit)[0]
+    find.setText("02 Saw cut: Face3 is not a flat face of the part - a saw cut follows a flat face.")
+    visible = [table.item(r, 0).text() for r in range(table.rowCount()) if not table.isRowHidden(r)]
+    assert visible == ["JM-W303"]
+    find.setText("")
+    assert all(not table.isRowHidden(r) for r in range(table.rowCount())) and \
+        table.rowCount() == len(errors.CATALOG)
+
+
+def test_crash_dialog_copies_code(monkeypatch):
+    from jigmaker.gui import common
+    from jigmaker import errors
+    boxes = []
+
+    def fake_run(box):
+        boxes.append(box)
+        btn = [b for b in box.buttons() if b.text() == "Copy code"][0]
+        monkeypatch.setattr(box, "clickedButton", lambda: btn)
+    monkeypatch.setattr(common, "run", fake_run)
+    try:
+        {}["nope"]
+    except KeyError as ex:
+        common.show_error("Generate jigs", ex, "trace")
+        code = errors.crash_code(ex)
+    assert code in boxes[0].windowTitle() and code in boxes[0].text()
+    assert QtWidgets.QApplication.clipboard().text().startswith(code + " Generate jigs failed")
+
+
+def test_every_jig_setting_is_in_a_panel_section():
+    from jigmaker.doc import jig as JIG
+    shown = {p for _, props, _, _ in PN.JIG_SECTIONS for p in props}
+    assert {f[1] for f in JIG.FIELDS if f[0] != "App::PropertyStringList"} - shown == set()
+
+
+def test_jig_panel_shows_only_sections_that_apply(job):
+    jigs = jm.generate(job)
+    job.Document.recompute()
+    p = PN.JigPanel(jigs[0])
+    titles = p.visible_sections()
+    assert titles["Fit on the stock"] and titles["Drill guides"] and "Template" not in titles
+    assert titles["Locating pegs"] and titles["Labels"]          # pages of the More settings box
+    assert not (titles["Sleeve"] and titles["Clamshell"])
+    p.widgets["JigStyle"].setCurrentIndex(p.widgets["JigStyle"].findText("Clamshell"))
+    titles = p.visible_sections()
+    assert titles["Clamshell"] and not titles["Sleeve"]
+    assert p.widgets["CoverDepth"].specialValueText() == "Auto (60%)" and p.widgets["Clearance"].suffix() == " mm"
+    p.reject()
+
+
+def test_dashboard_walks_through_the_steps():
+    from jigmaker.plan import status, check
+    doc = App.newDocument("dash")
+    j, _ = W.wf_plate_drill_tap(doc)
+    doc.recompute()
+    for o in list(jm.operations(j)):
+        jm.remove(j, o)
+    doc.recompute()
+    s = status.steps(j)
+    assert [x.key for x in s] == ["part", "stock", "ops", "jigs", "check", "post"]
+    assert status.next_step(s).key == "ops"
+    jm.add(j, W.OPS.Drill)
+    doc.recompute()
+    assert status.next_step(status.steps(j)).key == "jigs"
+    jm.generate(j)
+    doc.recompute()
+    assert status.jigs_up_to_date(j)
+    assert status.next_step(status.steps(j)).key == "check"
+    res = jm.check(j)
+    s = status.steps(j, res)
+    assert s[4].state in ("done", "warn") and status.next_step(s).key == "post"
+    jm.add(j, W.OPS.Countersink)
+    jm.operations(j)[0].Active = False
+    doc.recompute()
+    s = status.steps(j)
+    assert s[3].state == "todo" and "Out of date" in s[3].detail
+    check.LAST[j.Name] = res
+    ran = []
+    GUI.runCommand = lambda c: ran.append(c)
+    p = PN.JobPanel(j)
+    assert "Next: Jigs" in p.next.text()
+    assert isinstance(p.getStandardButtons(), int)
+    p.run("JM_GenerateJigs")
+    assert ran == ["JM_GenerateJigs"]
+
+
+def test_warning_badge_icon(tmp_path, monkeypatch):
+    import types as T_
+    from jigmaker import log, paths
+    from jigmaker.gui import viewproviders as VP
+    monkeypatch.setattr(log, "log_dir", lambda: str(tmp_path))
+    out = VP.badged(paths.icon("OpDrill.svg"))
+    assert out.endswith("_warn.png") and os.path.exists(out)
+    assert VP.has_problems(T_.SimpleNamespace(Warnings=["Choose a tap from your tool library."]))
+    assert not VP.has_problems(T_.SimpleNamespace(Warnings=["INFO: hardware: 4 x M4 bolts"]))
+    assert VP.has_problems(T_.SimpleNamespace(Warnings=[], FitWarning="The part sticks out of the stock"))
+
+
+def test_stock_lets_clicks_through_to_the_part():
+    import types as T_
+    from jigmaker.gui import viewproviders as VP
+    vo = T_.SimpleNamespace(Object=None, Selectable=True, DisplayMode="", ShapeColor=None, Transparency=0)
+    VP.VPStock(vo)
+    assert vo.Selectable is False
+    vo.Selectable = True                       # a file saved before: fixed when it's opened
+    vo.Proxy.attach(vo)
+    assert vo.Selectable is False
+
+
+def test_picking_makes_jigs_and_previews_click_through(monkeypatch):
+    import types as T_
+    from jigmaker.doc import tree
+    vos = [T_.SimpleNamespace(Selectable=True) for _ in range(3)]
+    objs = [T_.SimpleNamespace(ViewObject=v) for v in vos]
+    monkeypatch.setattr(tree, "find_job", lambda o: "job")
+    monkeypatch.setattr(tree, "jigs", lambda j: objs[:1])
+    monkeypatch.setattr(tree, "operations", lambda j: objs[1:2])
+    monkeypatch.setattr(tree, "simulation", lambda j: objs[2])
+    lp = PN.LivePick()
+    lp.obj = object()
+    lp.watch_selection()
+    assert [v.Selectable for v in vos] == [False, False, False]
+    lp.unwatch()
+    assert [v.Selectable for v in vos] == [True, True, True]
+
+
+def test_freecad_apply_button_updates_without_closing(job):
+    op = jm.operations(job)[0]
+    p = PN.OperationPanel(op)
+    B = QtWidgets.QDialogButtonBox
+    assert p.getStandardButtons() == PN.flag(B.Ok) | PN.flag(B.Apply) | PN.flag(B.Cancel)
+    called = []
+    p.apply = lambda: called.append(1)
+    p.clicked(PN.flag(B.Apply))
+    p.clicked(PN.flag(B.Ok))
+    assert called == [1]
+    assert all(w.windowTitle() for w in p.form)
+
+
+def test_stock_panel_hides_settings_that_dont_apply(job):
+    p = PN.StockPanel(job.Stock)
+    p.type.setCurrentIndex(p.type.findText("Standard stock (catalog)"))
+    prof = p.widgets["Profile"]
+    prof.setCurrentIndex(prof.findText("Flat bar"))
+    assert p.widgets["AngleCorner"].isHidden() and not p.widgets["Turn"].isHidden()
+    prof.setCurrentIndex(prof.findText("Round bar"))
+    assert p.widgets["Turn"].isHidden()
+    prof.setCurrentIndex(prof.findText("Angle"))
+    assert not p.widgets["AngleCorner"].isHidden()
+    al = p.widgets["Alignment"]
+    al.setCurrentIndex(al.findText("Centered"))
+    assert p.widgets["FlushCorner"].isHidden()
+    p.reject()
+
+
+def test_clicking_a_listed_face_again_removes_it():
+    doc = App.newDocument("toggle")
+    j, _ = W.wf_slot_bar(doc)
+    doc.recompute()
+    op = [o for o in jm.operations(j) if type(o.Proxy).FACES_HELP][0]
+    p = PN.OperationPanel(op)
+    p.pick.setChecked(True)
+    for _ in range(2):
+        _click(j.Model, "Face1")
+        p._clicked = ["Face1"]
+        p.live_pick()
+    assert "Face1" not in list(op.Faces)
+    _click(j.Model, "Face1")
+    p._clicked = ["Face1"]
+    p.live_pick()
+    assert "Face1" in list(op.Faces)
+    p.reject()
+
+
+def test_simulation_steps_through_operations():
+    from jigmaker.doc import simulation as SIM
+    doc = App.newDocument("simstep")
+    j, _ = W.wf_slot_bar(doc)
+    doc.recompute()
+    n = len(jm.operations(j))
+    full = SIM.simulate(j)
+    first = SIM.simulate(j, 1)
+    assert "(1 of %d)" % n in first["showing"] and first["missing"] == []
+    assert first["shape"].Volume > full["shape"].Volume
+    assert full["showing"].startswith("after all")

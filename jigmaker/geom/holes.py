@@ -1,0 +1,493 @@
+"""Holes in a part: finding them, where to enter, what is still to drill."""
+import math
+
+import FreeCAD as App
+import Part
+
+from .base import LIN_TOL, vec, unit
+
+
+class Hole(object):
+    """A drilled hole found on the model (global coordinates)."""
+
+    def __init__(self, key, faces, center, axis, radius, t0, t1):
+        self.key = key            # name of first face, used as a stable-ish id
+        self.faces = faces        # all face names belonging to the hole
+        self.center = center
+        self.axis = axis
+        self.radius = radius
+        self.t0 = t0
+        self.t1 = t1
+        self.open_lo = False
+        self.open_hi = False
+        self.counterbores = []    # larger coaxial diameters (cbore / csink steps)
+        self.cbore_info = []      # (diameter, t0, t1) of each counterbore step
+        self.csinks = []          # (max diameter, included angle, t0, t1)
+        self.open_side = False    # a U-slot / keyhole end: the drill breaks out of a side face
+
+    @property
+    def diameter(self):
+        return 2.0 * self.radius
+
+    @property
+    def length(self):
+        return self.t1 - self.t0
+
+    @property
+    def through(self):
+        return self.open_lo and self.open_hi
+
+    def point(self, t):
+        return self.center + self.axis * t
+
+    def entries(self):
+        """Possible (entry point, outward direction, bottom point) triples."""
+        out = []
+        if self.open_hi:
+            out.append((self.point(self.t1), vec(self.axis), self.point(self.t0)))
+        if self.open_lo:
+            out.append((self.point(self.t0), -vec(self.axis), self.point(self.t1)))
+        return out
+
+    def best_entry(self, pref):
+        cands = self.entries()
+        if not cands:
+            return None
+        pref = unit(pref)
+        return max(cands, key=lambda c: c[1].dot(pref))
+
+    def label(self):
+        kind = "THRU" if self.through else "blind %.2f" % self.length
+        c = self.point(0.5 * (self.t0 + self.t1))
+        return "Ø%.2f %s @ (%.1f, %.1f, %.1f)" % (self.diameter, kind, c.x, c.y, c.z)
+
+
+def concave(face):
+    """True if a cylindrical face is a hole wall (material outside, air inside)."""
+    s = face.Surface
+    u0, u1, v0, v1 = face.ParameterRange
+    u, v = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+    p = face.valueAt(u, v)
+    n = face.normalAt(u, v)
+    a = unit(s.Axis)
+    d = p - vec(s.Center)
+    radial = d - a * d.dot(a)
+    return n.dot(radial) < 0
+
+
+def coaxial(c1, a1, c2, a2):
+    if abs(abs(a1.dot(a2)) - 1.0) > 1e-6:
+        return False
+    d = c2 - c1
+    off = d - a1 * d.dot(a1)
+    return off.Length < LIN_TOL * 10
+
+
+_INSIDE_CACHE = {}
+
+
+_RAYS = ((1.0, 0.01234, 0.00731), (0.00917, 1.0, 0.01377), (0.01111, 0.00653, 1.0))
+
+
+def shape_key(shape):
+    bb = shape.BoundBox
+    try:
+        vol = round(shape.Volume, 3)
+    except Exception:
+        vol = 0.0
+    return (len(shape.Faces), round(bb.XMin, 4), round(bb.YMin, 4), round(bb.ZMin, 4),
+            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), vol)
+
+
+def inside_test(shape, min_faces=150):
+    """A function p -> bool (point strictly in the material, or within ~0.01 mm of its skin)."""
+    if len(shape.Faces) < min_faces:
+        return lambda p, on=True: shape.isInside(p, 1e-6, on)
+    key = shape_key(shape)
+    fn = _INSIDE_CACHE.get(key)
+    if fn is not None:
+        return fn
+    try:
+        import numpy as np
+        pts, tris = shape.tessellate(0.01)
+        P = np.array([[v.x, v.y, v.z] for v in pts], dtype=float)
+        T = np.array(tris, dtype=int)
+        A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+        E1, E2 = B - A, C - A
+    except Exception:
+        return lambda p, on=True: shape.isInside(p, 1e-6, on)
+    rays = [np.array(r) / np.linalg.norm(r) for r in _RAYS]
+
+    def crossings(o, d):
+        pv = np.cross(d, E2)
+        det = (E1 * pv).sum(1)
+        ok = np.abs(det) > 1e-12
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = o - A
+        u = (tv * pv).sum(1) * inv
+        qv = np.cross(tv, E1)
+        v = (qv * d).sum(1) * inv
+        t = (qv * E2).sum(1) * inv
+        return int(np.count_nonzero(ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-9)))
+
+    bb = shape.BoundBox
+
+    def fn(p, on=True):
+        if not (bb.XMin - 1e-3 <= p.x <= bb.XMax + 1e-3 and bb.YMin - 1e-3 <= p.y <= bb.YMax + 1e-3
+                and bb.ZMin - 1e-3 <= p.z <= bb.ZMax + 1e-3):
+            return False
+        o = np.array([p.x, p.y, p.z])
+        votes = sum(crossings(o, d) % 2 for d in rays)
+        return votes >= 2
+
+    if len(_INSIDE_CACHE) > 16:
+        _INSIDE_CACHE.clear()
+    _INSIDE_CACHE[key] = fn
+    return fn
+
+
+_HOLE_CACHE = {}
+
+
+def find_holes(shape, min_d=0.0, max_d=1e9):
+    """Find round holes in a solid. Returns list of Hole sorted by position.
+    Cached per shape: every operation, the panel and the checks ask for the same part's holes."""
+    try:
+        key = (shape_key(shape), round(min_d, 4), round(max_d, 4))
+    except Exception:
+        return _find_holes(shape, min_d, max_d)
+    got = _HOLE_CACHE.get(key)
+    if got is None:
+        got = _find_holes(shape, min_d, max_d)
+        if len(_HOLE_CACHE) > 32:
+            _HOLE_CACHE.clear()
+        _HOLE_CACHE[key] = got
+    return list(got)
+
+
+def _find_holes(shape, min_d=0.0, max_d=1e9):
+    groups = []
+    for i, f in enumerate(shape.Faces):
+        s = f.Surface
+        if not isinstance(s, Part.Cylinder):
+            continue
+        try:
+            if not concave(f):
+                continue
+        except Exception:
+            continue
+        a = unit(s.Axis)
+        c = vec(s.Center)
+        r = s.Radius
+        u0, u1 = f.ParameterRange[0:2]
+        pts = []
+        for e in f.Edges:
+            try:
+                pts.extend(e.discretize(9))
+            except Exception:
+                pass
+        name = "Face%d" % (i + 1)
+        for g in groups:
+            if abs(g["r"] - r) < LIN_TOL and coaxial(g["c"], g["a"], c, a):
+                g["faces"].append(name)
+                g["pts"].extend(pts)
+                g["span"] += abs(u1 - u0)
+                break
+        else:
+            groups.append(dict(r=r, c=c, a=a, faces=[name], pts=pts, span=abs(u1 - u0)))
+
+    # fillets are partial cylinders -> not holes. But a half-round slot end whose whole circle is
+    # empty (a U-slot / keyhole open to the side) is drilled like a hole that breaks out sideways
+    open_groups = [g for g in groups if 0.95 * math.pi <= g["span"] <= 1.5 * math.pi and g["pts"]
+                   and _circle_void(shape, g)]
+    groups = [g for g in groups if g["span"] > 1.5 * math.pi and g["pts"]]
+
+    # the bore of a tube / ring (coaxial with the outside, running its whole length, big) is
+    # turned or bought that way - it isn't a drilled hole
+    outers = []
+    for f in shape.Faces:
+        sf = f.Surface
+        if isinstance(sf, Part.Cylinder):
+            try:
+                if not concave(f):
+                    a = unit(sf.Axis)
+                    ts = [(q - vec(sf.Center)).dot(a) for e in f.Edges for q in e.discretize(5)]
+                    outers.append((vec(sf.Center), a, sf.Radius, max(ts) - min(ts)))
+            except Exception:
+                pass
+
+    def _is_bore(g):
+        ts = [(q - g["c"]).dot(g["a"]) for q in g["pts"]]
+        L = max(ts) - min(ts)
+        for c, a, R, Lo in outers:
+            if R > g["r"] and coaxial(c, a, g["c"], g["a"]) and g["r"] > 0.5 * R and L >= 0.9 * Lo:
+                return True
+        return False
+    groups = [g for g in groups if not _is_bore(g)]
+
+    # countersinks: concave cones (drill-point cones at blind bottoms are filtered out later)
+    cones = []
+    for f in shape.Faces:
+        sf = f.Surface
+        if not isinstance(sf, getattr(Part, "Cone", ())):
+            continue
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            pm = f.valueAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+            n = f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+            ax = unit(sf.Axis)
+            dv = pm - vec(sf.Apex)
+            radial = dv - ax * dv.dot(ax)
+            if n.dot(radial) >= 0:
+                continue
+            pts = []
+            for e in f.Edges:
+                pts.extend(e.discretize(9))
+            rmax = max((q - vec(sf.Apex) - ax * (q - vec(sf.Apex)).dot(ax)).Length for q in pts)
+            cones.append(dict(apex=vec(sf.Apex), a=ax, rmax=rmax, pts=pts,
+                              angle=2 * math.degrees(sf.SemiAngle)))
+        except Exception:
+            continue
+
+    # merge coaxial stacks (counterbores) -> drill the smallest diameter
+    stacks = []
+    for g in sorted(groups, key=lambda g: g["r"]):
+        for st in stacks:
+            if coaxial(st[0]["c"], st[0]["a"], g["c"], g["a"]):
+                st.append(g)
+                break
+        else:
+            stacks.append([g])
+
+    holes = []
+    for st in stacks:
+        g = st[0]
+        a, c = g["a"], g["c"]
+        allpts = [p for x in st for p in x["pts"]]
+        ts = [(p - c).dot(a) for p in allpts]
+        h = Hole(g["faces"][0], [f for x in st for f in x["faces"]], c, a, g["r"], min(ts), max(ts))
+        h.counterbores = sorted(set(round(2 * x["r"], 3) for x in st[1:]))
+        h.cbore_info = []
+        for x in st[1:]:
+            tx = [(q - c).dot(a) for q in x["pts"]]
+            h.cbore_info.append((2 * x["r"], min(tx), max(tx)))
+        for cn in cones:
+            if coaxial(c, a, cn["apex"], cn["a"]) and cn["rmax"] > g["r"] + 1e-3:
+                tx = [(q - c).dot(a) for q in cn["pts"]]
+                h.csinks.append((2 * cn["rmax"], cn["angle"], min(tx), max(tx)))
+        if not (min_d - 1e-6 <= h.diameter <= max_d + 1e-6):
+            continue
+        h.open_lo = _is_open(shape, h, h.t0, -1)
+        h.open_hi = _is_open(shape, h, h.t1, +1)
+        if h.open_lo or h.open_hi:
+            holes.append(h)
+
+    for g in open_groups:                       # never stacked: drilled on their own
+        ts = [(q - g["c"]).dot(g["a"]) for q in g["pts"]]
+        h = Hole(g["faces"][0], g["faces"], g["c"], g["a"], g["r"], min(ts), max(ts))
+        h.open_side = True
+        if not (min_d - 1e-6 <= h.diameter <= max_d + 1e-6):
+            continue
+        h.open_lo = _is_open(shape, h, h.t0, -1)
+        h.open_hi = _is_open(shape, h, h.t1, +1)
+        if h.open_lo or h.open_hi:
+            holes.append(h)
+
+    holes.sort(key=lambda h: (round(h.point(h.t1).z, 2), round(h.point(h.t1).y, 2), round(h.point(h.t1).x, 2)))
+    return holes
+
+
+def _circle_void(shape, g):
+    """Is the whole circle of this (partial) cylinder empty along its length?"""
+    a, c, r = g["a"], g["c"], g["r"]
+    ts = [(q - c).dot(a) for q in g["pts"]]
+    u = a.cross(App.Vector(1, 0, 0)) if abs(a.x) < 0.9 else a.cross(App.Vector(0, 1, 0))
+    u = unit(u)
+    w = a.cross(u)
+    ins = inside_test(shape)
+    for t in (min(ts) + 0.2 * (max(ts) - min(ts)), 0.5 * (min(ts) + max(ts)), max(ts) - 0.2 * (max(ts) - min(ts))):
+        for rr in (0.0, 0.5 * r, 0.85 * r):
+            for k in range(8 if rr else 1):
+                ang = 2 * math.pi * k / 8.0
+                q = c + a * t + u * (rr * math.cos(ang)) + w * (rr * math.sin(ang))
+                try:
+                    if ins(q, False):
+                        return False
+                except Exception:
+                    return False
+    return True
+
+
+def _is_open(shape, hole, t, sign):
+    """Probe along the axis beyond the end; open if every probe point is in air.
+    Several probes so a drill-point cone at a blind bottom is not mistaken for air."""
+    r = hole.radius
+    a = hole.axis
+    u = unit(a.cross(App.Vector(1, 0, 0)) if abs(a.x) < 0.9 else a.cross(App.Vector(0, 1, 0)))
+    w = a.cross(u)
+    ring = [App.Vector(0, 0, 0)] + [(u * math.cos(k * math.pi / 2) + w * math.sin(k * math.pi / 2)) * (0.8 * r)
+                                    for k in range(4)]
+    # on the axis AND on a ring near the wall: a smaller hole carrying on below (a counterbore's
+    # floor, a U-slot's floor) is air on the axis but metal on the ring
+    ins = inside_test(shape)
+    for dist in (0.3, r, 2.0 * r + 1.0):
+        for off in ring:
+            p = hole.point(t + sign * dist) + off
+            try:
+                if ins(p, True):
+                    return False
+            except Exception:
+                return False
+    return True
+
+
+def ray_segments(shape, start, d, maxlen=None):
+    """Intervals [lo, hi] (distance from start along d) where the ray is inside shape."""
+    d = unit(d)
+    if maxlen is None:
+        maxlen = shape.BoundBox.DiagonalLength + (start - shape.BoundBox.Center).Length + 10
+    segs = []
+    failed = False
+    try:
+        com = shape.common(Part.makeLine(start, start + d * maxlen))
+        for e in com.Edges:
+            ts = [(v.Point - start).dot(d) for v in e.Vertexes]
+            if len(ts) >= 2:
+                segs.append((min(ts), max(ts)))
+    except Exception:
+        failed = True
+    # a ray that simply misses is the normal case - only sample when the intersection itself
+    # failed, and then coarsely (sampling every 0.2 mm made jig generation crawl)
+    if failed and shape.BoundBox.DiagonalLength > 0:
+        step = max(0.25, maxlen / 600.0)
+        n = int(maxlen / step)
+        inside, lo = False, 0.0
+        for i in range(n + 1):
+            t = i * step
+            ins = shape.isInside(start + d * t, 1e-4, True)
+            if ins and not inside:
+                lo, inside = t, True
+            elif not ins and inside:
+                segs.append((lo, t))
+                inside = False
+        if inside:
+            segs.append((lo, maxlen))
+    segs.sort()
+    merged = []
+    for lo, hi in segs:
+        if merged and lo <= merged[-1][1] + 1e-4:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def first_segment(shape, start, d, max_gap):
+    for lo, hi in ray_segments(shape, start, d):
+        if hi > 1e-6 and lo <= max_gap:
+            return (max(lo, 0.0), hi)
+    return None
+
+
+def still_to_drill(h, stock_shape):
+    """True if the stock has metal anywhere in this hole's path - i.e. it still has to be drilled.
+    (Sampling only the middle gets a hole through both flanges of a channel wrong: the middle is
+    the open inside of the channel.)"""
+    n = 9
+    for i in range(n):
+        t = h.t0 + (h.t1 - h.t0) * (0.03 + 0.94 * i / (n - 1.0))
+        try:
+            if stock_shape.isInside(h.point(t), 1e-4, False):
+                return True
+        except Exception:
+            return True
+    return False
+
+
+def fill_holes(shape, holes=None):
+    """The blank before drilling: the part with every detected hole filled."""
+    holes = find_holes(shape) if holes is None else holes
+    plugs = []
+    for h in holes:
+        if getattr(h, "open_side", False):     # filling a U-slot end would bulge out of the side face
+            continue
+        r = max([h.radius] + [0.5 * c for c in h.counterbores])
+        L = h.t1 - h.t0
+        if L > 1e-6:
+            plugs.append(Part.makeCylinder(r, L, h.point(h.t0), h.axis))
+        for dmax, ang, c0, c1 in getattr(h, "csinks", []):
+            try:   # cone plug: wide end at whichever end is further from the hole
+                ends = sorted(((c0, abs(c0 - 0.5 * (h.t0 + h.t1))), (c1, abs(c1 - 0.5 * (h.t0 + h.t1)))),
+                              key=lambda e: e[1])
+                narrow, wide = ends[0][0], ends[1][0]
+                dirn = h.axis if wide > narrow else -vec(h.axis)
+                plugs.append(Part.makeCone(h.radius, dmax / 2, abs(wide - narrow), h.point(narrow), dirn))
+            except Exception:
+                pass
+    if not plugs:
+        return shape.copy()
+    try:
+        return shape.fuse(plugs).removeSplitter()
+    except Exception:
+        return shape.fuse(plugs)
+
+
+def hole_step(h, stock_shape, D):
+    """Where a hole is entered from direction D and how deep to drill it in the stock.
+    Returns (entry, outward dir, depth, through, already_exists) or None if not reachable."""
+    ent = h.best_entry(D)
+    if ent is None:
+        return None
+    e_part, d, bottom = ent
+    try:
+        if not still_to_drill(h, stock_shape):
+            return e_part, d, h.length, h.through, True
+    except Exception:
+        pass
+    # the drill enters at the OUTERMOST stock surface on its line and goes through every bit of
+    # stock on the way (a hole through both flanges of a channel crosses the air between them)
+    out = [s_ for s_ in ray_segments(stock_shape, bottom + d * 1e-3, d) if s_[1] > 1e-6]
+    if out:
+        far = max(s_[1] for s_ in out)
+        entry, depth = bottom + d * (1e-3 + far), far
+    else:
+        entry, depth = e_part, h.length
+    if h.through:
+        back = [s_ for s_ in ray_segments(stock_shape, bottom - d * 1e-3, -d) if s_[1] > 1e-6]
+        first_back = first_segment(stock_shape, bottom - d * 1e-3, -d, 0.05)
+        if first_back:
+            depth += first_back[1]
+        elif back and not out:
+            depth += max(s_[1] for s_ in back)
+    return entry, d, depth, h.through, False
+
+
+# preferred order when holes could be drilled from several sides
+AXES = [((0, 0, 1), "+Z (Top)"), ((0, -1, 0), "-Y (Front)"), ((1, 0, 0), "+X (Right)"),
+        ((-1, 0, 0), "-X (Left)"), ((0, 1, 0), "+Y (Back)"), ((0, 0, -1), "-Z (Bottom)")]
+
+
+def plan_setups(holes, tol_deg=5.0):
+    """Group holes into as few drilling directions as possible.
+    Returns list of (direction Vector, axis name or None, [hole keys])."""
+    cos_t = math.cos(math.radians(tol_deg))
+    cands = []
+    for v, name in AXES:
+        cands.append((App.Vector(*v), name))
+    for h in holes:
+        for _, d, _ in h.entries():
+            if not any(c[0].dot(d) > cos_t for c in cands):
+                cands.append((vec(d), None))
+    left = list(holes)
+    plan = []
+    while left:
+        best, best_hits = None, []
+        for c, name in cands:   # ties go to the earlier (preferred) direction
+            hits = [h for h in left if any(d.dot(c) > cos_t for _, d, _ in h.entries())]
+            if len(hits) > len(best_hits):
+                best, best_hits = (c, name), hits
+        if not best_hits:
+            break
+        plan.append((best[0], best[1], [h.key for h in best_hits]))
+        left = [h for h in left if h not in best_hits]
+    return plan

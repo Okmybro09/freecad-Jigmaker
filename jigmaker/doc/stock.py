@@ -1,0 +1,171 @@
+"""The Stock object: the material you start from (like a CAM stock)."""
+import Part
+
+from ..geom import holes as H
+from ..geom import stock as GS
+from ..shop import catalog as C
+from . import props as P
+
+TYPES = ["Part (holes filled)", "Part - some holes already made", "Standard stock (catalog)",
+         "Custom shape (dimensions)", "Existing solid", "Bounding box", "Cylinder"]
+REWORK = ("Part - some holes already made", "Existing solid")       # you're modifying a part you have
+CUT_FROM = ("Standard stock (catalog)", "Custom shape (dimensions)", "Bounding box", "Cylinder")
+TIP = ("Standard stock: bar / plate / tube from a catalog of stock sizes.\n"
+       "Custom shape: block / round / tube / angle (L) / channel (U) typed in by dimensions.\n"
+       "Bounding box / Cylinder: a block or round bar round the part, with extra material where you want it.\n"
+       "Part (holes filled): a blank already cut to the part's shape.\n"
+       "Part - some holes already made: a part you already have; tick the holes it has (ExistingHoles).\n"
+       "Existing solid: your own stock shape, or a part you are modifying (holes it has aren't drilled again).")
+
+
+class Stock(P.Proxy):
+    def setup(self, obj):
+        P.add_part_link(obj, "Model", "Stock", "Finished part")
+        P.add(obj, "App::PropertyEnumeration", "StockType", "Stock", TIP, enum=TYPES)
+        P.add_part_link(obj, "Source", "Stock", "Solid to use when StockType = Existing solid")
+        P.add_all(obj, [
+            ("App::PropertyEnumeration", "Catalog", "Standard stock", "Inch or metric sizes", C.CATALOGS),
+            ("App::PropertyEnumeration", "Profile", "Standard stock", "Stock shape", C.PROFILES),
+            ("App::PropertyBool", "AutoSize", "Standard stock", "Pick the smallest size the part fits in", True),
+            ("App::PropertyEnumeration", "BarAxis", "Placement",
+             "Length direction of the bar (plate: thickness direction). Auto = longest (plate: thinnest) side",
+             ["Auto", "X", "Y", "Z"]),
+            ("App::PropertyEnumeration", "Alignment", "Placement",
+             "Flush: the part sits in the bar's corner, so two factory edges are already finished faces and "
+             "there's only one side to cut / file each way. Centered: part in the middle of the bar",
+             ["Flush to corner", "Centered"]),
+            ("App::PropertyEnumeration", "FlushCorner", "Placement",
+             "Which corner of the bar the part sits in (Flush). It is the datum: the drill jigs' notch goes on it",
+             C.FLUSH_CORNERS),
+            ("App::PropertyEnumeration", "Turn", "Placement", "Which way the bar's cross-section is turned",
+             C.TURNS),
+            ("App::PropertyEnumeration", "AngleCorner", "Placement", "Angle stock: where the legs meet", C.CORNERS),
+            ("App::PropertyLength", "LengthAllowance", "Placement",
+             "Extra length at each end (saw cut, squaring the ends)", 1.5),
+            ("App::PropertyStringList", "ExistingHoles", "Existing part",
+             "Holes the part you are modifying already has (ids from the hole list)", []),
+            ("App::PropertyEnumeration", "CustomProfile", "Custom shape", "Shape of your stock", list(C.CUSTOM)),
+            ("App::PropertyLength", "CustomWidth", "Custom shape", "Outside width (first side)", 0.0),
+            ("App::PropertyLength", "CustomHeight", "Custom shape", "Outside height (second side)", 0.0),
+            ("App::PropertyLength", "CustomThickness", "Custom shape", "Wall / leg thickness", 0.0),
+            ("App::PropertyLength", "CustomDiameter", "Custom shape", "Outside diameter (round bar / tube)", 0.0),
+            ("App::PropertyLength", "CustomLength", "Custom shape",
+             "Length along the bar (0 = part length + allowance)", 0.0),
+            ("App::PropertyEnumeration", "CustomCorner", "Custom shape",
+             "Angle: corner where the legs meet. Channel: which side the base is on", C.CORNERS),
+            ("App::PropertyEnumeration", "CylinderAxis", "Cylinder", "Axis of the round bar",
+             ["Auto", "X", "Y", "Z"]),
+            ("App::PropertyLength", "ExtRadius", "Cylinder", "Extra radius", 0.0),
+            ("App::PropertyLength", "ExtLength", "Cylinder", "Extra length at each end", 0.0),
+        ])
+        P.add(obj, "App::PropertyEnumeration", "Size", "Standard stock", "Stock size",
+              enum=C.size_names(obj.Catalog, obj.Profile))
+        for n in ("ExtXneg", "ExtXpos", "ExtYneg", "ExtYpos", "ExtZneg", "ExtZpos"):
+            P.add(obj, "App::PropertyLength", n, "Bounding box", "Extra material on this side", 0.0)
+        P.add(obj, "App::PropertyString", "CutList", "Result", "What to buy / cut", "", readonly=True)
+        P.add(obj, "App::PropertyString", "FitWarning", "Result", "Problems fitting the part", "", readonly=True)
+
+    def onChanged(self, obj, prop):
+        if prop in ("Catalog", "Profile") and hasattr(obj, "Size") and hasattr(obj, "Profile"):
+            names = C.size_names(obj.Catalog, obj.Profile)
+            cur = obj.Size
+            obj.Size = names
+            if cur in names:
+                obj.Size = cur
+
+    def run(self, obj):
+        obj.CutList, obj.FitWarning = "", ""
+        sh = shape_for(obj)
+        if sh is None or sh.isNull():
+            obj.Shape = Part.Shape()
+            return
+        if obj.Model is not None and obj.StockType not in ("Part (holes filled)", "Part - some holes already made"):
+            out = GS.sticks_out(obj.Model.Shape, sh)
+            if out:
+                obj.FitWarning = (obj.FitWarning + " The part sticks out of the stock (%.0f mm3) - check the stock "
+                                  "size, BarAxis, Turn and Alignment." % out).strip()
+        obj.Shape = sh
+
+
+def shape_for(obj):
+    t = obj.StockType
+    if t == "Existing solid":
+        if obj.Source is not None:
+            obj.CutList = "Existing part / stock: " + obj.Source.Label
+            return obj.Source.Shape.copy()
+        obj.FitWarning = "Pick the solid to use in Source."
+        return H.fill_holes(obj.Model.Shape) if obj.Model is not None else None
+    if obj.Model is None:
+        return None
+    part = obj.Model.Shape
+    if t == "Part (holes filled)":
+        obj.CutList = "Blank already cut to the part's outline"
+        return H.fill_holes(part)
+    if t == "Part - some holes already made":
+        holes = H.find_holes(part)
+        have = set(obj.ExistingHoles)
+        new = [h for h in holes if h.key not in have]
+        obj.CutList = "Your existing part (%d hole(s) already made, %d to drill)" % (len(holes) - len(new), len(new))
+        if not have:
+            obj.FitWarning = "Tick the holes your part already has (ExistingHoles) - none are ticked yet."
+        return H.fill_holes(part, new)
+    corner = C.corner_signs(obj.FlushCorner)
+    if t == "Custom shape (dimensions)":
+        prof, dims = C.custom_dims(obj.CustomProfile, P.num(obj.CustomWidth), P.num(obj.CustomHeight),
+                                   P.num(obj.CustomThickness), P.num(obj.CustomDiameter))
+        sh, _, warn = GS.build(part, "Metric", prof, obj.CustomProfile, obj.BarAxis, obj.Alignment, obj.Turn,
+                               C.CORNERS.index(obj.CustomCorner), P.num(obj.LengthAllowance), dims=dims,
+                               length=P.num(obj.CustomLength), flush_corner=corner)
+        from ..shop import settings
+        obj.CutList = "Custom: " + C.custom_label(obj.CustomProfile, dims,
+                                                  "Inch" if settings.get("Units") == "inch" else "Metric")
+        if warn:
+            obj.FitWarning = warn
+        return None if warn.startswith("Enter all") else sh
+    if t == "Standard stock (catalog)":
+        if obj.AutoSize:
+            best = GS.auto_size(part, obj.Catalog, obj.Profile, obj.BarAxis, obj.Turn)
+            if best is None:
+                obj.FitWarning = "No %s %s is big enough for this part." % (obj.Catalog.lower(), obj.Profile.lower())
+            elif best[0] != obj.Size:
+                obj.Size = best[0]
+        sh, cl, warn = GS.build(part, obj.Catalog, obj.Profile, obj.Size, obj.BarAxis, obj.Alignment, obj.Turn,
+                                C.CORNERS.index(obj.AngleCorner), P.num(obj.LengthAllowance), flush_corner=corner)
+        obj.CutList = cl
+        if warn:
+            obj.FitWarning = (obj.FitWarning + " " + warn).strip()
+        return sh
+    if t == "Cylinder":
+        sh, obj.CutList = GS.cylinder(part, obj.CylinderAxis, P.num(obj.ExtRadius), P.num(obj.ExtLength))
+        return sh
+    sh, obj.CutList = GS.block(part, [P.num(getattr(obj, n)) for n in
+                                      ("ExtXneg", "ExtXpos", "ExtYneg", "ExtYpos", "ExtZneg", "ExtZpos")])
+    return sh
+
+
+def is_rework(stock):
+    return str(getattr(stock, "StockType", "")) in REWORK
+
+
+def is_cut_from_bar(stock):
+    return str(getattr(stock, "StockType", "")) in CUT_FROM
+
+
+def datum_corner(stock):
+    """The stock's datum corner in words ('Left, front, bottom')."""
+    return str(getattr(stock, "FlushCorner", "") or C.FLUSH_CORNERS[0])
+
+
+def datum_point(stock):
+    """World point of the stock's datum corner (the corner the part sits in): drill jigs put their notch on
+    the jig corner nearest to it."""
+    import FreeCAD as App
+    try:
+        if stock is None or stock.Shape.isNull():
+            return None
+        sg = C.corner_signs(getattr(stock, "FlushCorner", ""))
+        bb = stock.Shape.BoundBox
+        return App.Vector(bb.XMax if sg[0] > 0 else bb.XMin, bb.YMax if sg[1] > 0 else bb.YMin,
+                          bb.ZMax if sg[2] > 0 else bb.ZMin)
+    except Exception:
+        return None

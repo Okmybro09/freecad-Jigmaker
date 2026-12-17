@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Jig Maker sample: 100 x 60 mm plate, R5 corners, 4 x 6.5 mm holes, 6 mm hole drawn as a
+     path, a 20 x 10 mm window and a label that is ignored. Edit it in Inkscape! -->
+<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="80mm" viewBox="0 0 120 80">
+  <rect x="10" y="10" width="100" height="60" rx="5" fill="none" stroke="#000" stroke-width="0.2"/>
+  <g transform="translate(20,20)" fill="none" stroke="#000" stroke-width="0.2">
+    <circle cx="0" cy="0" r="3.25"/>
+    <circle cx="80" cy="0" r="3.25"/>
+    <circle cx="80" cy="40" r="3.25"/>
+    <circle cx="0" cy="40" r="3.25"/>
+    <path d="M 40,17 A 3,3 0 1 1 40,23 A 3,3 0 1 1 40,17 Z"/>
+  </g>
+  <path d="M 50,52 h 20 v 10 h -20 z" fill="none" stroke="#000" stroke-width="0.2"/>
+  <text x="12" y="76" font-size="4">SAMPLE</text>
+</svg>

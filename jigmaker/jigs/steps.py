@@ -1,0 +1,115 @@
+"""Guide steps: one hole to drill / tap / ream / countersink... from one side, and the drill picked for it."""
+import math
+
+import Part
+
+from ..geom.base import unit
+from ..shop import drills as DR
+
+GUIDE_KINDS = ("DRILL", "TAP", "REAM", "CSINK", "CBORE", "PUNCH")      # steps that make a model hole
+
+
+class DrillOp(object):
+    """One programmed drilling step (global coordinates)."""
+
+    def __init__(self, hole, entry, direction, depth, through, drill_d):
+        self.hole = hole
+        self.entry = entry          # point on the STOCK surface where the drill enters
+        self.direction = direction  # outward (drill moves along -direction)
+        self.depth = depth          # drilling depth from stock surface
+        self.through = through
+        self.drill_d = drill_d
+        self.number = 0
+        self.local = None           # entry in setup frame, relative to stock corner
+        self.kind = "DRILL"         # DRILL (model hole), CHAIN (profile), CLEAR (pocket)
+        self.drill_name = "%.2f mm" % drill_d
+        self.notes = []
+        self.pass_ = "A"            # jig A / jig B (chain points alternate)
+
+
+class Feature(object):
+    """Pseudo hole for chain-drill / pocket-clearing points."""
+
+    def __init__(self, key, d):
+        self.key = key
+        self.faces = []
+        self.radius = 0.5 * d
+        self.counterbores = []
+
+    @property
+    def diameter(self):
+        return 2.0 * self.radius
+
+
+def pick_drill(op, diameter, p, kind="DRILL"):
+    """Choose a real drill from the user's set; handle pilots and large holes."""
+    dset, mode, mine = p.get("DrillSet", ""), p.get("DrillMatch", "Nearest"), p.get("MyDrills", "")
+    biggest = DR.largest(dset, mine)
+    if kind == "DRILL" and 0 < p.get("PilotDiameter", 0) < diameter:
+        name, dd, _ = DR.snap(p["PilotDiameter"], dset, "Next smaller", mine)
+        op.notes.append("pilot - open up to %.2f mm" % diameter)
+    elif kind == "DRILL" and diameter > biggest + 0.05:
+        name, dd, _ = DR.snap(p.get("LargeHolePilot", 6.0), dset, "Nearest", mine)
+        op.notes.append("LARGE: guide pilot only, then hole saw / step drill / Forstner %.2f mm" % diameter)
+    else:
+        name, dd, note = DR.snap(diameter, dset, mode, mine)
+        if note:
+            op.notes.append(note)
+    op.drill_name, op.drill_d = name, dd
+
+
+def drill_tool_body(op, tip=True):
+    d = unit(op.direction)
+    r = 0.5 * op.drill_d
+    if op.through:
+        return Part.makeCylinder(r, op.depth + 2.0, op.entry - d * (op.depth + 1.0), d)
+    bottom = op.entry - d * op.depth
+    body = Part.makeCylinder(r, op.depth + 1.0, bottom, d)
+    if tip:
+        h = r / math.tan(math.radians(59.0))
+        body = body.fuse(Part.makeCone(r, 0.0, h, bottom, -d))
+    return body
+
+
+def simulate(stock_shape, all_ops):
+    tools = [drill_tool_body(op) for op in all_ops]
+    if not tools:
+        return stock_shape.copy()
+    return stock_shape.cut(tools)
+
+
+def step_body(st):
+    """The metal a step takes away (preview, simulation, leftover)."""
+    if st.kind == "CSINK":
+        d = unit(st.direction)
+        h = st.depth
+        r = h * math.tan(math.radians(getattr(st, "angle", 90.0) / 2))
+        return Part.makeCone(0.0, r, h, st.entry - d * h, d)
+    if st.kind == "CBORE":
+        d = unit(st.direction)
+        return Part.makeCylinder(st.drill_d / 2, st.depth + 0.5, st.entry - d * st.depth, d)
+    return drill_tool_body(st)
+
+
+def make(h, entry, d, depth, through, guide_d, name, kind, family, label, notes=None, tip=None):
+    st = DrillOp(h, entry, d, depth, through, guide_d)
+    st.drill_name, st.kind, st.family, st.op_label = name, kind, family, label
+    st.notes = list(notes or [])
+    st.tip_extra = 0.3 * guide_d if tip is None else tip
+    return st
+
+
+def notes_of(st):
+    notes = list(st.notes)
+    if getattr(st.hole, "counterbores", None):
+        notes.append("then counterbore " + "/".join("%.2f" % c for c in st.hole.counterbores))
+    return notes
+
+
+def program_line(st):
+    """'N01  DRILL 13/64"   X22.00 Y9.00  DEPTH THRU (12.00)  jig A  [Face9]' - the jig's program."""
+    l = st.local
+    depth = "THRU (%.2f)" % st.depth if st.through else "%.2f" % st.depth
+    extra = "; ".join(notes_of(st))
+    return "N%02d  %-5s %-9s X%.2f Y%.2f  DEPTH %s  jig %s  [%s]%s" % (
+        st.number, st.kind, st.drill_name, l.x, l.y, depth, st.pass_, st.hole.key, ("  " + extra) if extra else "")

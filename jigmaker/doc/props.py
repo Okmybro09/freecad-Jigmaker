@@ -1,0 +1,160 @@
+"""Shared plumbing for Jig Maker's document objects: declaring properties, links to the part, proxies."""
+import FreeCAD as App
+
+from .. import errors as ERR
+from .. import log
+
+PART_LINK = "App::PropertyLinkGlobal"
+
+
+def add(obj, typ, name, group, tip, value=None, enum=None, readonly=False, hidden=False):
+    """Add a property if it isn't there yet. For an enumeration already there, new choices are merged in
+    (only when the new list contains the old one - a list that depends on other settings is left alone)."""
+    if not hasattr(obj, name):
+        obj.addProperty(typ, name, group, tip)
+        if enum is not None:
+            setattr(obj, name, list(enum))
+        if value is not None:
+            setattr(obj, name, value)
+    elif enum is not None:
+        try:
+            have = list(obj.getEnumerationsOfProperty(name) or [])
+        except Exception:
+            have = None
+        if have is not None and have != list(enum) and set(have) <= set(enum):
+            cur = getattr(obj, name)
+            try:
+                setattr(obj, name, list(enum))
+                if cur in enum:
+                    setattr(obj, name, cur)
+            except Exception:
+                pass
+    if readonly or hidden:
+        try:
+            obj.setEditorMode(name, 2 if hidden else 1)
+        except Exception:
+            pass
+
+
+def add_all(obj, specs):
+    """specs: [(type, name, group, tooltip, default)] - default may be a list for an enumeration."""
+    for typ, name, group, tip, default in specs:
+        if typ == "App::PropertyEnumeration":
+            add(obj, typ, name, group, tip, enum=default)
+        else:
+            add(obj, typ, name, group, tip, default)
+
+
+def num(v):
+    """A Length / Angle / Quantity property (or a plain number) as a float."""
+    return float(getattr(v, "Value", v))
+
+
+def part_root(obj):
+    """The object to link to for a part: a PartDesign feature (Pad, Pocket...) is replaced by its Body, whose
+    shape is the finished part (linking a feature from outside its Body is out of scope for FreeCAD)."""
+    cur = obj
+    for _ in range(10):
+        if cur is None:
+            return None
+        body = None
+        try:
+            g = cur.getParentGeoFeatureGroup()
+            if g is not None and getattr(g, "TypeId", "") == "PartDesign::Body":
+                body = g
+        except Exception:
+            pass
+        if body is None:
+            for q in getattr(cur, "InList", []) or []:
+                if getattr(q, "TypeId", "") == "PartDesign::Body" and cur in (getattr(q, "Group", []) or []):
+                    body = q
+                    break
+        if body is None or body is cur:
+            return cur
+        cur = body
+    return cur
+
+
+def add_part_link(obj, name, group, tip):
+    if not hasattr(obj, name):
+        obj.addProperty(PART_LINK, name, group, tip)
+        return
+    val = getattr(obj, name)
+    root = part_root(val) if val is not None else None
+    if root is not val:
+        try:
+            setattr(obj, name, root)
+        except Exception:
+            pass
+
+
+def match_face(shape, face):
+    """Name ('FaceN') of the face of shape that is face (by topology, else by geometry - picks that land
+    on a feature inside a Body)."""
+    for i, f in enumerate(shape.Faces):
+        try:
+            if f.isSame(face):
+                return "Face%d" % (i + 1)
+        except Exception:
+            break
+    try:
+        c0, a0 = face.CenterOfMass, face.Area
+    except Exception:
+        return None
+    best = None
+    for i, f in enumerate(shape.Faces):
+        try:
+            if abs(f.Area - a0) < 1e-6 * max(1.0, a0) + 1e-6 and (f.CenterOfMass - c0).Length < 1e-4:
+                if best is not None:
+                    return None          # ambiguous
+                best = "Face%d" % (i + 1)
+        except Exception:
+            continue
+    return best
+
+
+class Proxy(object):
+    """Base of every Jig Maker FeaturePython proxy: nothing pickled (everything lives in properties),
+    properties (re)declared by setup() on creation and on reopening, and recompute errors logged."""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+        self.setup(obj)
+
+    def setup(self, obj):
+        pass
+
+    def onDocumentRestored(self, obj):
+        self.setup(obj)
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+    __getstate__ = dumps
+
+    def __setstate__(self, state):
+        return None
+
+    def execute(self, obj):
+        try:
+            self.run(obj)
+        except Exception as ex:
+            log.record("recompute of %s" % getattr(obj, "Label", "?"), ex)
+            if hasattr(obj, "Warnings"):
+                try:
+                    obj.Warnings = list(obj.Warnings) + ["Recompute failed (%s): %s" % (ERR.crash_code(ex), ex)]
+                except Exception:
+                    pass
+            raise
+
+    def run(self, obj):
+        pass
+
+
+def view_provider(obj, cls_name):
+    if App.GuiUp:
+        from ..gui import viewproviders as V
+        getattr(V, cls_name)(obj.ViewObject)
