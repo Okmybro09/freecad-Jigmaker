@@ -485,19 +485,30 @@ class FitCoupon(Cmd):
             status("Saved: guide hole oversize %.2f mm, clearance %.2f mm. New jigs use them." % res)
 
 
-class MoreOps(object):
-    """The less common operations in one drop-down toolbar button (and a menu)."""
+class MoreOps(Cmd):
+    """One toolbar button for the less common operations: click it for a menu (works the same in every FreeCAD
+    version - a drop-down group gets spread out over the toolbar in some)."""
+    ICON, MENU, NEEDS_DOC = "Workbench.svg", "More operations...", True
+    TIP = ("Chain drill, ream, countersink, counterbore, punch, cut-off, straightedge, filing guide, Dremel pocket / "
+           "profile, sander radius, blank template")
 
-    def GetCommands(self):
+    def run(self):
+        menu = QtWidgets.QMenu(Gui.getMainWindow())
+        for name in MORE_OPS:
+            if name == "Separator":
+                menu.addSeparator()
+                continue
+            cmd = dict(COMMANDS).get(name)
+            if cmd is None:
+                continue
+            r = cmd.GetResources()
+            act = menu.addAction(QtGui.QIcon(r["Pixmap"]), r["MenuText"])
+            act.setToolTip(r["ToolTip"])
+            act.triggered.connect(lambda _=False, n=name: Gui.runCommand(n))
+        menu.exec_(QtGui.QCursor.pos()) if hasattr(menu, "exec_") else menu.exec(QtGui.QCursor.pos())
+
+    def GetCommands(self):            # for the tests / docs: what's in the menu
         return tuple(c for c in MORE_OPS if c != "Separator")
-
-    def GetResources(self):
-        return {"Pixmap": paths.icon("Workbench.svg"), "MenuText": "More operations",
-                "ToolTip": "Chain drill, ream, countersink, counterbore, cut-off, straightedge, filing guide, Dremel, "
-                           "sander, blank template", "DropDownMenu": True, "Exclusive": False}
-
-    def IsActive(self):
-        return App.ActiveDocument is not None
 
 
 class GettingStarted(Cmd):

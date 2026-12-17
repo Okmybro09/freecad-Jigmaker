@@ -11,6 +11,7 @@ import Part
 
 from ..geom import base as G
 from ..geom import holes as H
+from ..geom import faces as FACES
 from ..geom.faces import describe_face, side_name
 from ..jigs import JigResult
 from ..jigs import blank as JB, chain as JC, cutoff as JCO, filing as JF, outline as JO, pocket as JP
@@ -833,6 +834,9 @@ class FileGuide(TemplateOp):
 
     def removed(self, v):
         if v.faces:
+            slab = outer_slab(v)   # filing the bar to size: flat across the whole bar, corners too
+            if slab is not None:
+                return slab
             try:
                 return JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"] or Part.Shape()
             except Exception:
@@ -966,6 +970,45 @@ class Cutoff(TemplateOp):
         return ["SAW to length in the cut-off sleeve, %.1f mm left to file" % v.num("EndAllowance")]
 
 
+def outer_slab(v):
+    """For faces on the part's outside (cutting the bar to size): everything of the stock beyond those faces'
+    planes, across the whole stock - corners included, the way you file / saw an end square across the bar.
+    None when a face isn't on the outside (then it's a step, pocket or slot)."""
+    try:
+        model, stock = v.model, v.stock
+        mb, sb = model.BoundBox, stock.BoundBox
+        out = None
+        for name in v.faces:
+            f = FACES.face_by_name(model, name)
+            if f is None or "Plane" not in f.Surface.__class__.__name__:
+                return None
+            u0, u1, w0, w1 = f.ParameterRange
+            n = f.normalAt(0.5 * (u0 + u1), 0.5 * (w0 + w1))
+            ax = max(range(3), key=lambda i: abs((n.x, n.y, n.z)[i]))
+            sg = 1 if (n.x, n.y, n.z)[ax] > 0 else -1
+            if abs((n.x, n.y, n.z)[ax]) < 0.999:
+                return None
+            pos = ((f.BoundBox.XMax, f.BoundBox.YMax, f.BoundBox.ZMax) if sg > 0 else
+                   (f.BoundBox.XMin, f.BoundBox.YMin, f.BoundBox.ZMin))[ax]
+            edge = ((mb.XMax, mb.YMax, mb.ZMax) if sg > 0 else (mb.XMin, mb.YMin, mb.ZMin))[ax]
+            if abs(pos - edge) > 0.01:
+                return None                    # not the outside of the part
+            lo = [sb.XMin - 1, sb.YMin - 1, sb.ZMin - 1]
+            hi = [sb.XMax + 1, sb.YMax + 1, sb.ZMax + 1]
+            if sg > 0:
+                lo[ax] = pos
+            else:
+                hi[ax] = pos
+            if hi[ax] - lo[ax] < 1e-6:
+                continue
+            box = Part.makeBox(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], App.Vector(*lo))
+            piece = stock.common(box)
+            out = piece if out is None else out.fuse(piece)
+        return out if out is not None and out.Volume > 1e-6 else None
+    except Exception:
+        return None
+
+
 class SawCut(TemplateOp):
     KIND = "Saw cut"
     FAMILIES = ("saw",)
@@ -988,6 +1031,9 @@ class SawCut(TemplateOp):
     def removed(self, v):
         if not v.faces:      # a cut from one side frees nothing by itself (a step needs its wall AND floor cut)
             return Part.Shape()
+        slab = outer_slab(v)       # sawing the bar to size: square across the whole bar
+        if slab is not None:
+            return slab
         try:
             return JSAW.saw_removal(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
         except Exception:

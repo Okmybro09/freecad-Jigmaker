@@ -12,6 +12,17 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.4.1
+
+* **Every program starts by cutting the stock to size,** then drills, then taps. A new job now starts from the
+  smallest standard bar the part fits in (it used to start from the part itself, so there was nothing to cut),
+  and Auto-program / Add suggested tick the cut-to-size operations: saw cuts for 3 mm or more, filing guides
+  for thinner slivers (untick them to file to a scribed line instead and save filament).
+* **Cut to size squares the whole end / side** - corners included. Before, where two to-size cuts met, the corner
+  piece belonged to neither and was left on.
+* **More operations** is now one toolbar button that pops up a menu (some FreeCAD versions spread a drop-down
+  group out over the toolbar).
+
 ## What's new in 1.4
 
 * **Simpler toolbars.** The operations toolbar is now **Cut (saw)**, **Drill**, **Tap** and a **More operations**

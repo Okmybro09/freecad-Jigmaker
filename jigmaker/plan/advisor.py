@@ -234,9 +234,9 @@ def groups(job):
         out.append(("size", "Saw the stock to size: %s (then file to the line)" % "; ".join(
             "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn), True))
     if filed:
-        out.append(("size-file", "Filing guides to file %s exactly to size (big cradles, a lot of filament) - "
-                    "untick to file to a scribed line by hand, as the setup sheet says" % "; ".join(
-                        "%s off the %s" % (f(x), word(side)) for side, x, _ in filed), False))
+        out.append(("size-file", "File the stock to size with filing guides: %s (untick to file to a scribed line "
+                    "by hand instead - saves filament)" % "; ".join(
+                        "%s off the %s" % (f(x), word(side)) for side, x, _ in filed), True))
     allh = [h for hs in pl["holes"].values() for h in hs]
     if allh:
         extra = [w for w, has in (("countersink", any(h.csinks for h in allh)),

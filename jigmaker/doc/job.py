@@ -65,7 +65,41 @@ def make(model, doc=None):
     job.Model = model
     job.Stock = _new_stock(job)
     job.Group = [job.Stock]
+    default_stock(job)
     return job
+
+
+BAR_PROFILES = ("Flat bar", "Square bar", "Round bar")
+
+
+def default_stock(job):
+    """Start from real stock: the smallest standard bar the part fits in (least metal to cut away), or plate
+    if no bar is big enough - so the program has cut-to-size steps. Stays 'Part (holes filled)' only if nothing
+    in the catalog fits. You can change it any time (double-click Stock)."""
+    from ..geom import stock as GS
+    from ..shop import catalog as C
+    st = job.Stock
+    try:
+        shape = P.part_shape(job.Model)
+        cat = st.Catalog
+        best = None
+        for prof in BAR_PROFILES + ("Plate / sheet",):
+            if prof == "Plate / sheet" and best is not None:
+                break
+            fit = GS.auto_size(shape, cat, prof)
+            if fit is None:
+                continue
+            w, h = C.cross_section(prof, fit[1])
+            area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
+            if best is None or area < best[0]:
+                best = (area, prof)
+        if best is None:
+            return
+        st.StockType = "Standard stock (catalog)"
+        st.Profile = best[1]
+        st.AutoSize = True
+    except Exception:
+        pass
 
 
 def _new_stock(job):

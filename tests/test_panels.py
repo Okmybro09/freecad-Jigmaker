@@ -350,7 +350,17 @@ def test_toolbars_are_cut_drill_tap_and_every_command_exists():
     every_op = {"JM_Op" + cls.__name__ for cls in C.OPS.KINDS}
     assert every_op <= set(C.OPS_TOOLBAR) | set(C.MORE_OPS)
     res = C.MoreOps().GetResources()
-    assert res["DropDownMenu"] and len(C.MoreOps().GetCommands()) == 12
+    assert res["MenuText"] == "More operations..." and len(C.MoreOps().GetCommands()) == 12
+
+
+def test_new_job_starts_from_a_standard_bar():
+    doc = App.newDocument("defaultstock")
+    p = doc.addObject("Part::Feature", "Body")
+    p.Shape = JT.make()
+    doc.recompute()
+    j = jm.new_job(p, doc)
+    doc.recompute()
+    assert j.Stock.StockType == "Standard stock (catalog)" and j.Stock.Profile == "Flat bar" and j.Stock.CutList
 
 
 def test_jigtest_part_programs_cut_drill_tap_in_one_setup():
@@ -365,19 +375,20 @@ def test_jigtest_part_programs_cut_drill_tap_in_one_setup():
     W.set_stock(j, StockType="Standard stock (catalog)")
     doc.recompute()
     g = {k: ticked for k, _, ticked in advisor.groups(j)}
-    assert g["holes"] and g["tap:Tap M20x1.5:+Y (Back)"] and g.get("size-file") is False
+    assert g["holes"] and g["tap:Tap M20x1.5:+Y (Back)"] and g["size-file"]
     keys = [k for k, ticked in g.items() if ticked]
     advisor.add_suggested(j, only=keys)
     doc.recompute()
     ops = jm.operations(j)
-    assert [o.Label for o in ops] == ["01 Drill", "02 Tap"]
-    tap = ops[1]
+    assert [o.Label for o in ops] == ["01 File to size", "02 File to size", "03 File to size", "04 Drill", "05 Tap"]
+    tap = ops[-1]
     assert tap.SameSetup and "1 hole(s)" in tap.Summary
     assert [l.split()[0] for l in tap.Program] == ["DRILL", "TAP"]
     jigs = jm.generate(j)
     doc.recompute()
-    assert len(jigs) == 2 and "(1 tapped)" in jigs[1].Summary
+    assert len(jigs) == 5 and "(1 tapped)" in jigs[-1].Summary
     res = jm.check(j)
     assert not [m for lv, m in res if lv == "error"]
     steps = " ".join(jm.shop_steps(j))
     assert "lift the bushing out and tap M20x1.5" in steps
+    assert "Bring it to size" not in steps and not [m for lv, m in res if "Left to file" in m]   # corners too

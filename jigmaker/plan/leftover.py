@@ -35,7 +35,7 @@ def parts(job):
             final = final.cut(cutters)
         except Exception:
             pass
-    M = H.fill_holes(m.Shape)
+    M = H.fill_holes(part_shape(m))
     fb, mb = final.BoundBox, M.BoundBox
     sides = []
     for word, ax, sg in SIDE_WORDS:
