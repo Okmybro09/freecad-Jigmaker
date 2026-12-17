@@ -3,7 +3,7 @@ from . import drills
 
 PATH = "User parameter:BaseApp/Preferences/Mod/JigMaker"
 DEFAULTS = {
-    "DrillSet": drills.SET_NAMES[0],
+    "DrillSet": drills.EVERYTHING,
     "DrillMatch": "Nearest",
     "MyDrills": "3, 4.2, 5, 6, 6.8, 8, 8.5, 10",
     "Material": "Aluminum",

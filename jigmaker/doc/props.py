@@ -75,6 +75,22 @@ def part_root(obj):
     return cur
 
 
+def part_shape(model):
+    """The part's shape where you see it in the 3D view. obj.Shape is in the object's own container's
+    coordinates; a part inside an App::Part / a Link / a moved group is shown moved by the container too, and
+    the jigs (outside it) must line up with what you see."""
+    s = model.Shape
+    try:
+        gpl = model.getGlobalPlacement()
+        extra = gpl.multiply(model.Placement.inverse())         # what the containers add
+        if extra.Base.Length > 1e-9 or abs(extra.Rotation.Angle) > 1e-12:
+            s = s.copy()
+            s.Placement = extra.multiply(s.Placement)
+    except Exception:
+        pass
+    return s
+
+
 def add_part_link(obj, name, group, tip):
     if not hasattr(obj, name):
         obj.addProperty(PART_LINK, name, group, tip)
@@ -113,6 +129,17 @@ def match_face(shape, face):
     return best
 
 
+def lock_placement(obj):
+    """Jig Maker's shapes (stock, operation previews, jigs, simulation) are worked out from the part, in place:
+    moving one by hand can't line it up (the next recompute puts it back where the part says), so the Placement
+    setting is hidden from the property editor."""
+    if hasattr(obj, "Placement"):
+        try:
+            obj.setEditorMode("Placement", 2)
+        except Exception:
+            pass
+
+
 class Proxy(object):
     """Base of every Jig Maker FeaturePython proxy: nothing pickled (everything lives in properties),
     properties (re)declared by setup() on creation and on reopening, and recompute errors logged."""
@@ -120,12 +147,14 @@ class Proxy(object):
     def __init__(self, obj):
         obj.Proxy = self
         self.setup(obj)
+        lock_placement(obj)
 
     def setup(self, obj):
         pass
 
     def onDocumentRestored(self, obj):
         self.setup(obj)
+        lock_placement(obj)
 
     def dumps(self):
         return None

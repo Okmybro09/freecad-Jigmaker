@@ -46,9 +46,20 @@ PASSES = "ABCDEFGH"
 
 
 def _bore_r(op, p):
+    if getattr(op, "bush_od", 0) > 0:          # drilled through a drop-in bushing, then tapped in the same hole
+        return 0.5 * op.bush_od + p.get("HoleCompensation", 0.1)
     if p.get("BushingOD", 0) > 0:
         return 0.5 * p["BushingOD"]
     return 0.5 * op.drill_d + p.get("HoleCompensation", 0.1)
+
+
+def coaxial(a, b, tol=1e-3):
+    """Two steps on the same hole, same side (drill then tap): they share one guide hole."""
+    da, db = unit(a.direction), unit(b.direction)
+    if da.dot(db) < 0.999:
+        return False
+    v = b.entry - a.entry
+    return (v - da * v.dot(da)).Length < tol
 
 
 def assign_passes(ops, p):
@@ -61,7 +72,7 @@ def assign_passes(ops, p):
 
     def clash(a, b):
         da, db = unit(a.direction), unit(b.direction)
-        if abs(da.dot(db)) < 0.98:
+        if abs(da.dot(db)) < 0.98 or coaxial(a, b):
             return False
         v = b.entry - a.entry
         v = v - da * v.dot(da)
@@ -77,6 +88,11 @@ def assign_passes(ops, p):
         done.append(o)
     for o in ops:
         if o.kind in ("CHAIN", "CLEAR"):
+            continue
+        same = next((x for x in done if coaxial(o, x)), None)
+        if same is not None:                    # drill then tap the same hole: same jig, same guide hole
+            o.pass_ = same.pass_
+            done.append(o)
             continue
         used = {x.pass_ for x in done if clash(o, x)}
         o.pass_ = next((c for c in PASSES if c not in used), PASSES[-1])
@@ -443,7 +459,9 @@ def build_one(stock_shape, ops, direction, p):
             continue
         lo, hi = seg
         stick = max(p["MinStickout"], p["GuideLength"] - (hi - lo))
-        if p["BushingOD"] > 0:
+        if getattr(op, "bush_od", 0) > 0:
+            r_bore = 0.5 * op.bush_od + p["HoleCompensation"]     # fits the tap; a drop-in bushing guides the drill
+        elif p["BushingOD"] > 0:
             r_bore = 0.5 * p["BushingOD"] - p["BushingPressFit"]
         else:
             r_bore = 0.5 * op.drill_d + p["HoleCompensation"]
@@ -462,7 +480,8 @@ def build_one(stock_shape, ops, direction, p):
         for j in range(i + 1, len(bore_info)):
             oi, ei, di, ri = bore_info[i]
             oj, ej, dj, rj = bore_info[j]
-            if abs(di.dot(dj)) < 0.98:
+            if abs(di.dot(dj)) < 0.98 or (dj - di).Length < 1e-6 and \
+                    ((ej - ei) - di * (ej - ei).dot(di)).Length < 1e-3:
                 continue
             v = ej - ei
             v = v - di * v.dot(di)

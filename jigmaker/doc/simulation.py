@@ -3,6 +3,7 @@ from ..geom import holes as H
 from ..jigs import steps as STEP
 from . import props as P
 from . import tree
+from .props import part_shape
 
 
 class Simulation(P.Proxy):
@@ -31,7 +32,7 @@ class Simulation(P.Proxy):
 def simulate(job, upto=0):
     """dict(shape = stock after the program (or its first `upto` operations), steps = guided steps,
     missing = [text] (only for the whole program), done = {hole keys}, showing = 'after 02 Drill (2 of 4)')."""
-    model, stock = job.Model.Shape, job.Stock.Shape
+    model, stock = part_shape(job.Model), job.Stock.Shape
     holes = H.find_holes(model)
     done, cuts, n = set(), [], 0
     ops = list(tree.active_operations(job))

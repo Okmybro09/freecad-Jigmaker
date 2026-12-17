@@ -25,6 +25,7 @@ class DrillOp(object):
         self.drill_name = "%.2f mm" % drill_d
         self.notes = []
         self.pass_ = "A"            # jig A / jig B (chain points alternate)
+        self.bush_od = 0.0          # > 0: guide hole this big (the tap), the drill goes through a drop-in bushing
 
 
 class Feature(object):

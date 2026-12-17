@@ -2,6 +2,7 @@
 import FreeCAD as App
 
 from ..shop import drills, materials, settings
+from ..shop import units as U
 from . import props as P
 from . import stock as STK
 from . import tree
@@ -60,7 +61,7 @@ def make(model, doc=None):
     Job(job)
     P.view_provider(job, "VPJob")
     model = P.part_root(model)
-    job.Label = "Jigs for " + model.Label
+    job.Label = "Jigs for " + U.readable_name(model.Label)
     job.Model = model
     job.Stock = _new_stock(job)
     job.Group = [job.Stock]

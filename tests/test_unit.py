@@ -26,7 +26,7 @@ def test_drill_sets_sizes():
     us = dict(DR.sizes(DR.SET_NAMES[3]))
     assert len(us) == 29 + 60 + 26
     assert us["#7"] == round(.201 * IN, 3) and us["F"] == round(.257 * IN, 3)
-    assert DR.sizes(DR.SET_NAMES[-1]) == []
+    assert DR.sizes("Any size (no snapping)") == []
 
 
 def test_parse_drill():
@@ -47,7 +47,7 @@ def test_snap_modes():
     assert DR.snap(6.0, s)[2] == "" and "vs model" in DR.snap(6.3, s)[2]
     assert DR.snap(5.5, DR.SET_NAMES[3])[0] == '7/32"'
     assert DR.snap(4.0, DR.SET_NAMES[4], custom="3, 4.2, #7")[1] == 4.2
-    assert DR.snap(4.37, DR.SET_NAMES[-1])[1] == 4.37
+    assert DR.snap(4.37, "Any size (no snapping)")[1] == 4.37
 
 
 def test_harbor_freight_sets():
@@ -309,3 +309,75 @@ def test_fit_coupon_result():
     assert (c, k) == (0.3, 0.35) and notes
     assert fit.result(0.1, "All too loose", 0.1, "Too loose (wobbles)")[:2] == (-0.1, 0.05)
     assert fit.result(0.55, "All too tight", 0.25, "Good: slides in, doesn't wobble")[0] == 0.6
+
+
+# ------------------------------------------------------------------ 1.4: threads, drills, placement, names
+
+def test_full_thread_library():
+    lib = TL.defaults()
+    taps = {t["thread"]: t for t in TL.of_kind(lib, "Tap")}
+    assert len(taps) >= 75
+    for name in ("M1.6x0.35", "M20x1.5", "M30x3.5", "#0-80 UNF", '1"-8 UNC', '1"-12 UNF', '1/4"-18 NPT (taper)'):
+        assert name in taps, name
+    assert taps["M20x1.5"]["tap_drill"] == 18.5 and abs(TL.minor_diameter(taps["M20x1.5"]) - 18.376) < 1e-3
+    for t in taps.values():
+        assert t["tap_drill"] < t["diameter"], t["thread"]
+        assert TL.validate(t) == [], t["thread"]
+
+
+def test_threads_are_recognised_but_plain_holes_are_not():
+    lib = TL.defaults()
+    t, sure = TL.likely_thread(lib, 18.62)            # the user's modelled M20x1.5 (thread crests)
+    assert t["thread"] == "M20x1.5" and sure
+    t, sure = TL.likely_thread(lib, 4.2)
+    assert t["thread"] == "M5x0.8" and sure
+    t, sure = TL.likely_thread(lib, 0.201 * IN)
+    assert t["thread"] == '1/4"-20 UNC' and sure
+    hit = TL.likely_thread(lib, 9.525)                # a plain 3/8" hole: at most a hesitant guess
+    assert hit is None or not hit[1]
+    hit = TL.likely_thread(lib, 6.35)
+    assert hit is None or not hit[1]
+
+
+def test_mcmaster_drill_set_is_default_and_complete():
+    from jigmaker.shop import settings
+    assert settings.DEFAULTS["DrillSet"] == DR.EVERYTHING
+    s = dict(DR.sizes(DR.EVERYTHING))
+    assert s["#80"] == round(.0135 * IN, 3) and s['1"'] == 25.4 and s["18.5 mm"] == 18.5 and "Z" in s
+    assert DR.snap(3.46, DR.EVERYTHING)[0] == "#29" and DR.snap(18.5, DR.EVERYTHING)[0] == "18.5 mm"
+    assert DR.parse("#75")[1] == round(.0210 * IN, 3)
+
+
+def test_readable_part_names():
+    assert U.readable_name(r"\X\C7\X\B9\X\B9\X\DC\X\D7\X\F9") == "\u67aa\u7ba1\u5ea7"
+    assert U.readable_name("Body") == "Body"
+    assert U.readable_name(r"Part \X\E9") == "Part \u00e9"
+
+
+def test_part_shape_includes_the_containers_placement():
+    import types
+    from jigmaker.doc import props as P
+
+    class Shape(object):                   # just what part_shape touches
+        def __init__(self, pl):
+            self.Placement = pl
+
+        def copy(self):
+            return Shape(self.Placement)
+    class Pl(object):                      # a translation-only placement
+        def __init__(self, x):
+            self.x = x
+            self.Base = types.SimpleNamespace(x=x, Length=abs(x))
+            self.Rotation = types.SimpleNamespace(Angle=0.0)
+
+        def multiply(self, o):
+            return Pl(self.x + o.x)
+
+        def inverse(self):
+            return Pl(-self.x)
+    own, glob = Pl(1.0), Pl(101.0)
+    b = Shape(own)
+    s = P.part_shape(types.SimpleNamespace(Shape=b, Placement=own, getGlobalPlacement=lambda: glob))
+    assert s is not b and abs(s.Placement.Base.x - 101) < 1e-9
+    assert P.part_shape(types.SimpleNamespace(Shape=b, Placement=own, getGlobalPlacement=lambda: own)) is b
+    assert P.part_shape(types.SimpleNamespace(Shape=b)) is b        # no getGlobalPlacement: as it is

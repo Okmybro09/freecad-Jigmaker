@@ -16,6 +16,7 @@ from ..plan import advisor, check, jigsets, program
 from ..shop import settings
 from . import dialogs
 from .common import App, Gui, QtCore, QtGui, QtWidgets, guarded, msg, param, picked_faces, selected_job, status
+from ..doc.props import part_shape
 
 
 class Cmd(object):
@@ -75,7 +76,7 @@ class NewJob(Cmd):
         Gui.Selection.clearSelection()
         msg("\n".join([
             "Job made for %s (%d holes found). Nothing is programmed yet." % (job.Model.Label,
-                                                                            len(H.find_holes(job.Model.Shape))),
+                                                                            len(H.find_holes(part_shape(job.Model)))),
             "",
             "Double-click the job in the tree any time: it lists the steps (stock, operations, jigs, check,",
             "print), shows what's done and what's next, and has a button for each.",
@@ -227,18 +228,29 @@ class AddSuggested(Cmd):
 
 
 class AutoProgram(Cmd):
-    ICON, MENU, NEEDS_JOB = "Plan.svg", "Auto-program (drill every hole)", True
-    TIP = "Make drill operations for every hole, one per side (replaces earlier auto-made ones; yours stay)."
+    ICON, MENU, NEEDS_JOB = "Plan.svg", "Auto-program (cut to size, drill, tap)", True
+    TIP = ("Program the whole part in one click: saw the stock to size, cut steps / pockets, drill every hole, "
+           "tap the threaded ones (drilled and tapped in one setup) and cut off - what Add suggested ticks by "
+           "default. Replaces earlier auto-made operations; yours stay. It doesn't make jigs.")
 
     def run(self, job):
-        _in_transaction("Auto-program", lambda: program.auto_program(job))
-        msg("\n".join("%s: %s" % (o.Label, o.Summary) for o in program.operations(job)), "Program")
-        status("Next: Generate jigs.")
+        keys = [k for k, _, ticked in advisor.groups(job) if ticked]
+        if not keys:
+            msg("Nothing to program for this part:\n\n" + "\n".join("- " + a for a in advisor.advise(job)))
+            return
+        _in_transaction("Auto-program", lambda: advisor.add_suggested(job, only=keys))
+        msg("\n".join("%s: %s" % (o.Label, o.Summary) for o in program.operations(job)) +
+            "\n\nAdd suggested operations shows the optional extras (filing guides, reaming, unsure threads).",
+            "Program")
+        status("Next: check the operations, then Generate jigs.")
+
+
+MENU_NAMES = {"Saw cut": "Cut (saw)", "Drill": "Drill", "Tap": "Tap (thread)"}
 
 
 def op_command(cls):
     class AddOperation(Cmd):
-        ICON, MENU = cls.ICON, cls.KIND
+        ICON, MENU = cls.ICON, MENU_NAMES.get(cls.KIND, cls.KIND)
         TIP = cls.HELP + (" Click faces / holes on the part in its panel - or select them first." if
                           cls.FACES_HELP or cls.HOLES else "")
         NEEDS_JOB = True
@@ -248,7 +260,7 @@ def op_command(cls):
             flats = [n for n, f in picked if isinstance(f.Surface, Part.Plane)] if cls.FACES_HELP else []
             holes, custom = [], None
             if cls.HOLES:
-                found = H.find_holes(job.Model.Shape)
+                found = H.find_holes(part_shape(job.Model))
                 for name, f in picked:
                     if isinstance(f.Surface, Part.Cylinder):
                         for h in found:
@@ -473,6 +485,21 @@ class FitCoupon(Cmd):
             status("Saved: guide hole oversize %.2f mm, clearance %.2f mm. New jigs use them." % res)
 
 
+class MoreOps(object):
+    """The less common operations in one drop-down toolbar button (and a menu)."""
+
+    def GetCommands(self):
+        return tuple(c for c in MORE_OPS if c != "Separator")
+
+    def GetResources(self):
+        return {"Pixmap": paths.icon("Workbench.svg"), "MenuText": "More operations",
+                "ToolTip": "Chain drill, ream, countersink, counterbore, cut-off, straightedge, filing guide, Dremel, "
+                           "sander, blank template", "DropDownMenu": True, "Exclusive": False}
+
+    def IsActive(self):
+        return App.ActiveDocument is not None
+
+
 class GettingStarted(Cmd):
     ICON, MENU, NEEDS_DOC = "Help.svg", "Getting started", False
     TIP = "How to go from a part to drilled metal"
@@ -589,6 +616,7 @@ COMMANDS = [
     ("JM_PostProcess", PostProcess()), ("JM_Settings", Settings()), ("JM_GettingStarted", GettingStarted()),
     ("JM_ProblemReport", ProblemReport()), ("JM_ErrorCodes", ErrorCodes()), ("JM_FitCoupon", FitCoupon()),
     ("JM_SimNext", SimulateStep()), ("JM_SimBack", SimulateBack()), ("JM_WorkflowTest", RunTests()),
+    ("JM_MoreOps", MoreOps()),
     ("JM_SamplePlate", Sample("plate", "Sample: 100x100 plate", "2D example part")),
     ("JM_SampleBracket", Sample("bracket", "Sample: L bracket", "Holes on two faces (two drill operations)")),
     ("JM_SampleTube", Sample("tube", "Sample: tube", "Round stock, saddle jig + cross hole")),
@@ -609,17 +637,27 @@ for _cls in OPS.KINDS:
     OP_COMMANDS.append(_name)
 
 for _name, _cmd in COMMANDS:
-    _cmd.Activated = guarded(_cmd.GetResources().get("MenuText", _name), _cmd.Activated)
+    if hasattr(_cmd, "Activated"):        # a drop-down (MoreOps) has no action of its own
+        _cmd.Activated = guarded(_cmd.GetResources().get("MenuText", _name), _cmd.Activated)
     Gui.addCommand(_name, _cmd)
 
-JOB_TOOLBAR = ["JM_ImportMesh", "JM_CreateJob", "JM_SvgPlate", "JM_EditStock", "JM_ToolLibrary"]
+# The toolbars keep to what most parts need; everything else is one click away in a drop-down / the menu.
+JOB_TOOLBAR = ["JM_CreateJob", "JM_EditStock", "JM_ToolLibrary"]
+OPS_TOOLBAR = ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
+MORE_OPS = ["JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore", "JM_OpPunch", "Separator",
+            "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",
+            "JM_OpSanderRadius", "JM_OpBlankTemplate"]
+PROGRAM_TOOLBAR = ["JM_AutoPlan", "JM_AddSuggested", "JM_GenerateJigs", "JM_Simulate", "JM_CheckJob",
+                   "JM_PostProcess"]
+PROGRAM_MORE = ["JM_MoveOpUp", "JM_MoveOpDown", "Separator", "JM_PrevJig", "JM_NextJig", "JM_ShowJigs",
+                "Separator", "JM_SimBack", "JM_SimNext"]
+# old names, kept for anything that still refers to them
 DRILL_TOOLBAR = ["JM_OpDrill", "JM_OpChainDrill", "JM_OpTap", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore",
                  "JM_OpPunch"]
 HAND_TOOLBAR = ["JM_OpBlankTemplate", "JM_OpCutoff", "JM_OpSawCut", "JM_OpDremelProfile", "JM_OpDremelPocket",
                 "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpSanderRadius"]
-PROGRAM_TOOLBAR = ["JM_AddSuggested", "JM_AutoPlan", "JM_MoveOpUp", "JM_MoveOpDown", "JM_GenerateJigs", "JM_PrevJig",
-                   "JM_NextJig", "JM_Simulate", "JM_SimBack", "JM_SimNext", "JM_ShowJigs", "JM_CheckJob", "JM_PostProcess"]
-MENU = JOB_TOOLBAR + ["Separator"] + PROGRAM_TOOLBAR + ["Separator", "JM_Settings", "JM_FitCoupon", "JM_GettingStarted", "Separator",
-                                                         "JM_ErrorCodes", "JM_ProblemReport", "JM_WorkflowTest"]
+MENU = JOB_TOOLBAR + ["JM_ImportMesh", "JM_SvgPlate", "Separator"] + PROGRAM_TOOLBAR + ["Separator"] + \
+    PROGRAM_MORE + ["Separator", "JM_Settings", "JM_FitCoupon", "JM_GettingStarted", "Separator",
+                    "JM_ErrorCodes", "JM_ProblemReport", "JM_WorkflowTest"]
 SAMPLES = ["JM_SamplePlate", "JM_SampleBracket", "JM_SampleTube", "JM_SampleMilled", "JM_SampleBar", "JM_SampleSvg",
            "JM_SampleBigPlate", "JM_SampleStepped"]

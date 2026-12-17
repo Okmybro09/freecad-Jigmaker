@@ -187,10 +187,10 @@ def html_sheet(info, rows, missing, extras=None):
                    "numbered 1/3, 2/3... and peg together.</p>")
 
     # ---- tool list
-    tools = {}
+    tools, taps = {}, {}
     for r in rows:
         for op in r["ops"]:
-            t = tools.setdefault(op.drill_name, [op.drill_d, 0])
+            t = (taps if op.kind == "TAP" else tools).setdefault(op.drill_name, [op.drill_d, 0])
             t[1] += 1
     out.append("<h2>Drills needed</h2><table><tr><th class='l'>Drill</th><th>Size (%s)</th><th>Holes</th>"
                "<th>Spindle speed</th><th class='c'>Ready</th></tr>" % ul)
@@ -198,6 +198,13 @@ def html_sheet(info, rows, missing, extras=None):
         out.append("<tr><td class='l'>%s</td><td>%s</td><td>%d</td><td>%d rpm</td><td class='c'><span class='box'></span></td></tr>"
                    % (e(name), _u(dmm, units), n, materials.rpm(mat, dmm, info["speeds"])))
     out.append("</table>")
+    if taps:
+        out.append("<h2>Taps needed</h2><table><tr><th class='l'>Tap</th><th>Holes</th><th class='l'>How</th>"
+                   "<th class='c'>Ready</th></tr>")
+        for name, (dmm, n) in sorted(taps.items(), key=lambda kv: kv[1][0]):
+            out.append("<tr><td class='l'>%s</td><td>%d</td><td class='l'>by hand, power off - cutting oil, back off "
+                       "every half turn</td><td class='c'><span class='box'></span></td></tr>" % (e(name), n))
+        out.append("</table>")
     out.append("<div class='tip'><b>%s:</b> %s Speeds are for HSS drills%s.</div>"
                % (e(mat), e(materials.get(mat).advice),
                   " rounded down to your drill press speeds" if info["speeds"] else
@@ -283,12 +290,13 @@ def html_sheet(info, rows, missing, extras=None):
             if abs(op.local.z) > 0.01:
                 notes.append("starts %s %s below stock top" % (_u(-op.local.z, units), ul))
             out.append("<tr><td class='c'><span class='box'></span></td><td>N%02d</td><td class='l'>%s</td><td>%s</td>"
-                       "<td class='l'>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class='l'>%s</td></tr>"
-                       % (op.number, op.kind, op.pass_, e(op.drill_name), materials.rpm(mat, op.drill_d, info["speeds"]),
+                       "<td class='l'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='l'>%s</td></tr>"
+                       % (op.number, op.kind, op.pass_, e(op.drill_name),
+                          "by hand" if op.kind == "TAP" else materials.rpm(mat, op.drill_d, info["speeds"]),
                           _u(op.local.x, units), _u(op.local.y, units),
                           "THRU" if op.through else _u(op.depth, units), e("; ".join(notes))))
         out.append("</table>")
-        if any(o.kind != "DRILL" for o in ops):
+        if any(o.kind in ("CHAIN", "CLEAR") for o in ops):
             out.append("<div class='tip'><b>Finishing the outline:</b> after the chain holes, cut the %s %s webs with a "
                        "jeweller's saw, hacksaw or sharp chisel, then file to the line (%s %s was left for filing; "
                        "scribe the outline from a 1:1 print of the part). Clearing holes rough out pockets - flatten the "
@@ -304,6 +312,17 @@ def html_sheet(info, rows, missing, extras=None):
             for x in stops:
                 out.append("<tr><td>N%02d</td><td class='l'>%s</td><td>%s</td><td>%s</td><td class='l'><code>%s</code></td></tr>"
                            % (x["number"], e(x["drill"]), _u(x["depth"], units), _u(x["set_len"], units), e(x["file"])))
+            out.append("</table>")
+        bush = [x for x in extras.get("bushings", []) if x["setup"] == s.Label]
+        if bush:
+            out.append("<p><b>Drill and tap without unclamping</b> (threads come out square and centred on the "
+                       "hole): drop the printed bushing into the guide hole, drill the tap drill through it, lift the "
+                       "bushing out, then turn the tap through the same guide hole by hand. Keep the jig and the "
+                       "stock clamped the whole time.</p><table><tr><th>N</th><th class='l'>Tap drill</th>"
+                       "<th class='l'>Print</th></tr>")
+            for x in bush:
+                out.append("<tr><td>N%02d</td><td class='l'>%s</td><td class='l'><code>%s</code></td></tr>"
+                           % (x["number"], e(x["drill"]), e(x["file"])))
             out.append("</table>")
         if s.Warnings:
             out.append("<div class='warn'>%s</div>" % "<br>".join(e(w) for w in s.Warnings))

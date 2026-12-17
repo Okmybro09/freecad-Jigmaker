@@ -12,6 +12,7 @@ from ..geom import stock as GS
 from .. import errors, paths
 from . import fields
 from .common import Gui, QtCore, QtGui, QtWidgets, picked_faces, run
+from ..doc.props import part_shape
 
 NUMERIC = ("App::PropertyLength", "App::PropertyDistance", "App::PropertyAngle", "App::PropertyFloat",
            "App::PropertyInteger")
@@ -354,10 +355,11 @@ class OperationPanel(_Panel, LivePick):
     def __init__(self, obj):
         self.open(obj)
         self.cls = type(obj.Proxy)
-        self.holes = H.find_holes(obj.Model.Shape) if self.cls.HOLES and obj.Model is not None else []
+        self.holes = H.find_holes(part_shape(obj.Model)) if self.cls.HOLES and obj.Model is not None else []
         title = obj.Label if self.cls.KIND.lower() in obj.Label.lower() else "%s (%s)" % (obj.Label, self.cls.KIND)
         self.ICON = self.cls.ICON
-        self.add_header(title, self.cls.HELP)
+        self.add_header(title, self.cls.HELP + " <i>In the 3D view, the see-through red shape is the metal this "
+                               "operation takes off - it follows the part and can't be moved by hand.</i>")
         sec = self.section("Tool and settings", "Library.svg")
         tl = QtWidgets.QHBoxLayout()
         self.tool = QtWidgets.QComboBox()
@@ -530,7 +532,7 @@ class OperationPanel(_Panel, LivePick):
         on, off = self.cls.FACES_HELP
         self.face_lbl.setText((on % ", ".join(f)) if f else off)
         status = self._face_status()
-        shape = self.obj.Model.Shape if self.obj.Model is not None else None
+        shape = part_shape(self.obj.Model) if self.obj.Model is not None else None
         self.face_list.blockSignals(True)
         self.face_list.clear()
         for nm in f:
@@ -744,7 +746,7 @@ class JigPanel(_Panel, LivePick):
                 fl.addRow(pb)
         self.more = more
         self.widgets["JigStyle"].currentIndexChanged.connect(lambda *_: self._show_sections())
-        self.holes = H.find_holes(obj.Model.Shape) if obj.Model is not None else []
+        self.holes = H.find_holes(part_shape(obj.Model)) if obj.Model is not None else []
         self.add_info()
         self.apply()
 
@@ -864,7 +866,7 @@ class StockPanel(_Panel, LivePick):
             self.widgets[k].currentIndexChanged.connect(lambda *_: self._relevant_rows())
         hb = QtWidgets.QGroupBox("Holes your part already has (tick them, or click them on the part)")
         hl = QtWidgets.QVBoxLayout(hb)
-        self.holes = H.find_holes(obj.Model.Shape) if obj.Model is not None else []
+        self.holes = H.find_holes(part_shape(obj.Model)) if obj.Model is not None else []
         self.hole_list = QtWidgets.QListWidget()
         self.hole_list.setMinimumHeight(140)
         have = set(obj.ExistingHoles)
@@ -937,7 +939,7 @@ class StockPanel(_Panel, LivePick):
     def _measure(self):
         if self.obj.Model is None:
             return
-        w, h, d, L = GS.measure(self.obj.Model.Shape, self.widgets["CustomProfile"].currentText(),
+        w, h, d, L = GS.measure(part_shape(self.obj.Model), self.widgets["CustomProfile"].currentText(),
                                 self.widgets["BarAxis"].currentText())
         self.widgets["CustomWidth"].setValue(w)
         self.widgets["CustomHeight"].setValue(h)
@@ -958,7 +960,7 @@ class StockPanel(_Panel, LivePick):
     def _smallest(self):
         if self.obj.Model is None:
             return
-        best = GS.auto_size(self.obj.Model.Shape, self.widgets["Catalog"].currentText(),
+        best = GS.auto_size(part_shape(self.obj.Model), self.widgets["Catalog"].currentText(),
                             self.widgets["Profile"].currentText(), self.widgets["BarAxis"].currentText(),
                             self.widgets["Turn"].currentText())
         if best is None:

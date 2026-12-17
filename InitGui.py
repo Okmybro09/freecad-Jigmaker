@@ -12,12 +12,10 @@ class JigMakerWorkbench(Workbench):  # noqa: F821  (provided by FreeCAD)
     def Initialize(self):
         from jigmaker.gui import commands as C
         self.appendToolbar("Jig Maker job", C.JOB_TOOLBAR)
-        self.appendToolbar("Drill press operations", C.DRILL_TOOLBAR)
-        self.appendToolbar("Hand tool operations", C.HAND_TOOLBAR)
+        self.appendToolbar("Jig Maker operations", C.OPS_TOOLBAR)       # Cut, Drill, Tap + More operations
         self.appendToolbar("Jig Maker program", C.PROGRAM_TOOLBAR)
         self.appendMenu("Jig Maker", C.MENU)
-        self.appendMenu(["Jig Maker", "Drill press operations"], C.DRILL_TOOLBAR)
-        self.appendMenu(["Jig Maker", "Hand tool operations"], C.HAND_TOOLBAR)
+        self.appendMenu(["Jig Maker", "Operations"], C.OPS_TOOLBAR[:-1] + ["Separator"] + C.MORE_OPS)
         self.appendMenu(["Jig Maker", "Samples"], C.SAMPLES)
 
     def Activated(self):
@@ -28,7 +26,7 @@ class JigMakerWorkbench(Workbench):  # noqa: F821  (provided by FreeCAD)
 
     def ContextMenu(self, recipient):
         from jigmaker.gui import commands as C
-        self.appendContextMenu("Jig Maker", C.PROGRAM_TOOLBAR)
+        self.appendContextMenu("Jig Maker", C.PROGRAM_TOOLBAR + ["Separator"] + C.PROGRAM_MORE)
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

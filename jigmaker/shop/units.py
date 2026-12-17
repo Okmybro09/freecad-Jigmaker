@@ -51,3 +51,27 @@ def localize(text, units):
 
 def capital(text):
     return text[:1].upper() + text[1:] if text else text
+
+
+_ESC = None
+
+
+def readable_name(text):
+    """Labels from STEP / 3MF files keep non-English names as '\\X\\C7\\X\\B9...' (ISO 10303 escapes):
+    turn them back into the name (UTF-8, else the Chinese / Japanese / Korean code pages, else Latin-1)."""
+    import re
+    global _ESC
+    if _ESC is None:
+        _ESC = re.compile(r"(?:\\X\\[0-9A-Fa-f]{2})+")
+    if "\\X\\" not in (text or ""):
+        return text
+
+    def fix(m):
+        raw = bytes(int(h, 16) for h in re.findall(r"\\X\\([0-9A-Fa-f]{2})", m.group(0)))
+        for enc in ("utf-8", "gbk", "shift_jis", "euc-kr", "latin-1"):
+            try:
+                return raw.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return m.group(0)
+    return _ESC.sub(fix, text)

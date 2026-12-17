@@ -89,14 +89,15 @@ def holes(shape, *pts_r, axis=V(0, 0, 1), z0=-5.0, length=200.0):
 
 # ------------------------------------------------------------------------------------- the parts
 def wf_plate_drill_tap(doc):
-    """Mounting plate from plate stock: 4 clearance holes, 2 tapped M5."""
+    """Mounting plate from plate stock: 4 clearance holes, 2 tapped M5 - drilled and tapped in one setup through
+    a printed drop-in bushing (one jig)."""
     s = Part.makeBox(100, 60, 6)
     s = holes(s, (10, 10, 3.25), (90, 10, 3.25), (10, 50, 3.25), (90, 50, 3.25), (40, 30, 2.1), (60, 30, 2.1))
     job = jm.new_job(feature(doc, "Plate", s), doc)
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Plate / sheet")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Tap, tool=tool("Tap M5x0.8"))
-    return job, dict(min_jigs=2, sheet_has=("TAP",))
+    return job, dict(min_jigs=1, sheet_has=("TAP", "Drill and tap without unclamping", "bushing"))
 
 
 def wf_csink_cbore_block(doc):
@@ -374,7 +375,8 @@ def wf_gusset_triangle(doc):
 
 
 def wf_spacer_tapped_ends(doc):
-    """Square spacer 20 x 20 x 40, tapped M6 in both ends."""
+    """Square spacer 20 x 20 x 40, tapped M6 in both ends: the right end in one setup (bushing), the left end the
+    old way (drill guide, then a separate tap guide)."""
     s = Part.makeBox(40, 20, 20)
     s = s.cut(Part.makeCylinder(2.5, 15, V(-1, 10, 10), V(1, 0, 0)))
     s = s.cut(Part.makeCylinder(2.5, 15, V(26, 10, 10), V(1, 0, 0)))
@@ -383,8 +385,9 @@ def wf_spacer_tapped_ends(doc):
     jm.add(job, OPS.Drill, direction="+X (Right)")
     jm.add(job, OPS.Drill, direction="-X (Left)")
     jm.add(job, OPS.Tap, direction="+X (Right)", tool=tool("Tap M6x1"))
-    jm.add(job, OPS.Tap, direction="-X (Left)", tool=tool("Tap M6x1"))
-    return job, dict(min_jigs=4, sheet_has=("TAP",))
+    left = jm.add(job, OPS.Tap, direction="-X (Left)", tool=tool("Tap M6x1"))
+    left.SameSetup = False
+    return job, dict(min_jigs=3, sheet_has=("TAP", "bushing"))
 
 
 def wf_plate_from_below(doc):
@@ -578,7 +581,7 @@ def wf_flush_corner_right_back(doc):
 def wf_suggestions_one_group_at_a_time(doc):
     """Add suggested operations, ticked group by group (holes, then the step, then cut-off + taps): the program
     still runs in shop order (saw, drill, taps, cut-off), the drill op leaves the tapped holes to the taps,
-    and tap / ream suggestions start unticked."""
+    holes modelled at a tap drill are ticked as threads and reamer sizes start unticked."""
     s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
     s = s.cut(Part.makeCylinder(2.5, 20, V(22, 9, -2)))
     for y in (5, 25):
@@ -601,8 +604,9 @@ def wf_suggestions_one_group_at_a_time(doc):
         drill = [o for o in jm.operations(job) if o.Proxy.KIND == "Drill"]
         drilled = [l for o in drill for l in o.Program if "DRILL" in l]
         return [("groups offered", {"holes", "shaping", "cutoff"} <= {k for k, _, _ in gs}, gs),
-                ("taps / reamers start unticked", all(not on for k, _, on in gs if k.startswith(("tap:", "ream:"))),
+                ("M5 tap-drill holes ticked as threads", all(on for k, _, on in gs if k.startswith("tap:Tap M5")),
                  gs),
+                ("reamers start unticked", all(not on for k, _, on in gs if k.startswith("ream:")), gs),
                 ("M5 tap offered", bool(taps), gs),
                 ("shop order", kinds == ["Saw cut", "Drill", "Tap", "Cut-off"], kinds),
                 ("drill op leaves the tapped holes", not any("4.20" in l or "(5.00, 5.00" in l for l in drilled),

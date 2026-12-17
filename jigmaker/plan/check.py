@@ -205,7 +205,8 @@ def _check_guides(j, guide_length):
                              "CoverDepth, JigStyle or another side); 'blocked' = plastic in the hole."
                     % (j.Label, ", ".join(bad))))
     elif steps:
-        out.append(("ok", "%s: all %d guide holes open." % (j.Label, len(steps))))
+        n = len({s.hole.key if s.kind not in ("CHAIN", "CLEAR") else id(s) for s in steps})
+        out.append(("ok", "%s: %s open." % (j.Label, "the guide hole is" if n == 1 else "all %d guide holes" % n)))
     if long_ones:
         out.append(("warn", "%s: deeper than an ordinary (jobber) drill reaches below the chuck - %s. Use a "
                             "long-series (aircraft extension) drill, or lower GuideLength." % (j.Label, ", ".join(long_ones))))

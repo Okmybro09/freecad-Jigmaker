@@ -11,6 +11,7 @@ from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
 from . import printing
+from ..doc.props import part_shape
 
 
 def orient_for_print(shape):
@@ -95,7 +96,7 @@ def post_process(job, folder):
                         for w in (getattr(o, "Warnings", None) or []) if not str(w).startswith("INFO:")]
     try:
         from . import picture
-        info["picture"] = picture.svg([(job.Model.Shape, picture.PART)], 360, 260, title=job.Model.Label)
+        info["picture"] = picture.svg([(part_shape(job.Model), picture.PART)], 360, 260, title=job.Model.Label)
     except Exception:
         info["picture"] = ""
     with open(path, "w", encoding="utf-8") as f:
@@ -176,6 +177,16 @@ def fit_coupon(drills, comp, thickness, clr):
     return plate.removeSplitter()
 
 
+def bushing_shape(od, idia, length, flange=2.5):
+    """A drop-in drill bushing: a tube that slides into a tap-sized guide hole, bored for the tap drill, with a
+    flange on top to lift it out. Printed flange-down (no supports)."""
+    tube = Part.makeCylinder(od / 2.0, length + flange)
+    fl = Part.makeCylinder(od / 2.0 + 3.0, flange)
+    body = tube.fuse(fl)
+    bore = Part.makeCylinder(idia / 2.0, length + flange + 2.0, App.Vector(0, 0, -1.0))
+    return body.cut(bore)
+
+
 def make_extras(job, rows, folder, base):
     """Depth-stop collars + gauges for blind holes and a fit-test coupon."""
     out = dict(files=[], stops=[], coupon=None)
@@ -202,6 +213,26 @@ def make_extras(job, rows, folder, base):
                     done[key] = fn
                 out["stops"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name,
                                          set_len=set_len, depth=op.depth, file=done[key]))
+    out["bushings"] = []
+    made = {}
+    for r in rows:                      # drop-in bushings: drill the tap drill through it, lift it out, tap
+        s = r["setup"]
+        for op in r["ops"]:
+            if op.kind != "DRILL" or getattr(op, "bush_od", 0) <= 0:
+                continue
+            comp = s.HoleCompensation.Value
+            g = guide_length(s, op) or max(12.0, s.GuideLength.Value)
+            key = (round(op.bush_od, 2), round(op.drill_d, 2), round(g, 1))
+            if key not in made:
+                fn = "%s_bushing_%s_for_%s.stl" % (base, _safe("%.2f" % op.bush_od), _safe(op.drill_name))
+                try:
+                    export_stl(bushing_shape(op.bush_od + 2 * comp - 0.25, op.drill_d + 2 * comp, g - 0.3),
+                               os.path.join(folder, fn))
+                    out["files"].append(fn)
+                except Exception:
+                    fn = "(could not make)"
+                made[key] = fn
+            out["bushings"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name, file=made[key]))
     if getattr(job, "FitCoupon", True) and rows:
         drills = sorted({(op.drill_name, op.drill_d) for r in rows for op in r["ops"]}, key=lambda x: x[1])
         if drills:

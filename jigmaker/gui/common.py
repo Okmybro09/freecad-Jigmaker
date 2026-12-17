@@ -80,7 +80,9 @@ def picked_faces(model):
             if not nm.startswith("Face"):
                 continue
             if not direct:
-                nm = (P.match_face(model.Shape, sub) if sub is not None else None) or ""
+                nm = ""
+                if sub is not None:             # the pick may come in the part's own or the 3D view's coordinates
+                    nm = P.match_face(model.Shape, sub) or P.match_face(P.part_shape(model), sub) or ""
             elif sub is None:
                 try:
                     sub = model.Shape.Faces[int(nm[4:]) - 1]

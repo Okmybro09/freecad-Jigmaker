@@ -13,6 +13,7 @@ LABELS = {
     "CsinkDiameter": "Diameter at the surface", "CsinkAngle": "Countersink angle",
     "CboreDiameter": "Counterbore diameter", "CboreDepth": "Counterbore depth",
     "MaxAngle": "Steepest wall", "EndAllowance": "Leave at the ends",
+    "SameSetup": "Drill and tap in one setup (bushing)",
     # jig: fit
     "JigStyle": "Jig style", "Clearance": "Clearance on the stock", "HoleCompensation": "Guide hole oversize",
     "LocateOn": "Locate on", "TrimToHoles": "Trim to the holes", "CoverDepth": "Lips come down",

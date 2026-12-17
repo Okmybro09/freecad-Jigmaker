@@ -19,6 +19,7 @@ from ..jigs import steps as STEP
 from ..shop import drills as DR, materials, settings, tools as TL
 from . import props as P
 from . import tree
+from .props import part_shape
 
 # what a jig family is called, and in what order the families of one operation are used
 FAMILY_NAMES = {
@@ -102,7 +103,7 @@ class View(object):
 
     @property
     def model(self):
-        return self.obj.Model.Shape
+        return part_shape(self.obj.Model)
 
     @property
     def stock(self):
@@ -277,7 +278,7 @@ class Operation(P.Proxy):
         units = v.units
         f = (lambda x: "%.3f" % (x / 25.4)) if units == "inch" else (lambda x: "%.2f" % x)
         ul = "in" if units == "inch" else "mm"
-        lines, n, sized = [], 0, {}
+        lines, keys, sized = [], set(), {}
         for fam in self.FAMILIES:
             for st in self.make_steps(v, fam):
                 if isinstance(self, Drill) and st.kind == "DRILL" and \
@@ -286,7 +287,11 @@ class Operation(P.Proxy):
                 lines.append("%-5s %-14s at (%s, %s, %s) %s  depth %s%s" % (
                     st.kind, st.drill_name, f(st.entry.x), f(st.entry.y), f(st.entry.z), ul,
                     "THRU" if st.through else f(st.depth), ("  " + "; ".join(st.notes)) if st.notes else ""))
-                n += st.kind in STEP.GUIDE_KINDS + ("CHAIN", "CLEAR")
+                if st.kind in ("CHAIN", "CLEAR"):        # every chain point counts
+                    keys.add((st.hole.key if st.hole is not None else "", round(st.entry.x, 3),
+                              round(st.entry.y, 3), round(st.entry.z, 3)))
+                elif st.kind in STEP.GUIDE_KINDS:        # drilled then tapped is still one hole
+                    keys.add(st.hole.key)
         lines += self.describe(v)
         if not lines and isinstance(self, Drill) and claimed_holes(obj):
             lines = ["(nothing left to drill here: the Tap / Ream operations drill these holes themselves - you can "
@@ -311,6 +316,7 @@ class Operation(P.Proxy):
                                 "your set. If the fit matters, get a %s drill (then add it in Settings > My drills)."
                                 % (hd, st.drill_name, diff, DR.suggest(hd)))
         obj.Warnings = warnings + self.warnings(v)
+        n = len(keys)
         obj.Summary = "%s%s%s" % (self.KIND, (" - " + t["name"]) if t else "", (", %d hole(s)" % n) if n else "")
         try:
             obj.Shape = self.removed(v)
@@ -505,6 +511,11 @@ class ChainDrill(Operation):
             return 0.0
 
 
+def bushing_name(t):
+    """File / label name of the drop-in bushing for a tap: e.g. 'bushing M20x1.5'."""
+    return "bushing %s" % t["thread"]
+
+
 class Tap(Operation):
     KIND = "Tap"
     FAMILIES = ("drill", "tap")
@@ -512,10 +523,15 @@ class Tap(Operation):
     TOOL_REQUIRED = True
     ALLOW_EXISTING = True
     ICON = "OpTap.svg"
-    HELP = ("Tap threaded holes: drills the tap drill through the drill guide, then a tap guide keeps the tap "
-            "square. Auto picks the holes modelled at the tap's tap-drill or nominal size. (One Tap operation per "
-            "thread size, like one tool per operation in CAM.)")
-    FIELDS = [("App::PropertyBool", "DrillFirst", "Tap", "Also drill the tap-drill holes (in the drill guide)", True)]
+    HELP = ("Tap threaded holes, square and centred on the drilled hole: drill the tap drill through a printed "
+            "drop-in bushing, lift the bushing out and tap through the same guide hole - without unclamping. "
+            "Auto picks the holes modelled as this thread (tap drill, minor or major size). One Tap operation per "
+            "thread size, like one tool per operation in CAM.")
+    FIELDS = [("App::PropertyBool", "DrillFirst", "Tap", "Also drill the tap-drill holes (in the drill guide)", True),
+              ("App::PropertyBool", "SameSetup", "Tap",
+               "Drill and tap in one setup (recommended): the guide hole fits the tap, a printed drop-in bushing "
+               "guides the drill - the thread can't end up off-centre or crooked. Off: a separate tap guide jig.",
+               True)]
 
     def auto_match(self, v, h, tool):
         return tool is not None and TL.match_tap([tool], h.diameter) is not None
@@ -525,24 +541,46 @@ class Tap(Operation):
         if t is None:
             return []
         p = v.shop()
+        same = bool(getattr(v.obj, "SameSetup", True))
+        if same and family == "tap":
+            return []                       # tapped in the drill guide (see below)
         out = []
         for h, entry, d, depth, through, exists in self.select(v):
-            if family == "drill":
+            if same:                        # one setup: drill through the bushing, lift it out, tap
+                out.extend(self._steps(v, p, t, h, entry, d, depth, through, exists, "drill", True))
+                continue
+            out.extend(self._steps(v, p, t, h, entry, d, depth, through, exists, family, False))
+        return out
+
+    def _steps(self, v, p, t, h, entry, d, depth, through, exists, family, same):
+        out = []
+        for fam in (("drill", "tap") if same else (family,)):
+            if fam == "drill":
                 if not v.obj.DrillFirst or exists:
                     continue
                 st = STEP.make(h, entry, d, depth, through, t["tap_drill"], "", "DRILL", family, v.label,
                                ["tap drill for %s" % t["thread"]])
+                if same:
+                    st.bush_od = t["diameter"]
+                    st.notes.append("through the printed drop-in bushing (%s) - then lift the bushing out, don't "
+                                    "unclamp" % bushing_name(t))
                 name, dd, _ = DR.snap(t["tap_drill"], p["DrillSet"], "Nearest", p["MyDrills"])
                 if abs(dd - t["tap_drill"]) > 0.05:     # a smaller drill breaks taps, a bigger one strips threads
                     name, dd = "%.2f mm" % t["tap_drill"], t["tap_drill"]
                     st.notes.append("%s is not in your drill set - get one (the %s tap drill)" % (name, t["thread"]))
                 st.drill_name, st.drill_d, st.tip_extra = name, dd, 0.3 * dd
                 out.append(st)
-            elif family == "tap":
+            else:
                 tdepth = depth if through else max(depth - 2 * (t["pitch"] or 0.0), 1.0)
-                out.append(STEP.make(h, entry, d, tdepth, through, t["diameter"], t["thread"], "TAP", family,
-                                     v.label, ["thread %s - back off every half turn" %
-                                               ("through" if through else "%.1f deep" % tdepth)], tip=0.0))
+                st = STEP.make(h, entry, d, tdepth, through, t["diameter"], t["thread"], "TAP",
+                               family if not same else "drill", v.label,
+                               ["thread %s - back off every half turn" % ("through" if through else
+                                                                          "%.1f deep" % tdepth)], tip=0.0)
+                if same:
+                    st.bush_od = t["diameter"]
+                    st.notes.append("through the same guide hole, still clamped - it keeps the tap square and "
+                                    "centred")
+                out.append(st)
         return out
 
 
@@ -897,7 +935,7 @@ class Cutoff(TemplateOp):
     def bar_axis(obj):
         """The axis the bar runs along: where the stock sticks out past the part most."""
         try:
-            sb, mb = obj.Stock.Shape.BoundBox, obj.Model.Shape.BoundBox
+            sb, mb = obj.Stock.Shape.BoundBox, part_shape(obj.Model).BoundBox
         except Exception:
             return None
         extra, ax = max((sb.XLength - mb.XLength, 0), (sb.YLength - mb.YLength, 1), (sb.ZLength - mb.ZLength, 2))

@@ -10,6 +10,10 @@ NUMBER = {  # wire-gauge drills, inches
     47: .0785, 48: .0760, 49: .0730, 50: .0700, 51: .0670, 52: .0635, 53: .0595, 54: .0550, 55: .0520,
     56: .0465, 57: .0430, 58: .0420, 59: .0410, 60: .0400,
 }
+NUMBER_SMALL = {  # #61-#80, the small wire-gauge drills (sold singly, e.g. by McMaster-Carr)
+    61: .0390, 62: .0380, 63: .0370, 64: .0360, 65: .0350, 66: .0330, 67: .0320, 68: .0310, 69: .0292, 70: .0280,
+    71: .0260, 72: .0250, 73: .0240, 74: .0225, 75: .0210, 76: .0200, 77: .0180, 78: .0160, 79: .0145, 80: .0135,
+}
 LETTER = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                   (.234, .238, .242, .246, .250, .257, .261, .266, .272, .277, .281, .290, .295,
                    .302, .316, .323, .332, .339, .348, .358, .368, .377, .386, .397, .404, .413)))
@@ -40,6 +44,19 @@ def _wire_letter():
         [(k, round(v * IN, 3)) for k, v in LETTER.items()]
 
 
+def _everything():
+    """Every standard jobber drill you can buy (what McMaster-Carr lists): wire gauge #1-#80, letters A-Z,
+    fractional 1/64"-1" by 64ths, metric 0.5-13 mm by 0.1 and 13-25 mm by 0.5."""
+    out = [("#%d" % k, round(v * IN, 3)) for k, v in list(NUMBER.items()) + list(NUMBER_SMALL.items())]
+    out += [(k, round(v * IN, 3)) for k, v in LETTER.items()]
+    out += [(_frac_name(n), round(n / 64.0 * IN, 3)) for n in range(1, 65)]
+    out += _metric(0.5, 13.0, 0.1) + _metric(13.5, 25.0, 0.5)
+    return out
+
+
+EVERYTHING = "All standard sizes (McMaster-Carr: #1-#80, A-Z, 1/64-1\", 0.5-25 mm)"
+
+
 class DrillSet(object):
     def __init__(self, name, sizes, note="", cobalt=False):
         self.name, self._sizes, self.note, self.cobalt = name, sizes, note, cobalt
@@ -68,6 +85,10 @@ SETS = [
              "Drills from a Harbor Freight WARRIOR 115 pc set: 1/16\" to 1/2\" by 64ths, letters A-Z and "
              "numbers #1-#60, jobber length, 118 deg points."),
     DrillSet("Any size (no snapping)", []),
+    DrillSet(EVERYTHING, _everything(),
+             "Every standard drill size, as sold singly by McMaster-Carr and other industrial suppliers: the sheet "
+             "names the exact drill for each hole and tap. Drills over 1/2\" (13 mm) need a 1/2\" reduced-shank "
+             "(Silver & Deming) drill for a 1/2\" chuck."),
 ]
 SET_NAMES = [s.name for s in SETS]
 MATCH_MODES = ["Nearest", "Next larger", "Next smaller"]
@@ -88,7 +109,7 @@ def parse(token):
     try:
         if t.startswith("#"):
             n = int(t[1:])
-            return "#%d" % n, round(NUMBER[n] * IN, 3)
+            return "#%d" % n, round((NUMBER.get(n) or NUMBER_SMALL[n]) * IN, 3)
         if len(t) == 1 and t.upper() in LETTER:
             return t.upper(), round(LETTER[t.upper()] * IN, 3)
         low = t.lower().rstrip('"').strip()

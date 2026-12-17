@@ -14,6 +14,7 @@ from . import operations as OPS
 from . import props as P
 from . import stock as STK
 from . import tree
+from .props import part_shape
 
 STYLES = ["Auto", "Cap", "Sleeve", "Clamshell"]
 GUIDE_STYLES = ["Thick plate (prints flat, no supports)", "Bosses (less plastic)"]
@@ -150,8 +151,11 @@ class Jig(P.Proxy):
         obj.DrillNames = list(dict.fromkeys(s.drill_name for s in steps))
         obj.Warnings = warnings
         obj.PrintMass = round(shape.Volume / 1000.0 * settings.number("PrintDensity", 1.24), 1)
-        obj.Summary = "%s jig: %d holes, %d drill size(s), %d piece(s), ~%.0f g filament" % (
-            obj.JigType, len(steps), len(obj.DrillNames), len(pieces), obj.PrintMass)
+        n_holes = len({(s.hole.key if s.kind not in ("CHAIN", "CLEAR") else id(s)) for s in steps})
+        n_taps = len({s.hole.key for s in steps if s.kind == "TAP"})
+        obj.Summary = "%s jig: %d hole%s%s, %d drill size(s), %d piece(s), ~%.0f g filament" % (
+            obj.JigType, n_holes, "" if n_holes == 1 else "s", (" (%d tapped)" % n_taps) if n_taps else "",
+            len({s.drill_name for s in steps if s.kind != "TAP"}), len(pieces), obj.PrintMass)
         notes = [i for i in info if any(w in i for w in NOTE_WORDS)]
         if obj.JigType == "Clamshell":
             notes.append(clamshell_note(obj))
@@ -302,7 +306,7 @@ def peg_candidates(jig, this_keys):
                 if st.kind not in ("CHAIN", "CLEAR", "PUNCH"):
                     earlier[st.hole.key] = "%s N%02d" % (tree.jig_number(j), st.number)
     out = []
-    for h in H.find_holes(jig.Model.Shape):
+    for h in H.find_holes(part_shape(jig.Model)):
         if h.key in this_keys:
             continue
         try:

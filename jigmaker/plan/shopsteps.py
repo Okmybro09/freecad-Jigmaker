@@ -7,6 +7,7 @@ from ..geom import holes as H
 from ..shop import materials
 from ..shop.units import IN, localize
 from . import leftover
+from ..doc.props import part_shape
 
 JIG_STEP = {
     "blank": "%(j)s: hook it over a square factory corner of your sheet, clamp it, then mark or set the "
@@ -105,8 +106,17 @@ def steps(job):
             out.append("Mark the datum corner on the %s (it matches the notched corner of each drill jig)." % blank)
     for i, j in enumerate(jigs):
         fam = j.Family or "drill"
-        n = len([l for l in j.Program if l.startswith("N")])
-        what = ("%d hole%s (%s)" % (n, "" if n == 1 else "s", ", ".join(j.DrillNames))) if n else "the holes"
+        lines = [l.split() for l in j.Program if l.startswith("N")]
+        taps = [x[2] for x in lines if len(x) > 2 and x[1] == "TAP"]
+        drilled = [x for x in lines if len(x) > 2 and x[1] != "TAP"]
+        n = len(drilled) or len(lines)
+        sizes = [d for d in j.DrillNames if d not in taps]
+        what = ("%d hole%s (%s)" % (n, "" if n == 1 else "s", ", ".join(sizes))) if n else "the holes"
+        if taps:
+            what += ("; for the threaded hole%s: drop the printed bushing into the guide hole, drill the tap drill "
+                     "through it, lift the bushing out and tap %s through the same guide hole by hand - keep "
+                     "everything clamped, so the thread is square and centred on the hole"
+                     % ("s" if len(taps) > 1 else "", " / ".join(dict.fromkeys(taps))))
         start = ("; drill a start hole in the middle of each through window first"
                  if any("right through" in l for o in j.Operations for l in o.Program) else "")
         line = JIG_STEP.get(fam, "%(j)s: see its section below.") % dict(
@@ -136,9 +146,9 @@ def steps(job):
         if adv:
             out.append(adv)
     if job.Model is not None:
-        mb = job.Model.Shape.BoundBox
+        mb = part_shape(job.Model).BoundBox
         try:
-            has_holes = bool(H.find_holes(job.Model.Shape))
+            has_holes = bool(H.find_holes(part_shape(job.Model)))
         except Exception:
             has_holes = True
         out.append("Deburr every edge and check it: %s x %s x %s overall, then %s." % (

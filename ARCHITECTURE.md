@@ -53,3 +53,13 @@ settings where 0 means Auto, and outside FreeCAD); `flag()` turns Qt enums into 
 `getStandardButtons` = OK | Apply | Cancel, `clicked(Apply)` -> `apply()`. `output/picture.py` draws shaded SVG
 pictures from `shape.tessellate`; `shop/fit.py` turns the coupon result into settings; `doc/simulation.simulate(job,
 upto)` + `Simulation.UpTo` for stepping.
+
+1.4: `doc.props.part_shape(model)` is the ONLY way to read the part's shape (adds the containers' placement - a
+part inside a moved App::Part / Link); `lock_placement` hides Placement on generated objects. Tap `SameSetup`:
+drill + TAP steps in the "drill" family with `bush_od` (guide hole sized for the tap; `jigs.guide.coaxial` keeps
+them one guide hole on one jig); `output.post.bushing_shape` makes the drop-in bushing. `shop.tools`:
+full METRIC_TAPS / INCH_TAPS, `minor_diameter`, `thread_candidates`, `likely_thread` (sure = common thread at its
+tap drill -0.05/+0.15). `shop.drills.EVERYTHING` default set. `plan.advisor`: `size_sides` / `_size_plan` (groups
+"size" = saw >= 3 mm, "size-file" = filing guides, unticked), threads ticked when sure. `gui.commands`:
+OPS_TOOLBAR (Cut / Drill / Tap / MoreOps drop-down), PROGRAM_MORE in menu + context menu; Auto-program = the
+default-ticked suggestions. `shop.units.readable_name` decodes ISO 10303 \\X\\hh escapes.

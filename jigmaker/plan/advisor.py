@@ -10,13 +10,15 @@ from ..jigs import saw as JSAW
 from ..shop import materials, tools as TL
 from . import program
 from .features import SIDE, plan
+from ..doc.props import part_shape
 
 # which operation kinds each group makes (pressing again replaces only the ticked groups' operations)
 GROUP_KINDS = {"holes": (OPS.Drill, OPS.Countersink, OPS.Counterbore),
                "shaping": (OPS.SawCut, OPS.ChainDrill, OPS.DremelPocket),
                "flats": (OPS.SawCut, OPS.FileGuide),
                "outline": (OPS.ChainDrill, OPS.DremelProfile, OPS.Straightedge, OPS.FileGuide),
-               "cutoff": (OPS.Cutoff,), "tap": (OPS.Tap,), "ream": (OPS.Ream,)}
+               "cutoff": (OPS.Cutoff,), "tap": (OPS.Tap,), "ream": (OPS.Ream,),
+               "size": (OPS.SawCut,), "size-file": (OPS.FileGuide,)}
 
 
 def _f(units):
@@ -41,7 +43,7 @@ def job_plan(job):
         stock = None if rework or st is None or st.Shape.isNull() else st.Shape
     except Exception:
         stock = None
-    pl = plan(job.Model.Shape, stock)
+    pl = plan(part_shape(job.Model), stock)
     if rework:
         pl["features"], pl["outline"] = [], None        # reworking a finished part: only its new holes
     return pl, stock, rework
@@ -53,11 +55,57 @@ def cutoff_room(job):
     if st.Profile == "Plate / sheet" or not st.StockType.startswith("Standard"):
         return 0.0
     try:
-        sb, mb = st.Shape.BoundBox, job.Model.Shape.BoundBox
+        sb, mb = st.Shape.BoundBox, part_shape(job.Model).BoundBox
         return max(max(mb.XMin - sb.XMin, sb.XMax - mb.XMax), max(mb.YMin - sb.YMin, sb.YMax - mb.YMax),
                    max(mb.ZMin - sb.ZMin, sb.ZMax - mb.ZMax))
     except Exception:
         return 0.0
+
+
+SAW_MIN = 3.0          # thinner than this, file it off instead of sawing
+SIZE_MIN = 0.3         # less than this, leave it (a lick with a file while deburring)
+SIDES = (("+X (Right)", 0, +1), ("-X (Left)", 0, -1), ("+Y (Back)", 1, +1), ("-Y (Front)", 1, -1),
+         ("+Z (Top)", 2, +1), ("-Z (Bottom)", 2, -1))
+
+
+def size_sides(job):
+    """Where the stock is bigger than the part: [(side, mm extra, part face name)] - the faces to bring the
+    stock down to (sawn when there's 3 mm or more, filed when less). Not for round parts or rework."""
+    st = job.Stock
+    if st is None or STK.is_rework(st) or st.Shape.isNull():
+        return []
+    shape = part_shape(job.Model)
+    sb, mb = st.Shape.BoundBox, shape.BoundBox
+    lo = (sb.XMin, sb.YMin, sb.ZMin)
+    hi = (sb.XMax, sb.YMax, sb.ZMax)
+    plo = (mb.XMin, mb.YMin, mb.ZMin)
+    phi = (mb.XMax, mb.YMax, mb.ZMax)
+    out = []
+    for side, ax, sgn in SIDES:
+        extra = (hi[ax] - phi[ax]) if sgn > 0 else (plo[ax] - lo[ax])
+        if extra < SIZE_MIN:
+            continue
+        best, area = None, 0.0
+        for i, f in enumerate(shape.Faces):          # the part's biggest flat face out on that side
+            try:
+                if f.Surface.__class__.__name__ != "Plane" and "Plane" not in str(type(f.Surface)):
+                    continue
+                n = f.normalAt(*f.Surface.parameter(f.CenterOfMass)) if hasattr(f.Surface, "parameter") \
+                    else f.normalAt(0, 0)
+            except Exception:
+                continue
+            nv = (n.x, n.y, n.z)
+            if nv[ax] * sgn < 0.999:
+                continue
+            pos = (f.BoundBox.XMax, f.BoundBox.YMax, f.BoundBox.ZMax)[ax] if sgn > 0 else \
+                (f.BoundBox.XMin, f.BoundBox.YMin, f.BoundBox.ZMin)[ax]
+            if abs(pos - (phi[ax] if sgn > 0 else plo[ax])) > 0.01:
+                continue
+            if f.Area > area:
+                best, area = "Face%d" % (i + 1), f.Area
+        if best:
+            out.append((side, extra, best))
+    return out
 
 
 def hole_side(h):
@@ -66,30 +114,41 @@ def hole_side(h):
 
 
 def tap_ream(holes, lib=None):
-    """Holes that look threaded (modelled at a tap-drill size) or reamed (exactly a reamer / dowel-pin size):
-    [(key, kind, tool, side, [hole keys], text)]. Offered unticked - a STEP file doesn't say which holes are
-    threaded, so only you know."""
+    """Holes that look threaded or reamed: [(key, kind, tool, side, [hole keys], text, ticked)].
+    Threads are ticked when the hole is modelled at a common thread's tap drill (or as a modelled thread);
+    holes only near a thread's outside size, and reamer sizes, are offered unticked - only you know."""
     lib = lib if lib is not None else TL.load()
     groups = {}
     for h in holes:
         side = hole_side(h)
         if side is None:
             continue
-        t, kind = TL.match_tap(lib, h.diameter, tol=0.1, nominal=False), "tap"
-        if t is None:
-            t, kind = TL.match_diameter(lib, "Reamer", h.diameter, tol=0.02), "ream"
+        hit = TL.likely_thread(lib, h.diameter)
+        if hit is not None and not hit[1] and not TL.is_common_thread(hit[0]):
+            hit = None                                 # don't guess at rarely used threads
+        if hit is not None:
+            t, sure = hit
+            kind = "tap"
+        else:
+            t, sure, kind = TL.match_diameter(lib, "Reamer", h.diameter, tol=0.02), False, "ream"
         if t is not None:
-            groups.setdefault((kind, t["name"], side), (t, []))[1].append(h)
+            g = groups.setdefault((kind, t["name"], side), [t, [], True])
+            g[1].append(h)
+            g[2] = g[2] and sure
     out = []
-    for (kind, name, side), (t, hs) in sorted(groups.items()):
+    for (kind, name, side), (t, hs, sure) in sorted(groups.items()):
         dia = ", ".join(sorted({"Ø%.2f" % h.diameter for h in hs}))
-        if kind == "tap":
-            text = ("Tap %s from %s: %d hole(s) (%s) are modelled at its %.2f mm tap drill - tick only if they're "
-                    "threaded" % (t["thread"], side, len(hs), dia, t["tap_drill"]))
+        if kind == "tap" and sure:
+            text = ("Thread %d hole(s) (%s) %s from %s: drill %.2f mm and tap in one setup, square and centred "
+                    "- untick if they're plain holes" % (len(hs), dia, t["thread"], side, t["tap_drill"]))
+        elif kind == "tap":
+            text = ("Thread %d hole(s) (%s) %s from %s? Their size is close to that thread - tick only if they "
+                    "are threaded (they'll be drilled %.2f mm first)" % (len(hs), dia, t["thread"], side,
+                                                                          t["tap_drill"]))
         else:
             text = ("Ream %d hole(s) (%s) from %s with the %s - tick only for an accurate fit (dowel pins, a "
                     "shaft): it drills undersize, then reams" % (len(hs), dia, side, name.replace("Reamer ", "")))
-        out.append(("%s:%s:%s" % (kind, name, side), kind, t, side, [h.key for h in hs], text))
+        out.append(("%s:%s:%s" % (kind, name, side), kind, t, side, [h.key for h in hs], text, sure))
     return out
 
 
@@ -166,6 +225,18 @@ def groups(job):
     pl, stock, rework = job_plan(job)
     f = _f(getattr(job, "SheetUnits", "mm"))
     out = []
+    rd0 = pl["round"]
+    sizes = [] if rd0 else _size_plan(job, rework)
+    word = lambda side: side.split(" ")[1].strip("()").lower()
+    sawn = [x for x in sizes if x[1] >= SAW_MIN]
+    filed = [x for x in sizes if x[1] < SAW_MIN]
+    if sawn:
+        out.append(("size", "Saw the stock to size: %s (then file to the line)" % "; ".join(
+            "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn), True))
+    if filed:
+        out.append(("size-file", "Filing guides to file %s exactly to size (big cradles, a lot of filament) - "
+                    "untick to file to a scribed line by hand, as the setup sheet says" % "; ".join(
+                        "%s off the %s" % (f(x), word(side)) for side, x, _ in filed), False))
     allh = [h for hs in pl["holes"].values() for h in hs]
     if allh:
         extra = [w for w, has in (("countersink", any(h.csinks for h in allh)),
@@ -193,9 +264,20 @@ def groups(job):
         out.append(("outline", "Cut the outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""), True))
     if not rd and not rework and cutoff_room(job) >= 3.0:
         out.append(("cutoff", "Saw the part off the bar last (cut-off sleeve)", True))
-    for key, kind, t, side, keys, text in tap_ream(allh):
-        out.append((key, text, False))
+    for key, kind, t, side, keys, text, sure in tap_ream(allh):
+        out.append((key, text, sure))
     return out
+
+
+def _size_plan(job, rework):
+    """size_sides without the bar end the cut-off saws off (when there's room for one)."""
+    if rework:
+        return []
+    sides = size_sides(job)
+    if cutoff_room(job) >= SAW_MIN:
+        far = max(sides, key=lambda x: x[1]) if sides else None
+        sides = [x for x in sides if x is not far]
+    return sides
 
 
 def _round_extra(job, rd):
@@ -203,7 +285,7 @@ def _round_extra(job, rd):
     try:
         a = rd["a"]
         s0, s1 = span(job.Stock.Shape, a)
-        m0, m1 = span(job.Model.Shape, a)
+        m0, m1 = span(part_shape(job.Model), a)
         return (s1 - s0) - (m1 - m0)
     except Exception:
         return 99.0
@@ -237,6 +319,17 @@ def add_suggested(job, only=None):
     saw = TL.find(lib, TL.HACKSAW)
     rd = pl["round"]
     made = []
+    if not rd and (want("size") or want("size-file")):
+        # square the bar to the part's size first: every jig then fits the finished outline
+        for side, extra, face in _size_plan(job, rework):
+            if extra >= SAW_MIN and want("size"):
+                made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=[face], auto=True))
+                made[-1].Label = made[-1].Label.replace("Saw cut", "Saw to size")
+            elif extra < SAW_MIN and want("size-file"):
+                made.append(program.add(job, OPS.FileGuide, side, faces=[face], auto=True))
+                made[-1].Label = made[-1].Label.replace("Filing guide", "File to size")
+        for o in made:
+            o.AutoCreated = False                # kept by Auto-program below; marked again at the end
     if not rd and pl["features"] and want("shaping"):
         # cut the steps / pockets first, while the bar is long and easy to hold: the drill jig then sits on them
         made += _add_features(job, pl["features"], mine, saw, lib)
@@ -265,7 +358,7 @@ def add_suggested(job, only=None):
                 dirs = [o.Direction for o in program.operations(job) if isinstance(o.Proxy, OPS.Drill)]
                 made.append(program.add(job, cls, dirs[0] if dirs else "+Z (Top)", auto=True))
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
-    for key, kind, t, side, keys, text in [x for x in tap_ream(allh, lib) if want(x[0])]:
+    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib) if want(x[0])]:
         made.append(program.add(job, OPS.Tap if kind == "tap" else OPS.Ream, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
             left = [k for k in d.Holes if k not in keys]
@@ -292,6 +385,7 @@ def add_suggested(job, only=None):
         made.append(program.add(job, OPS.Cutoff, tool=saw, auto=True))
     if not rd:
         shop_order(job, plate=bool(pl.get("plate")))
+    program.renumber(job)
     program.refresh_chain(job)
     return made
 
@@ -304,6 +398,8 @@ def shop_order(job, plate=False):
     holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore)
 
     def rank(o):
+        if "to size" in o.Label:
+            return 0
         if isinstance(o.Proxy, shaping):
             return 1
         if isinstance(o.Proxy, holes):
@@ -326,7 +422,7 @@ def _add_features(job, feats, mine, saw, lib):
     if bit is None:
         bit = next((t for t in lib if t["kind"] == "Rotary bit (Dremel)" and "carbide" not in t["name"].lower()),
                    None) or next((t for t in lib if t["kind"] == "Rotary bit (Dremel)"), None)
-    stock, shape = job.Stock.Shape, job.Model.Shape
+    stock, shape = job.Stock.Shape, part_shape(job.Model)
     by_dir = {}
     for ft in feats:
         by_dir.setdefault((ft["kind"], ft["D"]), []).append(ft)

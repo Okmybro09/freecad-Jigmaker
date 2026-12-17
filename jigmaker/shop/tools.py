@@ -30,13 +30,79 @@ FIELD_INFO = {
     "bushing_od": ("Guide bushing / bearing OD", "mm"), "max_depth": ("Max cutting depth", "mm"),
     "kerf": ("Kerf", "mm"), "insert": ("Steel insert thickness", "mm"), "offset": ("Straightedge offset", "mm"),
 }
-METRIC_TAPS = [("M2x0.4", 2.0, 1.6, 0.4), ("M2.5x0.45", 2.5, 2.05, 0.45), ("M3x0.5", 3.0, 2.5, 0.5),
-               ("M4x0.7", 4.0, 3.3, 0.7), ("M5x0.8", 5.0, 4.2, 0.8), ("M6x1", 6.0, 5.0, 1.0),
-               ("M8x1.25", 8.0, 6.8, 1.25), ("M10x1.5", 10.0, 8.5, 1.5), ("M12x1.75", 12.0, 10.2, 1.75)]
-INCH_TAPS = [("#4-40 UNC", .112, .089, 40), ("#6-32 UNC", .138, .1065, 32), ("#8-32 UNC", .164, .136, 32),
-             ("#10-24 UNC", .190, .1495, 24), ("#10-32 UNF", .190, .159, 32), ('1/4"-20 UNC', .250, .201, 20),
-             ('1/4"-28 UNF', .250, .213, 28), ('5/16"-18 UNC', .3125, .257, 18), ('3/8"-16 UNC', .375, .3125, 16),
-             ('1/2"-13 UNC', .500, .421875, 13)]
+# Every standard thread you can buy a tap for (McMaster-Carr / any industrial supplier), with the usual tap drill
+# (~75 % thread). (name, major mm, tap drill mm, pitch mm)
+METRIC_TAPS = [
+    ("M1.6x0.35", 1.6, 1.25, 0.35), ("M2x0.4", 2.0, 1.6, 0.4), ("M2.5x0.45", 2.5, 2.05, 0.45),
+    ("M3x0.5", 3.0, 2.5, 0.5), ("M3.5x0.6", 3.5, 2.9, 0.6), ("M4x0.7", 4.0, 3.3, 0.7), ("M5x0.8", 5.0, 4.2, 0.8),
+    ("M6x1", 6.0, 5.0, 1.0), ("M8x1.25", 8.0, 6.8, 1.25), ("M10x1.5", 10.0, 8.5, 1.5), ("M12x1.75", 12.0, 10.2, 1.75),
+    ("M14x2", 14.0, 12.0, 2.0), ("M16x2", 16.0, 14.0, 2.0), ("M18x2.5", 18.0, 15.5, 2.5),
+    ("M20x2.5", 20.0, 17.5, 2.5), ("M22x2.5", 22.0, 19.5, 2.5), ("M24x3", 24.0, 21.0, 3.0),
+    ("M27x3", 27.0, 24.0, 3.0), ("M30x3.5", 30.0, 26.5, 3.5),
+    # fine
+    ("M5x0.5", 5.0, 4.5, 0.5), ("M6x0.75", 6.0, 5.25, 0.75), ("M8x1", 8.0, 7.0, 1.0), ("M10x1.25", 10.0, 8.8, 1.25),
+    ("M10x1", 10.0, 9.0, 1.0), ("M12x1.5", 12.0, 10.5, 1.5), ("M12x1.25", 12.0, 10.8, 1.25),
+    ("M14x1.5", 14.0, 12.5, 1.5), ("M16x1.5", 16.0, 14.5, 1.5), ("M18x1.5", 18.0, 16.5, 1.5),
+    ("M20x2", 20.0, 18.0, 2.0), ("M20x1.5", 20.0, 18.5, 1.5), ("M22x1.5", 22.0, 20.5, 1.5),
+    ("M24x2", 24.0, 22.0, 2.0), ("M24x1.5", 24.0, 22.5, 1.5)]
+# (name, major in, tap drill in, threads per inch)
+INCH_TAPS = [
+    ("#1-64 UNC", .073, .0595, 64), ("#2-56 UNC", .086, .070, 56), ("#3-48 UNC", .099, .0785, 48),
+    ("#4-40 UNC", .112, .089, 40), ("#5-40 UNC", .125, .1015, 40), ("#6-32 UNC", .138, .1065, 32),
+    ("#8-32 UNC", .164, .136, 32), ("#10-24 UNC", .190, .1495, 24), ("#12-24 UNC", .216, .177, 24),
+    ('1/4"-20 UNC', .250, .201, 20), ('5/16"-18 UNC', .3125, .257, 18), ('3/8"-16 UNC', .375, .3125, 16),
+    ('7/16"-14 UNC', .4375, .368, 14), ('1/2"-13 UNC', .500, .421875, 13), ('9/16"-12 UNC', .5625, .484375, 12),
+    ('5/8"-11 UNC', .625, .53125, 11), ('3/4"-10 UNC', .750, .65625, 10), ('7/8"-9 UNC', .875, .765625, 9),
+    ('1"-8 UNC', 1.0, .875, 8),
+    ("#0-80 UNF", .060, .0469, 80), ("#1-72 UNF", .073, .0595, 72), ("#2-64 UNF", .086, .070, 64),
+    ("#3-56 UNF", .099, .082, 56), ("#4-48 UNF", .112, .0935, 48), ("#5-44 UNF", .125, .104, 44),
+    ("#6-40 UNF", .138, .113, 40), ("#8-36 UNF", .164, .136, 36), ("#10-32 UNF", .190, .159, 32),
+    ("#12-28 UNF", .216, .182, 28), ('1/4"-28 UNF', .250, .213, 28), ('5/16"-24 UNF', .3125, .272, 24),
+    ('3/8"-24 UNF', .375, .332, 24), ('7/16"-20 UNF', .4375, .390625, 20), ('1/2"-20 UNF', .500, .453125, 20),
+    ('9/16"-18 UNF', .5625, .515625, 18), ('5/8"-18 UNF', .625, .578125, 18), ('3/4"-16 UNF', .750, .6875, 16),
+    ('7/8"-14 UNF', .875, .8125, 14), ('1"-12 UNF', 1.0, .921875, 12),
+    ('1/8"-27 NPT (taper)', .405, .34375, 27), ('1/4"-18 NPT (taper)', .540, .4375, 18),
+    ('3/8"-18 NPT (taper)', .675, .578125, 18), ('1/2"-14 NPT (taper)', .840, .71875, 14)]
+
+
+def minor_diameter(t):
+    """The internal thread's basic minor diameter (what a modelled thread's crests are at): D - 1.0825 P."""
+    return round(t["diameter"] - 1.0825 * (t["pitch"] or 0.0), 3)
+
+
+RARE_THREADS = ("#0-", "#1-", "#3-", "#5-", "#12-", "M3.5x", "M5x0.5", "M6x0.75", "M10x1 ", "M20x2 ", "M24x1.5",
+                "NPT")
+
+
+def is_common_thread(t):
+    name = t.get("thread", "") + " "
+    return not any(r in name for r in RARE_THREADS)
+
+
+def likely_thread(tools, hole_d):
+    """(tap, sure) for a hole that looks threaded: sure = modelled at a common thread's tap drill (or up to
+    0.15 mm over - a modelled thread's crests); not sure = only near its minor or major size. None otherwise."""
+    for t, how in thread_candidates(tools, hole_d):
+        if how == "tap drill" and t["tap_drill"] - 0.05 <= hole_d <= t["tap_drill"] + 0.15 and is_common_thread(t):
+            return t, True
+    c = thread_candidates(tools, hole_d)
+    return (c[0][0], False) if c else None
+
+
+def thread_candidates(tools, hole_d):
+    """Taps a hole of this size could be threaded for: [(tool, 'tap drill' | 'minor' | 'major')], best first.
+    A hole modelled at the tap drill or the thread's minor diameter (a modelled thread) is threaded; one at the
+    major size might be (or might be a close-fit clearance hole)."""
+    out = []
+    for t in of_kind(tools, "Tap"):
+        td, d1 = t["tap_drill"], minor_diameter(t)
+        if min(td, d1) - 0.1 <= hole_d <= max(td, d1) + 0.15:
+            how = "tap drill" if abs(hole_d - td) <= abs(hole_d - d1) else "minor"
+            out.append((abs(hole_d - (td if how == "tap drill" else d1)), t, how))
+        elif abs(hole_d - t["diameter"]) <= 0.1:
+            out.append((10 + abs(hole_d - t["diameter"]), t, "major"))
+    out.sort(key=lambda x: x[0])
+    return [(t, how) for _, t, how in out]
 HACKSAW = "Hacksaw"
 CARBIDE = 'Dremel carbide cutter 1/8" (steel) + 5/16" bushing'
 

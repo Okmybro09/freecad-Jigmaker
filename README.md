@@ -12,6 +12,33 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.4
+
+* **Simpler toolbars.** The operations toolbar is now **Cut (saw)**, **Drill**, **Tap** and a **More operations**
+  drop-down (chain drill, ream, countersink, counterbore, cut-off, straightedge, filing guide, Dremel, sander,
+  blank template). The program toolbar keeps the main steps (Auto-program, Add suggested, Generate jigs,
+  Simulate, Check job, Post process); moving operations, stepping through jigs and stepping the simulation are
+  in the Jig Maker menu and the tree's right-click menu.
+* **Auto-program does the whole part:** saw the stock to size, cut steps / pockets, drill every hole, tap the
+  threaded ones and cut off - in one click (it still only runs when you press it, and never makes jigs).
+* **Threads are found and tapped automatically.** A hole modelled at a common thread's tap drill - or as a
+  modelled thread - gets a Tap operation, ticked. Holes only close to a thread's size are offered unticked.
+* **Drill and tap in one setup: concentric, square threads.** The drill guide's hole fits the tap; a printed
+  **drop-in bushing** (made with the STLs) guides the tap drill. Drill, lift the bushing out, tap through the same
+  guide hole - nothing is unclamped, so the thread can't end up off-centre or crooked. (Tap > "Drill and tap in
+  one setup" off gives the old separate tap guide.)
+* **Cut to size.** Where the bar is bigger than the part, Auto-program saws it down (3 mm or more); thinner slivers
+  are filed to a scribed line by hand, or with optional filing guides.
+* **Full tool library (what McMaster-Carr sells):** every metric coarse thread M1.6-M30 and the common fine ones,
+  UNC #1-1", UNF #0-1", NPT 1/8-1/2", each with its tap drill; and a new default drill set **All standard sizes**:
+  #1-#80, A-Z, 1/64"-1", 0.5-25 mm. (Your own choice in Settings is kept.)
+* **Jigs line up with the part wherever it is.** A part inside a moved / rotated container (App::Part, a Link) was
+  read in the container's own coordinates, so the operation previews and jigs could appear shifted and turned
+  away from it. They now use the part where you see it. Jig Maker's own objects no longer show a Placement to
+  drag (moving them by hand can't line them up - they always follow the part).
+* Part names from STEP / 3MF files that show as `\X\C7\X\B9...` are decoded for the job's name.
+* The operation panel explains the see-through red shape: the metal that operation takes off.
+
 ## What's new in 1.3
 
 * **Panels built like FreeCAD's own.** Every panel (operation, jig, stock, job dashboard) is now made of FreeCAD's

@@ -48,6 +48,7 @@ APP, GUI = _install_gui()
 import workflows as W  # noqa: E402
 from workflows import App, jm  # noqa: E402
 from jigmaker.gui import panels as PN  # noqa: E402
+import jigtest_part as JT  # noqa: E402  (the user's 2026-12-17 part, rebuilt)
 
 
 def _click(obj, *faces):
@@ -337,3 +338,46 @@ def test_simulation_steps_through_operations():
     assert "(1 of %d)" % n in first["showing"] and first["missing"] == []
     assert first["shape"].Volume > full["shape"].Volume
     assert full["showing"].startswith("after all")
+
+
+def test_toolbars_are_cut_drill_tap_and_every_command_exists():
+    from jigmaker.gui import commands as C
+    names = {n for n, _ in C.COMMANDS} | {"JM_Op" + cls.__name__ for cls in C.OPS.KINDS}
+    assert C.OPS_TOOLBAR == ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
+    for lst in (C.JOB_TOOLBAR, C.OPS_TOOLBAR, C.MORE_OPS, C.PROGRAM_TOOLBAR, C.PROGRAM_MORE, C.MENU):
+        for n in lst:
+            assert n == "Separator" or n in names, n
+    every_op = {"JM_Op" + cls.__name__ for cls in C.OPS.KINDS}
+    assert every_op <= set(C.OPS_TOOLBAR) | set(C.MORE_OPS)
+    res = C.MoreOps().GetResources()
+    assert res["DropDownMenu"] and len(C.MoreOps().GetCommands()) == 12
+
+
+def test_jigtest_part_programs_cut_drill_tap_in_one_setup():
+    from jigmaker.plan import advisor
+    doc = App.newDocument("jigtest")
+    p = doc.addObject("Part::Feature", "Body")
+    p.Shape = JT.make()
+    p.Label = r"\X\C7\X\B9\X\B9\X\DC\X\D7\X\F9"
+    doc.recompute()
+    j = jm.new_job(p, doc)
+    assert j.Label == "Jigs for \u67aa\u7ba1\u5ea7"
+    W.set_stock(j, StockType="Standard stock (catalog)")
+    doc.recompute()
+    g = {k: ticked for k, _, ticked in advisor.groups(j)}
+    assert g["holes"] and g["tap:Tap M20x1.5:+Y (Back)"] and g.get("size-file") is False
+    keys = [k for k, ticked in g.items() if ticked]
+    advisor.add_suggested(j, only=keys)
+    doc.recompute()
+    ops = jm.operations(j)
+    assert [o.Label for o in ops] == ["01 Drill", "02 Tap"]
+    tap = ops[1]
+    assert tap.SameSetup and "1 hole(s)" in tap.Summary
+    assert [l.split()[0] for l in tap.Program] == ["DRILL", "TAP"]
+    jigs = jm.generate(j)
+    doc.recompute()
+    assert len(jigs) == 2 and "(1 tapped)" in jigs[1].Summary
+    res = jm.check(j)
+    assert not [m for lv, m in res if lv == "error"]
+    steps = " ".join(jm.shop_steps(j))
+    assert "lift the bushing out and tap M20x1.5" in steps

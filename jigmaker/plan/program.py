@@ -11,6 +11,7 @@ from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
 from ..shop import drills as DR, settings, tools as TL
+from ..doc.props import part_shape
 
 
 def operations(job):
@@ -138,7 +139,7 @@ def auto_program(job):
     for o in operations(job):
         if o.AutoCreated:
             remove(job, o)
-    holes = H.find_holes(job.Model.Shape)
+    holes = H.find_holes(part_shape(job.Model))
     try:
         job.Stock.touch()
         job.Stock.recompute()

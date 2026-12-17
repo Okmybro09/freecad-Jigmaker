@@ -7,6 +7,7 @@ from ..doc import operations as OPS
 from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
+from ..doc.props import part_shape
 
 SIDE_WORDS = (("top", 2, 1), ("bottom", 2, -1), ("right end (+X)", 0, 1), ("left end (-X)", 0, -1),
               ("back (+Y)", 1, 1), ("front (-Y)", 1, -1))
@@ -126,7 +127,7 @@ def _inner(job, inner):
              % ", ".join(labels)) if labels else ""
     try:
         from . import advisor
-        rd = advisor.plan(job.Model.Shape)["round"]
+        rd = advisor.plan(part_shape(job.Model))["round"]
         diam = sorted({round(2 * r, 2) for r, _, _ in rd["cyl"]}) if rd else []
     except Exception:
         diam = []

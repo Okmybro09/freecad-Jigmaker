@@ -5,6 +5,7 @@ from ..geom import holes as H
 from ..geom import stock as GS
 from ..shop import catalog as C
 from . import props as P
+from .props import part_shape
 
 TYPES = ["Part (holes filled)", "Part - some holes already made", "Standard stock (catalog)",
          "Custom shape (dimensions)", "Existing solid", "Bounding box", "Cylinder"]
@@ -80,7 +81,7 @@ class Stock(P.Proxy):
             obj.Shape = Part.Shape()
             return
         if obj.Model is not None and obj.StockType not in ("Part (holes filled)", "Part - some holes already made"):
-            out = GS.sticks_out(obj.Model.Shape, sh)
+            out = GS.sticks_out(part_shape(obj.Model), sh)
             if out:
                 obj.FitWarning = (obj.FitWarning + " The part sticks out of the stock (%.0f mm3) - check the stock "
                                   "size, BarAxis, Turn and Alignment." % out).strip()
@@ -94,10 +95,10 @@ def shape_for(obj):
             obj.CutList = "Existing part / stock: " + obj.Source.Label
             return obj.Source.Shape.copy()
         obj.FitWarning = "Pick the solid to use in Source."
-        return H.fill_holes(obj.Model.Shape) if obj.Model is not None else None
+        return H.fill_holes(part_shape(obj.Model)) if obj.Model is not None else None
     if obj.Model is None:
         return None
-    part = obj.Model.Shape
+    part = part_shape(obj.Model)
     if t == "Part (holes filled)":
         obj.CutList = "Blank already cut to the part's outline"
         return H.fill_holes(part)
