@@ -182,7 +182,7 @@ def test_log_version_and_record(tmp_path, monkeypatch):
 
 def test_every_operation_has_icon_family_help_and_tool_kind():
     from jigmaker.doc import operations as OPS
-    assert len(OPS.KINDS) == 15
+    assert len(OPS.KINDS) == 16
     for cls in OPS.KINDS:
         assert os.path.exists(paths.icon(cls.ICON)), cls
         assert cls.HELP and cls.FAMILIES and cls.KIND and OPS.BY_KIND[cls.KIND] is cls

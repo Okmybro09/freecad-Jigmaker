@@ -39,7 +39,7 @@ def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, fac
     if faces and cls.FACES_HELP:
         o.Faces = list(faces)
     o.AutoCreated = auto
-    o.Label = label or "%02d %s" % (len(operations(job)) + 1, cls.KIND)
+    o.Label = label or "%02d %s" % (len(operations(job)) + 1, getattr(cls, "LABEL", cls.KIND))
     P.view_provider(o, "VPOperation")
     grp = list(job.Group)
     first_jig = next((i for i, x in enumerate(grp) if tree.role(x) in ("jig", "simulation")), len(grp))

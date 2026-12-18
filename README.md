@@ -7,10 +7,49 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | CAM workbench | Jig Maker |
 |---|---|
 | Job: model + stock | **Jig job**: your part + your stock (bar, plate or tube; your own shape; or the part you're modifying) |
-| ToolBit library | **Tool library**: your drill set, taps, reamers, countersinks, centre punch, Dremel bits and bushings, saws, files, sander, grinder and jigsaw |
-| Operations | **Operations**: Drill, Chain drill, Tap, Ream, Countersink, Counterbore, Punch template, Cut-off, Saw cut, Dremel profile, Dremel pocket, Straightedge cut, Filing guide, Sander radius |
+| ToolBit library | **Tool library**: your drill set, taps, reamers, countersinks, end mills, centre punch, Dremel bits and bushings, saws, files, sander, grinder and jigsaw |
+| Operations | **Operations**: Cut to length, Saw cut, Drill, Tap, Mill (bushing), Chain drill, Ream, Countersink, Counterbore, Punch template, Dremel profile, Dremel pocket, Straightedge cut, Filing guide, Sander radius |
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
+
+## What's new in 1.5: how a job goes, rethought
+
+Every job now runs the way you'd do it in a home shop, in stages - **buy, print, cut to length, cut to size,
+drill and tap, mill, check** - and every jig sits on faces an earlier stage finished.
+
+* **Cut to length first, with a length jig.** The bar slides into a sleeve with a slot at each end of the part.
+  Scribe along each slot's inner wall - those are the finished ends, and both come from one rigid jig, so the
+  length is right however rough the saw cut was. Saw with the blade pressed on the slot's outer wall (the slot
+  steers the saw, the cut lands just outside the line), then file to the lines. Every later jig stops on these
+  finished ends. (The old Cut-off operation is now **Cut to length**; it moved to the front of the program.)
+* **Steel drill bushings.** Any drill jig can hold a hardened steel bushing for each hole instead of running the
+  drill in plastic: *Guide the drills with: Steel drill bushings* on the jig (or in Settings for every new jig).
+  Metric drills get **DIN 179** bushings, inch / number / letter drills **ANSI type P**; the jig is printed with a
+  press-fit hole and a ledge under the bushing so drilling can't push it through. The setup sheet lists exactly
+  which bushings to buy and prints a **press-fit coupon** for them. Drill + tap in one setup still works: the
+  tap's bushing guides the tap, a printed sleeve inside it guides the tap drill.
+* **Mill (bushing): flat-bottom holes and counterbores with an end mill in the drill press.** The end mill's
+  shank runs in a steel bushing, so it can't wander, and it only ever plunges straight down. The hole is drilled
+  out first through a printed sleeve in the same bushing (without unclamping), then the end mill cleans up the
+  floor. A printed **depth spacer**, sanded to the depth with calipers, sets a shaft collar on the shank (or the
+  press's depth stop). Add Suggested operations offers it for every flat-bottom hole you have an end mill for;
+  counterbores use it when there's no piloted counterbore of that size in your library. End mills (metric and
+  inch, with their real shank sizes) are in the tool library.
+* **Stock that matches the part.** A new job picks the bar with the least metal to cut away from both the metric
+  and inch catalogs - a 10 x 40 mm part comes from 10 x 40 mm flat, not 1/2" x 2" - so the bar's factory faces
+  are the part's faces. When the part still needs **cuts down the length of the bar** (rip cuts - slow and hard
+  to keep straight with a hacksaw), the advice and Check job say so and what size to draw it instead
+  (`JM-W324`).
+* **Better thread guesses.** Counterbored / countersunk holes (screw heads) and flat-bottom holes an end mill
+  makes are no longer offered as tapped holes, and a thread from the other unit system (1/4"-28 in a metric
+  part) is offered unticked instead of assumed.
+* **A staged setup sheet.** Shop steps come in numbered stages; **Buy** lists the bar, drills, taps, steel
+  bushings, end mills, shaft collars and hand tools; each jig says what it **locates on** (so you know which
+  faces must already be right) and **how to hold it**.
+* **Sample: motor mount** (Jig Maker > Samples): one part that goes through every stage - cut to length,
+  counterbored and tapped holes, a milled flat-bottom hole.
+* Fixed: a depth stop used through a printed drop-in sleeve now allows for the sleeve's flange; the guide length
+  for depth stops is measured in the wall beside the hole.
 
 ## What's new in 1.4.2
 
@@ -154,19 +193,38 @@ same way (same buttons, same jigs, same shop steps), on a new layered design (se
 
 **Upgrading from 0.x:** delete the old `JigMaker` folder first. Jobs saved with 0.x don't open in 1.0 - make a new jig job from the same part (it takes a minute: New jig job -> stock -> Add suggested operations).
 
-## Workflow
+## How a job goes
 
-1. **Once:** set up **Settings** (your drill set, drill press speeds, units) and the **Tool library** (taps, reamers, Dremel bits and bushings, saws...). For a grinder or jigsaw, measure the **straightedge offset**: the distance from the wheel or blade to the edge of the guard or shoe that rides the straightedge.
+Every job goes the same way, and the setup sheet is laid out in these stages:
+
+1. **Buy.** The sheet lists the bar (the catalog size and the length to saw off), every drill, tap, cutter, end
+   mill, steel bushing and shaft collar, and the hand tools. Pick a part size that matches a standard bar where
+   you can: the bar's factory faces are straighter than any hand cut.
+2. **Print.** The fit-test coupon first (it sets the guide hole size for your printer), the press-fit coupon if
+   you use steel bushings, then the jigs. Press the steel bushings in flush; sand the depth spacers to size.
+3. **Cut to length.** Saw a blank off the bar with a tape measure, put it in the **length jig**, scribe both ends
+   through the slots, saw outside the lines, file to them. Now both ends are finished faces.
+4. **Cut to size.** Only if the bar is bigger than the part across its section: saw fences and filing guides, each
+   sitting on a face the one before finished (the sheet says which).
+5. **Shape.** Steps, pockets, outlines: saw fences, chain drilling, Dremel templates, filing guides.
+6. **Drill and tap.** Drill guides locate on the finished end and the bar's sides (or the datum corner). Threads
+   are drilled and tapped in one setup without unclamping, so they come out square and on the hole.
+7. **Mill.** Flat-bottom holes and counterbores: an end mill in a steel bushing, plunging to a depth collar.
+8. **Finish and check.** Deburr, measure the overall size and the hole positions against the sheet.
+
+## Workflow in FreeCAD
+
+1. **Once:** set up **Settings** (your drill set, drill press speeds, units, printed holes or steel bushings) and the **Tool library** (taps, reamers, end mills, Dremel bits and bushings, saws...). For a grinder or jigsaw, measure the **straightedge offset**: the distance from the wheel or blade to the edge of the guard or shoe that rides the straightedge.
 2. **Part:** design it in Part Design. For flat plates you can use **Plate from SVG** instead.
-3. **New jig job:** select the part and click. This only sets up the job (part + stock). Nothing is programmed and no jigs are made until you add operations and click **Generate jigs**. For a simple part, **Auto-program** adds a **Drill** operation for every hole, one per side.
-4. **Choose stock:**
+3. **New jig job:** select the part and click. This only sets up the job (part + stock - the standard bar with the least to cut away). Nothing is programmed and no jigs are made until you add operations and click **Generate jigs**.
+4. **Choose stock** if the suggested bar isn't what you have:
    * *Standard stock*: inch or metric catalog sizes, auto-sized, with a cut list
    * *Custom shape*: block, round, tube, angle or channel, by dimensions
    * *Part – some holes already made*: when you're modifying a part you already have
    * *Existing solid*, *Part (holes filled)*, or an oversize *Bounding box*
-5. **Program it:** add operations from the **Drill press** and **Hand tool** toolbars. Select a flat face first to work from that side, or select holes to do just those. Each operation has a tool, a side and features, just like a CAM operation. Order matters: holes drilled by an earlier operation become **locating pegs** for later templates.
-6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, pegs, labels, clamp tabs, jig style.
-7. **Simulate**, then **Post process**. Print, follow the sheet, and tick off each step.
+5. **Program it:** **Add suggested operations** reads the part and offers each stage as a group you tick (cut to length, cut to size, holes, threads, milling...). Or add operations yourself: **Cut**, **Drill**, **Tap** on the toolbar, everything else under **More operations...**. Order matters: each operation works on the stock the ones before it leave, and holes drilled earlier become **locating pegs** for later jigs.
+6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, printed holes or steel bushings, pegs, labels, clamp tabs, jig style.
+7. **Simulate**, **Check job**, then **Post process**. Print, follow the sheet, and tick off each step.
 
 ## Operations
 
@@ -177,8 +235,9 @@ same way (same buttons, same jigs, same shop steps), on a new layered design (se
 | | **Tap** | a tap you choose (one per thread) | tap drills in the drill guide, then a **tap guide** that keeps the tap square |
 | | **Ream** | a reamer you choose | undersize drill, then a **reamer guide** |
 | | **Countersink** / **Counterbore** | countersink / counterbore cutter | guide plus **depth stop**, so they all come out the same |
+| | **Mill (bushing)** | end mill (centre-cutting) | **mill guide** with a steel bushing for the shank: drill out through a printed sleeve, then plunge the end mill to a **depth spacer** + shaft collar. Flat-bottom holes and counterbores; plunge only |
 | | **Punch template** | centre punch | thin template to punch every hole, then drill freehand on the press (quick one-offs) |
-| Hand tools | **Cut-off** | hacksaw / jeweller's saw | sleeve with an end stop and **saw slots** at the part's ends |
+| Hand tools | **Cut to length** | hacksaw / jeweller's saw | **length jig**: a sleeve with a slot at each end of the part - scribe on the inner wall, saw against the outer wall, file to the line |
 | | **Dremel profile** | Dremel or trim-router bit with guide bushing or bearing | **template** shaped like the outline, grown by the bushing offset, pegged into earlier holes |
 | | **Dremel pocket** | the same | cap with an **opening** for everything below the top of the stock: pockets, windows, and **open steps / rebates** (open sides run off the edge) |
 | | **Saw cut** | hacksaw / jeweller's saw | a **fence** for every flat face that runs straight down from that side; the blade runs flat against it. A step usually needs two: one from the top and one from the side. A cut the part blocks part-way stops at a scribed line; one the hacksaw's stroke can't reach is reported |
@@ -247,6 +306,11 @@ Units come from the file, and there's a Scale box for drawings that come out the
 
 * **Depth stops:** for every blind hole, countersink and counterbore, a collar plus a setting gauge.
 * **Fit-test coupon:** one guide hole per drill plus a clearance pocket. Print it first.
+* **Drop-in sleeves:** drill a tap drill (or drill out a milled hole) through the sleeve, lift it out, then tap
+  or mill through the same guide without unclamping. In a steel bushing the sleeve fits the bushing's bore.
+* **Depth spacers:** a horseshoe for each milled depth, printed 0.2 mm thick - sand it to the size on the sheet.
+* **Press-fit coupon** (steel bushings): three hole sizes per bushing OD; the tightest one the bushing presses
+  into is the *Bushing press fit* to use.
 
 ## When something goes wrong
 
@@ -314,8 +378,8 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W306` | A cut can't be sawn | Use a Dremel pocket or filing guide for that one, or saw from another side. |
 | `JM-W307` | Too little stock outside a cut to saw | File / sand down to the line instead. |
 | `JM-W308` | The cutter won't cut this material | Choose a carbide cutter in the operation (or set the right Material on the job). |
-| `JM-W309` | No room for the cut-off saw | Add length to the stock (Stock > LengthAllowance) or file the end to length. |
-| `JM-W310` | Nothing to cut off | The stock is already the part's length - delete the Cut-off operation. |
+| `JM-W309` | No room for the length jig's saw cut | Add length to the stock (Stock > LengthAllowance) or file the ends flat. |
+| `JM-W310` | Nothing to cut off | The stock is already the part's length - delete the Cut to length operation. |
 | `JM-W311` | A round end has no pivot hole | Drill a temporary pivot hole, or round that end with a filing guide. |
 | `JM-W312` | A blank template needs sheet stock | Set the stock to a sheet / plate you cut the blank from. |
 | `JM-W313` | A flat needs a narrow file | Use a needle file for that flat. |
@@ -328,6 +392,8 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W320` | A template couldn't be opened up | Recompute; if it repeats, send a problem report. |
 | `JM-W321` | No drill in your set is close enough - the hole comes out undersize | Buy the drill size the message names and add it in Settings > My drills (or Drill set), or file the hole out. |
 | `JM-W322` | No drill in your set is close enough - the hole comes out oversize | Fine for clearance holes. If the fit matters, buy the size the message names and add it in Settings. |
+| `JM-W323` | A big end mill for a drill press | Drill the hole out first (DrillFirst), take it slowly - or use a smaller end mill. |
+| `JM-W324` | Cuts down the length of the bar (rip cuts) | If the design allows, make the part the bar's size so the bar's own faces are the part's faces. Otherwise saw well outside the line and file to it. |
 | `JM-W401` | A hole is outside the jig | Raise CoverDepth, change JigStyle, or drill it from another side. |
 | `JM-W402` | Guide holes too close together | Leave AutoSplit on (the holes go on jigs A / B), use BushingOD, or split the holes over two operations. |
 | `JM-W403` | A tile joint crosses a guide hole | Change the bed size, or move / split the jig differently. |
@@ -351,7 +417,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 
 * `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
   library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 33 complete workflows on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 36 complete workflows on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

@@ -6,7 +6,7 @@ import Part
 from ..geom.base import unit
 from ..shop import drills as DR
 
-GUIDE_KINDS = ("DRILL", "TAP", "REAM", "CSINK", "CBORE", "PUNCH")      # steps that make a model hole
+GUIDE_KINDS = ("DRILL", "TAP", "REAM", "CSINK", "CBORE", "PUNCH", "MILL")      # steps that make a model hole
 
 
 class DrillOp(object):
@@ -86,7 +86,7 @@ def step_body(st):
         h = st.depth
         r = h * math.tan(math.radians(getattr(st, "angle", 90.0) / 2))
         return Part.makeCone(0.0, r, h, st.entry - d * h, d)
-    if st.kind == "CBORE":
+    if st.kind in ("CBORE", "MILL"):
         d = unit(st.direction)
         return Part.makeCylinder(st.drill_d / 2, st.depth + 0.5, st.entry - d * st.depth, d)
     return drill_tool_body(st)

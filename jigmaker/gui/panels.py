@@ -687,14 +687,14 @@ class OperationPanel(_Panel, LivePick):
 JIG_SECTIONS = [
     ("Fit on the stock", ["JigStyle", "Clearance", "HoleCompensation", "LocateOn", "CoverDepth"],
      lambda st, g: True, "box"),
-    ("Drill guides", ["GuideStyle", "GuideLength", "BushingOD", "AutoSplit"], lambda st, g: g, "box"),
+    ("Drill guides", ["Bushings", "BushingLength", "GuideStyle", "GuideLength", "AutoSplit"], lambda st, g: g, "box"),
     ("Sleeve", ["EndStop", "SleeveMargin"], lambda st, g: g and st == "Sleeve", "group"),
     ("Clamshell", ["HalfAlignment", "PinDiameter", "ClampBolts", "BoltCount", "ClampGap", "KeyedHalves", "PrySlots",
                    "SplitOffset", "AutoSplitHeight", "ExplodeDistance"], lambda st, g: g and st == "Clamshell", "group"),
     ("Template", ["TemplateThickness"], lambda st, g: not g, "box"),
     ("Locating pegs", ["PegMode", "PegStyle", "PegCount", "PegLength", "PegClearance"], lambda st, g: True, "more"),
     ("Shape details", ["TrimToHoles", "WallThickness", "TopThickness", "ClampTabs", "ClampSlot", "DatumNotch",
-                       "BossWall", "MinStickout", "ExitHoles", "BushingPressFit", "MinGuideWall"],
+                       "BossWall", "MinStickout", "ExitHoles", "BushingOD", "BushingPressFit", "MinGuideWall"],
      lambda st, g: True, "more"),
     ("Labels", ["Engrave", "LabelHeight", "EngraveDepth"], lambda st, g: True, "more"),
 ]

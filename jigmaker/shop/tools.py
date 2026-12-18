@@ -22,6 +22,10 @@ KINDS = {
                           "from the cutting edge of the wheel / blade to the edge of the guard / shoe that rides the "
                           "straightedge (measure yours!)."),
     "Sander": ([], "Disc or belt sander (for radius pivot jigs)."),
+    "End mill": (["diameter", "shank"],
+                 "Centre-cutting end mill (2 or 4 flute, HSS or carbide). In a drill press it only PLUNGES straight "
+                 "down - for flat-bottom holes and counterbores - with its shank running in a steel bushing in the "
+                 "jig. Never push it sideways: a drill chuck isn't made for side loads."),
 }
 KIND_NAMES = list(KINDS)
 FIELD_INFO = {
@@ -29,6 +33,7 @@ FIELD_INFO = {
     "pitch": ("Pitch", "mm"), "angle": ("Angle", "deg"), "pilot": ("Pilot diameter", "mm"),
     "bushing_od": ("Guide bushing / bearing OD", "mm"), "max_depth": ("Max cutting depth", "mm"),
     "kerf": ("Kerf", "mm"), "insert": ("Steel insert thickness", "mm"), "offset": ("Straightedge offset", "mm"),
+    "shank": ("Shank diameter", "mm"),
 }
 # Every standard thread you can buy a tap for (McMaster-Carr / any industrial supplier), with the usual tap drill
 # (~75 % thread). (name, major mm, tap drill mm, pitch mm)
@@ -79,13 +84,25 @@ def is_common_thread(t):
     return not any(r in name for r in RARE_THREADS)
 
 
-def likely_thread(tools, hole_d):
+def is_metric_thread(t):
+    return str(t.get("thread", "")).upper().startswith("M")
+
+
+def likely_thread(tools, hole_d, units=None):
     """(tap, sure) for a hole that looks threaded: sure = modelled at a common thread's tap drill (or up to
-    0.15 mm over - a modelled thread's crests); not sure = only near its minor or major size. None otherwise."""
-    for t, how in thread_candidates(tools, hole_d):
-        if how == "tap drill" and t["tap_drill"] - 0.05 <= hole_d <= t["tap_drill"] + 0.15 and is_common_thread(t):
-            return t, True
+    0.15 mm over - a modelled thread's crests) in the part's own units (a thread from the other system is
+    offered, not assumed); not sure = only near its minor or major size. None otherwise."""
     c = thread_candidates(tools, hole_d)
+    good = [t for t, how in c if how == "tap drill" and t["tap_drill"] - 0.05 <= hole_d <= t["tap_drill"] + 0.15
+            and is_common_thread(t)]
+    if units in ("mm", "inch"):
+        mine = [t for t in good if is_metric_thread(t) == (units == "mm")]
+        if mine:
+            return mine[0], True
+        if good:
+            return good[0], False
+    elif good:
+        return good[0], True
     return (c[0][0], False) if c else None
 
 
@@ -109,7 +126,7 @@ CARBIDE = 'Dremel carbide cutter 1/8" (steel) + 5/16" bushing'
 
 def tool(kind, name, **kw):
     t = dict(kind=kind, name=name, diameter=0.0, thread="", tap_drill=0.0, pitch=0.0, angle=0.0, pilot=0.0,
-             bushing_od=0.0, max_depth=0.0, kerf=0.0, insert=0.0, offset=0.0)
+             bushing_od=0.0, max_depth=0.0, kerf=0.0, insert=0.0, offset=0.0, shank=0.0)
     t.update(kw)
     return t
 
@@ -140,6 +157,13 @@ def defaults():
           tool("Straightedge tool", "Angle grinder 1 mm cut-off (measure offset!)", offset=0.0, kerf=1.0),
           tool("Straightedge tool", "Jigsaw, metal blade (measure offset!)", offset=0.0, kerf=1.5),
           tool("Sander", "Disc sander")]
+    # the shank sizes the bushing: small metric end mills have a 6 mm shank, small inch ones 3/8"
+    L += [tool("End mill", "End mill %g mm" % d, diameter=float(d), shank=float(max(d, 6)))
+          for d in (2, 3, 4, 5, 6, 8, 10, 12, 16)]
+    L += [tool("End mill", 'End mill %s' % n, diameter=round(d * IN, 3), shank=round(sh * IN, 3))
+          for n, d, sh in (('1/8"', .125, .375), ('3/16"', .1875, .375), ('1/4"', .25, .375), ('5/16"', .3125, .375),
+                           ('3/8"', .375, .375), ('7/16"', .4375, .5), ('1/2"', .5, .5), ('5/8"', .625, .625),
+                           ('3/4"', .75, .75))]
     return L
 
 
@@ -187,6 +211,8 @@ def describe(t):
         return "steel strip %.1f mm" % t["insert"]
     if k == "Sander":
         return ""
+    if k == "End mill" and t.get("shank", 0) > t["diameter"] + 0.01:
+        return "Ø%.2f mm, shank Ø%.2f" % (t["diameter"], t["shank"])
     return "Ø%.2f mm" % t["diameter"]
 
 

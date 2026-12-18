@@ -73,29 +73,34 @@ BAR_PROFILES = ("Flat bar", "Square bar", "Round bar")
 
 
 def default_stock(job):
-    """Start from real stock: the smallest standard bar the part fits in (least metal to cut away), or plate
-    if no bar is big enough - so the program has cut-to-size steps. Stays 'Part (holes filled)' only if nothing
-    in the catalog fits. You can change it any time (double-click Stock)."""
+    """Start from real stock: the standard bar the part fits in with the least metal to cut away (metric and inch
+    catalogs both tried - a 10 x 40 mm part should come from 10 x 40 mm flat, not 1/2" x 2"), or plate if no bar
+    is big enough - so the program has cut-to-size steps. Stays 'Part (holes filled)' only if nothing in the
+    catalog fits. You can change it any time (double-click Stock)."""
     from ..geom import stock as GS
-    from ..shop import catalog as C
+    from ..shop import catalog as C, settings
     st = job.Stock
     try:
         shape = P.part_shape(job.Model)
-        cat = st.Catalog
+        mine = "Inch" if settings.get("Units") == "inch" else "Metric"
+        cats = [mine] + [c for c in C.CATALOGS if c != mine]
         best = None
         for prof in BAR_PROFILES + ("Plate / sheet",):
             if prof == "Plate / sheet" and best is not None:
                 break
-            fit = GS.auto_size(shape, cat, prof)
-            if fit is None:
-                continue
-            w, h = C.cross_section(prof, fit[1])
-            area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
-            if best is None or area < best[0]:
-                best = (area, prof)
+            for k, cat in enumerate(cats):
+                fit = GS.auto_size(shape, cat, prof)
+                if fit is None:
+                    continue
+                w, h = C.cross_section(prof, fit[1])
+                area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
+                key = (round(area, 1), k)             # least waste; a tie goes to your own units
+                if best is None or key < best[0]:
+                    best = (key, prof, cat)
         if best is None:
             return
         st.StockType = "Standard stock (catalog)"
+        st.Catalog = best[2]
         st.Profile = best[1]
         st.AutoSize = True
     except Exception:

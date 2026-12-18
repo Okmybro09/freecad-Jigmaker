@@ -71,8 +71,16 @@ def settings_dialog():
                   tip="Gap between the stock and the jig: raise it if jigs are hard to push on.")
     w_eng = QtWidgets.QCheckBox("Engrave drill sizes and jig numbers")
     w_eng.setChecked(s["Engrave"] not in ("0", "False", "false", ""))
+    from ..shop import bushings as BU
+    w_bush = QtWidgets.QComboBox()
+    w_bush.addItems(BU.STYLES)
+    w_bush.setCurrentText(s.get("Bushings", BU.STYLES[0]))
+    w_bush.setToolTip("Printed guide holes: the drill runs in the plastic. Steel drill bushings: a hardened DIN 179 / "
+                      "ANSI P bushing pressed into the jig for each hole (the sheet lists them). Mill jigs always "
+                      "use steel bushings.")
     fl.addRow("Hole compensation", w_comp)
     fl.addRow("Clearance on the stock", w_clr)
+    fl.addRow("Guide the drills with", w_bush)
     fl.addRow(w_eng)
     note = QtWidgets.QLabel("These are defaults for new jobs. Each job also has Material / DrillSet / SheetUnits in "
                             "its properties.")
@@ -85,7 +93,7 @@ def settings_dialog():
                        Material=w_mat.currentText(), Units=w_units.currentText(), PressSpeeds=w_speeds.text(),
                        PrintDensity=w_dens.text(), HoleCompensation="%.3f" % w_comp.value(),
                        Clearance="%.3f" % w_clr.value(), Engrave="1" if w_eng.isChecked() else "0",
-                       **bed_values(w_bed.text())))
+                       Bushings=w_bush.currentText(), **bed_values(w_bed.text())))
     bad = [t for t in w_mine.text().split(",") if t.strip() and drills.parse(t) is None]
     if bad:
         QtWidgets.QMessageBox.information(Gui.getMainWindow(), "Jig Maker",

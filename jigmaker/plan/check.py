@@ -15,6 +15,7 @@ from ..doc import props as P
 from ..doc import simulation as SIM
 from ..doc import tree
 from ..geom import base as G
+from ..jigs import guide as GD
 from ..output import printing
 from ..shop import drills as DR, materials, settings
 from ..shop.units import capital, localize
@@ -38,8 +39,10 @@ def guide_status(jig, st):
     if not solids:
         return "missing"
     clr = P.num(jig.Clearance)
-    bush = P.num(jig.BushingOD)
-    r = bush / 2 if bush > 0 else st.drill_d / 2 + P.num(jig.HoleCompensation)
+    try:
+        r = GD.bore_radius(st, JIG.params(jig))
+    except Exception:
+        r = st.drill_d / 2 + P.num(jig.HoleCompensation)
     d = G.unit(st.direction)
     stock = JIG.jig_stock(jig)
     shift = App.Vector(stock.BoundBox.XLength + 2 * P.num(jig.WallThickness) + 20.0, 0, 0)
@@ -106,6 +109,12 @@ def check_job(job):
         out.append(("warn", "No operations yet - press Add suggested operations or use the operation toolbars."))
     for o in tree.active_operations(job):
         out += [("warn", "%s: %s" % (o.Label, w)) for w in o.Warnings]
+    try:
+        ra = advisor.rip_advice(job, getattr(job, "SheetUnits", "mm"))
+    except Exception:
+        ra = None
+    if ra:
+        out.append(("warn", ra))
     jigs = tree.jigs(job)
     if ops and not jigs:
         out.append(("error", "No jigs - click Generate jigs."))

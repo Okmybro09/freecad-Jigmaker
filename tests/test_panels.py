@@ -48,7 +48,6 @@ APP, GUI = _install_gui()
 import workflows as W  # noqa: E402
 from workflows import App, jm  # noqa: E402
 from jigmaker.gui import panels as PN  # noqa: E402
-import jigtest_part as JT  # noqa: E402  (the user's 2026-12-17 part, rebuilt)
 
 
 def _click(obj, *faces):
@@ -350,45 +349,77 @@ def test_toolbars_are_cut_drill_tap_and_every_command_exists():
     every_op = {"JM_Op" + cls.__name__ for cls in C.OPS.KINDS}
     assert every_op <= set(C.OPS_TOOLBAR) | set(C.MORE_OPS)
     res = C.MoreOps().GetResources()
-    assert res["MenuText"] == "More operations..." and len(C.MoreOps().GetCommands()) == 12
+    assert res["MenuText"] == "More operations..." and len(C.MoreOps().GetCommands()) == 13
 
 
 def test_new_job_starts_from_a_standard_bar():
+    """A 10 x 40 mm part comes from 10 x 40 mm flat bar (metric and inch catalogs are both tried)."""
+    from jigmaker.gui import samples
     doc = App.newDocument("defaultstock")
-    p = doc.addObject("Part::Feature", "Body")
-    p.Shape = JT.make()
+    p = samples.motor_mount(doc)
     doc.recompute()
     j = jm.new_job(p, doc)
     doc.recompute()
-    assert j.Stock.StockType == "Standard stock (catalog)" and j.Stock.Profile == "Flat bar" and j.Stock.CutList
+    assert j.Stock.StockType == "Standard stock (catalog)" and j.Stock.Profile == "Flat bar"
+    assert j.Stock.Catalog == "Metric" and j.Stock.Size == "10 x 40 mm" and j.Stock.CutList
 
 
-def test_jigtest_part_programs_cut_drill_tap_in_one_setup():
-    from jigmaker.plan import advisor
-    doc = App.newDocument("jigtest")
-    p = doc.addObject("Part::Feature", "Body")
-    p.Shape = JT.make()
-    p.Label = r"\X\C7\X\B9\X\B9\X\DC\X\D7\X\F9"
+def test_motor_mount_cut_to_length_drill_tap_mill():
+    """The demo part the whole way: length jig first, drill + tap in one setup, counterbores, a flat-bottom hole
+    milled through a steel bushing, a staged setup sheet with what to buy."""
+    import os
+    import tempfile
+    from jigmaker.gui import samples
+    from jigmaker.output import post
+    from jigmaker.plan import advisor, shopsteps
+    doc = App.newDocument("motormount")
+    p = samples.motor_mount(doc)
     doc.recompute()
     j = jm.new_job(p, doc)
-    assert j.Label == "Jigs for \u67aa\u7ba1\u5ea7"
-    W.set_stock(j, StockType="Standard stock (catalog)")
-    doc.recompute()
+    W.set_stock(j, LengthAllowance=4)
     g = {k: ticked for k, _, ticked in advisor.groups(j)}
-    assert g["holes"] and g["tap:Tap M20x1.5:+Y (Back)"] and g["size-file"]
-    keys = [k for k, ticked in g.items() if ticked]
-    advisor.add_suggested(j, only=keys)
+    assert g["cutoff"] and g["holes"] and g["tap:Tap M6x1:+Z (Top)"] and g["mill:End mill 8 mm:+Z (Top)"]
+    assert not [k for k in g if k.startswith("tap:") and "M6" not in k]     # counterbored / flat holes aren't taps
+    assert "size" not in g and "size-file" not in g                       # the bar is the part's section: no rips
+    advisor.add_suggested(j)
     doc.recompute()
     ops = jm.operations(j)
-    assert [o.Label for o in ops] == ["01 File to size", "02 File to size", "03 File to size", "04 Drill", "05 Tap"]
-    tap = ops[-1]
-    assert tap.SameSetup and "1 hole(s)" in tap.Summary
-    assert [l.split()[0] for l in tap.Program] == ["DRILL", "TAP"]
+    assert [o.Label for o in ops] == ["01 Cut to length", "02 Drill", "03 Counterbore", "04 Tap", "05 Mill (bushing)"]
+    assert "4 hole(s)" in ops[1].Summary                                  # tap / mill holes are drilled by them
+    assert [l.split()[0] for l in ops[3].Program] == ["DRILL", "TAP"] * 2
+    assert [l.split()[0] for l in ops[4].Program][:2] == ["DRILL", "MILL"]
     jigs = jm.generate(j)
     doc.recompute()
-    assert len(jigs) == 5 and "(1 tapped)" in jigs[-1].Summary
+    assert [x.Family for x in jigs] == ["cutoff", "drill", "counterbore", "mill"]
+    from jigmaker.doc import jig as JIG
+    st = JIG.guide_steps(jigs[-1])
+    assert all(s.steel is not None and s.steel.describe().startswith("DIN 179 A 8 x 12 x 16") for s in st)
+    assert sum(n.startswith(("far end", "near end")) for n in jigs[0].Notes) == 2
     res = jm.check(j)
     assert not [m for lv, m in res if lv == "error"]
-    steps = " ".join(jm.shop_steps(j))
-    assert "lift the bushing out and tap M20x1.5" in steps
-    assert "Bring it to size" not in steps and not [m for lv, m in res if "Left to file" in m]   # corners too
+    titles = [t for t, _ in shopsteps.stages(j)]
+    assert titles == ["Buy", "Print", "Cut to length", "Drill and tap", "Mill", "Finish and check"]
+    out = tempfile.mkdtemp()
+    path, files = post.post_process(j, out)
+    html = open(path).read()
+    for w in ("Shop steps", "Steel drill bushings", "DIN 179", "Depth spacers", "shaft collar", "Locates on",
+              "Drill and tap without unclamping", "Drill out, then mill"):
+        assert w in html, w
+    assert any("depth_spacer" in f for f in files) and any("press_fit_coupon" in f for f in files)
+    assert os.path.exists(os.path.join(out, [f for f in files if "depth_spacer" in f][0]))
+
+
+def test_settings_dialog_saves_the_bushing_choice(monkeypatch):
+    from jigmaker.gui import dialogs as D
+    from jigmaker.shop import settings
+    saved = {}
+
+    def accept(dlg):
+        for cb in dlg.findChildren(QtWidgets.QComboBox):
+            if cb.findText("Steel drill bushings") >= 0:
+                cb.setCurrentText("Steel drill bushings")
+        return True
+    monkeypatch.setattr(D, "run", accept)
+    monkeypatch.setattr(settings, "save", lambda d: saved.update(d))
+    assert D.settings_dialog()
+    assert saved["Bushings"] == "Steel drill bushings"

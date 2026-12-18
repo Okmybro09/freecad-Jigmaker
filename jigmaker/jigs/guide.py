@@ -7,6 +7,7 @@ import Part
 from ..geom.base import (Z, extrude, fuse2d, grow, has_flat_base, is_boxlike, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
+from ..shop import bushings as BU
 
 
 def resolve_style(stock_shape, direction, p):
@@ -45,12 +46,51 @@ def _prismatic_x(S, tol=0.02):
 PASSES = "ABCDEFGH"
 
 
+STEEL_KINDS = ("DRILL", "TAP", "REAM", "MILL")       # steps a steel bushing can guide
+LEDGE = 1.5                 # printed ledge under a steel bushing: drilling can't push it through
+
+
+def wants_steel(op, p):
+    """Steel bushings: when the jig asks for them, and always for an end mill (it would eat a plastic guide)."""
+    if op.kind not in STEEL_KINDS or p.get("BushingOD", 0) > 0:
+        return False
+    return p.get("Bushings") == BU.STYLES[1] or getattr(op, "family", "") == "mill"
+
+
+def assign_bushings(ops, p):
+    """Give each step the steel bushing it runs in (op.steel), or None for a printed guide hole. The guide is
+    sized for the biggest tool that goes through the hole (the tap or end mill, when a drop-in sleeve guides
+    the smaller drill first); coaxial steps share one bushing."""
+    for op in ops:
+        op.steel = None
+        if not wants_steel(op, p):
+            continue
+        size = op.bush_od if getattr(op, "bush_od", 0) > 0 else op.drill_d
+        name = getattr(op, "guide_name", "") or op.drill_name
+        op.steel = BU.choose(size, name, p.get("BushingLength", "Medium"))
+    for op in ops:                              # drill + tap / drill + mill in one hole: the bigger one's bushing
+        if op.steel is None:
+            continue
+        for o in ops:
+            if o is not op and coaxial(o, op) and getattr(o, "steel", None) is not None and \
+                    o.steel.bore > op.steel.bore:
+                op.steel = o.steel
+
+
 def _bore_r(op, p):
+    """Radius of the hole printed in the jig for this step."""
+    st = getattr(op, "steel", None)
+    if st is not None:                          # pressed-in steel bushing
+        return 0.5 * st.od + p.get("HoleCompensation", 0.1) - p.get("BushingPressFit", 0.05)
     if getattr(op, "bush_od", 0) > 0:          # drilled through a drop-in bushing, then tapped in the same hole
         return 0.5 * op.bush_od + p.get("HoleCompensation", 0.1)
     if p.get("BushingOD", 0) > 0:
-        return 0.5 * p["BushingOD"]
+        return 0.5 * p["BushingOD"] - p.get("BushingPressFit", 0.05)
     return 0.5 * op.drill_d + p.get("HoleCompensation", 0.1)
+
+
+def bore_radius(op, p):
+    return _bore_r(op, p)
 
 
 def coaxial(a, b, tol=1e-3):
@@ -252,7 +292,7 @@ def build_one(stock_shape, ops, direction, p):
         warnings.append("The stock has no flat underside here, so it will rock on the drill press table. "
                         "Use the Sleeve or Clamshell jig style (they have a flat base).")
     if p.get("GuideStyle", "Bosses").startswith("Thick"):
-        top = max(top, p["GuideLength"])
+        top = max([top, p["GuideLength"]] + [o.steel.length + LEDGE for o in ops if getattr(o, "steel", None)])
     boxlike = is_boxlike(stock)
     local_ops = [(op, frame.multVec(op.entry), unit(frame.Rotation.multVec(op.direction))) for op in ops]
 
@@ -459,12 +499,10 @@ def build_one(stock_shape, ops, direction, p):
             continue
         lo, hi = seg
         stick = max(p["MinStickout"], p["GuideLength"] - (hi - lo))
-        if getattr(op, "bush_od", 0) > 0:
-            r_bore = 0.5 * op.bush_od + p["HoleCompensation"]     # fits the tap; a drop-in bushing guides the drill
-        elif p["BushingOD"] > 0:
-            r_bore = 0.5 * p["BushingOD"] - p["BushingPressFit"]
-        else:
-            r_bore = 0.5 * op.drill_d + p["HoleCompensation"]
+        steel = getattr(op, "steel", None)
+        if steel is not None:                   # the whole bushing sits in plastic, its top flush with the boss
+            stick = max(stick, steel.length + LEDGE - (hi - lo))
+        r_bore = _bore_r(op, p)
         r_boss = r_bore + p["BossWall"]
         if stick > 1e-3:
             bosses.append(Part.makeCylinder(r_boss, hi + stick - lo, e + d * lo, d))
@@ -472,7 +510,16 @@ def build_one(stock_shape, ops, direction, p):
         # wall round it: a pad through the plate's thickness, never down into the stock
         if hi - lo > 1e-3:
             bosses.append(Part.makeCylinder(r_bore + max(p.get("MinGuideWall", 1.2), 1.6), hi - lo, e + d * lo, d))
-        bores.append(Part.makeCylinder(r_bore, hi + stick + 3.0, e - d * 2.0, d))
+        if steel is not None:
+            # the bushing presses in from the top, flush, and sits on a printed ledge so drilling can't push it
+            # through; below it the hole only has to clear the tool
+            top = hi + stick
+            seat = top - steel.length
+            r_seat = 0.5 * steel.bore + p["HoleCompensation"] + 0.3
+            bores.append(Part.makeCylinder(r_seat, seat + 2.01, e - d * 2.0, d))
+            bores.append(Part.makeCylinder(r_bore, steel.length + 3.0, e + d * seat, d))
+        else:
+            bores.append(Part.makeCylinder(r_bore, hi + stick + 3.0, e - d * 2.0, d))
         bore_info.append((op, e, d, r_bore))
 
     # guide walls between neighbouring holes

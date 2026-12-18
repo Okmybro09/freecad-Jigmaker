@@ -24,15 +24,15 @@ from .props import part_shape
 
 # what a jig family is called, and in what order the families of one operation are used
 FAMILY_NAMES = {
-    "cutoff": "Cut-off sleeve", "punch": "Punch template", "drill": "Drill guide", "ream": "Reamer guide",
+    "cutoff": "Length jig", "punch": "Punch template", "drill": "Drill guide", "ream": "Reamer guide",
     "countersink": "Countersink guide", "counterbore": "Counterbore guide", "tap": "Tap guide",
     "saw": "Saw fence", "dremel-profile": "Dremel profile template", "dremel-pocket": "Dremel pocket template",
     "straightedge": "Straightedge template", "file": "Filing guide", "sander": "Sander pivot jig",
-    "blank": "Blank template",
+    "blank": "Blank template", "mill": "Mill guide (steel bushings)",
 }
 FAMILY_RANK = {"blank": -1, "cutoff": 0, "punch": 1, "drill": 2, "ream": 3, "countersink": 4, "counterbore": 4,
-               "tap": 5, "saw": 6, "dremel-profile": 6, "dremel-pocket": 6, "straightedge": 6, "file": 7, "sander": 8}
-GUIDE_FAMILIES = ("punch", "drill", "ream", "countersink", "counterbore", "tap")
+               "mill": 4.5, "tap": 5, "saw": 6, "dremel-profile": 6, "dremel-pocket": 6, "straightedge": 6, "file": 7, "sander": 8}
+GUIDE_FAMILIES = ("punch", "drill", "ream", "countersink", "counterbore", "tap", "mill")
 REMOVES_MATERIAL = ("saw", "dremel-pocket", "dremel-profile", "straightedge", "cutoff", "file")
 
 
@@ -237,6 +237,10 @@ class Operation(P.Proxy):
     def make_steps(self, v, family):
         return []
 
+    def drills_itself(self, obj, h):
+        """With DrillFirst: does this operation drill hole h itself (so the Drill operation leaves it)?"""
+        return True
+
     def removal(self, obj):
         """Metal this operation takes away (its preview shape; later operations see the stock without it)."""
         v = self.view(obj)
@@ -332,7 +336,7 @@ def claimed_holes(obj):
     keys = set()
     for o in tree.operations(tree.find_job(obj)):
         if o is not obj and o.Active and getattr(o, "DrillFirst", False):
-            keys.update(h.key for h, *_ in o.Proxy.selected(o))
+            keys.update(h.key for h, *_ in o.Proxy.selected(o) if o.Proxy.drills_itself(o, h))
     return keys
 
 
@@ -562,7 +566,7 @@ class Tap(Operation):
                 st = STEP.make(h, entry, d, depth, through, t["tap_drill"], "", "DRILL", family, v.label,
                                ["tap drill for %s" % t["thread"]])
                 if same:
-                    st.bush_od = t["diameter"]
+                    st.bush_od, st.guide_name = t["diameter"], t["thread"]
                     st.notes.append("through the printed drop-in bushing (%s) - then lift the bushing out, don't "
                                     "unclamp" % bushing_name(t))
                 name, dd, _ = DR.snap(t["tap_drill"], p["DrillSet"], "Nearest", p["MyDrills"])
@@ -578,7 +582,7 @@ class Tap(Operation):
                                ["thread %s - back off every half turn" % ("through" if through else
                                                                           "%.1f deep" % tdepth)], tip=0.0)
                 if same:
-                    st.bush_od = t["diameter"]
+                    st.bush_od, st.guide_name = t["diameter"], t["thread"]
                     st.notes.append("through the same guide hole, still clamped - it keeps the tap square and "
                                     "centred")
                 out.append(st)
@@ -673,6 +677,89 @@ class Counterbore(Operation):
             dcb, c0, c1 = max(h.cbore_info, key=lambda c: c[0])
             out.append(STEP.make(h, entry, d, abs(c1 - c0), False, t["diameter"], t["name"], "CBORE", family, v.label,
                                  ["Ø%.2f x %.2f deep" % (dcb, abs(c1 - c0))], tip=0.0))
+        return out
+
+
+class MillBushing(Operation):
+    KIND = "Mill (bushing)"
+    FAMILIES = ("mill",)
+    TOOL_KINDS = ("End mill",)
+    TOOL_REQUIRED = True
+    ALLOW_EXISTING = True
+    ICON = "OpCbore.svg"
+    HELP = ("Flat-bottom holes and counterbores with an end mill in the drill press. The end mill's shank runs in "
+            "a hardened steel bushing pressed into the jig, so it can't wander; it only plunges straight down. A "
+            "printed spacer, sanded to the depth, sets a shaft collar (or the press's depth stop) so every hole "
+            "comes out the same depth. Flat-bottom holes are drilled out first through a printed sleeve in the same "
+            "bushing - without unclamping - so the end mill only cleans up the floor.")
+    FIELDS = [("App::PropertyBool", "DrillFirst", "Mill",
+               "Flat-bottom holes: drill most of the hole out first, through a printed sleeve in the bushing "
+               "(recommended - an end mill plunging into solid steel in a drill press chatters)", True),
+              ("App::PropertyBool", "Counterbores", "Mill",
+               "Also mill counterbores of this diameter (the hole under them is drilled by the Drill operation)",
+               True)]
+
+    def drills_itself(self, obj, h):
+        return h.flat_bottom
+
+    def _sizes(self, v):
+        t = v.tool
+        return (t["diameter"], max(t["diameter"], t.get("shank", 0.0) or t["diameter"])) if t else (0.0, 0.0)
+
+    def auto_match(self, v, h, tool):
+        if tool is None:
+            return False
+        d = tool["diameter"]
+        if h.flat_bottom and abs(h.diameter - d) <= 0.05:
+            return True
+        return bool(getattr(v.obj, "Counterbores", True)) and any(abs(c[0] - d) <= 0.05 for c in h.cbore_info)
+
+    def make_steps(self, v, family):
+        t = v.tool
+        if family != "mill" or not t:
+            return []
+        d, shank = self._sizes(v)
+        p = v.shop()
+        out = []
+        for h, entry, dirn, depth, through, exists in self.select(v):
+            if h.flat_bottom and abs(h.diameter - d) <= 0.05:
+                floor = depth
+                if v.obj.DrillFirst and not exists:
+                    name, dd, _ = DR.snap(max(d - 0.3, 0.5), p["DrillSet"], "Next smaller", p["MyDrills"])
+                    tip = 0.5 * dd / math.tan(math.radians(59.0))
+                    st = STEP.make(h, entry, dirn, max(floor - tip, 0.5), False, dd, name, "DRILL", family, v.label,
+                                   ["drill out first, through the printed sleeve in the bushing - then lift the "
+                                    "sleeve out, don't unclamp"], tip=tip)
+                    st.bush_od, st.guide_name = shank, t["name"]
+                    out.append(st)
+            else:
+                cb = [c for c in h.cbore_info if abs(c[0] - d) <= 0.05]
+                if not cb or not getattr(v.obj, "Counterbores", True):
+                    continue
+                dcb, c0, c1 = cb[0]
+                te = (entry - h.center).dot(h.axis)
+                floor = abs(te - (c0 if dirn.dot(h.axis) > 0 else c1))
+            st = STEP.make(h, entry, dirn, floor, False, d, t["name"], "MILL", family, v.label,
+                           ["plunge to the depth collar, a little at a time, plenty of cutting fluid"], tip=0.0)
+            st.bush_od, st.guide_name = shank, t["name"]
+            out.append(st)
+        return out
+
+    def describe(self, v):
+        t = v.tool
+        if not t:
+            return []
+        return ["The end mill runs in a steel bushing for its %.2f mm shank - buy it (the sheet lists it) and press "
+                "it into the jig before use." % self._sizes(v)[1]]
+
+    def warnings(self, v):
+        mat = materials.get(v.shop()["Material"])
+        out = []
+        t = v.tool
+        if t and mat.steel and t["diameter"] > 12.5:
+            out.append("A %.0f mm end mill plunging into %s is a lot for a drill press - drill out first (DrillFirst) "
+                       "and take it slowly, or use a smaller end mill." % (t["diameter"], mat.name.split(" (")[0]
+                                                                            .lower()))
         return out
 
 
@@ -928,11 +1015,14 @@ class BlankTemplate(TemplateOp):
 
 class Cutoff(TemplateOp):
     KIND = "Cut-off"
+    LABEL = "Cut to length"
     FAMILIES = ("cutoff",)
     TOOL_KINDS = ("Saw",)
     ICON = "OpSaw.svg"
     REMOVAL = "ends"
-    HELP = "Cut bar stock to length: a sleeve with an end stop and a saw slot at each end of the part."
+    HELP = ("Cut bar stock to length: a sleeve the bar slides into, with a slot at each end of the part. Scribe along "
+            "each slot's inner wall (the finished ends - both from one jig, so the length is right), saw with the "
+            "blade against the outer wall, file down to the lines.")
     FIELDS = [("App::PropertyLength", "EndAllowance", "Cut", "Leave this much to file / face the ends", 0.5)]
 
     @staticmethod
@@ -967,7 +1057,8 @@ class Cutoff(TemplateOp):
         return JigResult.of(JCO.cutoff_sleeve(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
 
     def describe(self, v):
-        return ["SAW to length in the cut-off sleeve, %.1f mm left to file" % v.num("EndAllowance")]
+        return ["SCRIBE both ends in the length jig, SAW against the slots' outer walls, FILE %.1f mm to the lines"
+                % v.num("EndAllowance")]
 
 
 def outer_slab(v):
@@ -1091,6 +1182,6 @@ class SanderRadius(TemplateOp):
                 for R, h in JS.radius_arcs(v.model, v.direction)]
 
 
-KINDS = [BlankTemplate, Drill, ChainDrill, Tap, Ream, Countersink, Counterbore, Punch, Cutoff, SawCut, DremelProfile,
-         DremelPocket, Straightedge, FileGuide, SanderRadius]
+KINDS = [BlankTemplate, Drill, ChainDrill, Tap, Ream, Countersink, Counterbore, MillBushing, Punch, Cutoff, SawCut,
+         DremelProfile, DremelPocket, Straightedge, FileGuide, SanderRadius]
 BY_KIND = {k.KIND: k for k in KINDS}

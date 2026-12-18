@@ -245,7 +245,8 @@ class AutoProgram(Cmd):
         status("Next: check the operations, then Generate jigs.")
 
 
-MENU_NAMES = {"Saw cut": "Cut (saw)", "Drill": "Drill", "Tap": "Tap (thread)"}
+MENU_NAMES = {"Saw cut": "Cut (saw)", "Drill": "Drill", "Tap": "Tap (thread)", "Cut-off": "Cut to length",
+              "Mill (bushing)": "Mill (end mill in a steel bushing)"}
 
 
 def op_command(cls):
@@ -639,6 +640,9 @@ COMMANDS = [
                                  "Bigger than the printer bed and two crowded holes: tiles + jigs A/B")),
     ("JM_SampleStepped", Sample("stepped_block", "Sample: stepped block (saw the step)",
                                 "A step to cut from a rectangular block")),
+    ("JM_SampleMotorMount", Sample("motor_mount", "Sample: motor mount (cut to length, drill, tap, mill)",
+                                   "The whole workflow on one part: from 10 x 40 flat bar - length jig, counterbored "
+                                   "and tapped holes, a flat-bottom hole milled through a steel bushing")),
     ("JM_SampleSvg", SampleSvg()),
 ]
 OP_COMMANDS = []
@@ -655,8 +659,8 @@ for _name, _cmd in COMMANDS:
 # The toolbars keep to what most parts need; everything else is one click away in a drop-down / the menu.
 JOB_TOOLBAR = ["JM_CreateJob", "JM_EditStock", "JM_ToolLibrary"]
 OPS_TOOLBAR = ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
-MORE_OPS = ["JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore", "JM_OpPunch", "Separator",
-            "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",
+MORE_OPS = ["JM_OpMillBushing", "JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore",
+            "JM_OpPunch", "Separator", "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",
             "JM_OpSanderRadius", "JM_OpBlankTemplate"]
 PROGRAM_TOOLBAR = ["JM_AutoPlan", "JM_AddSuggested", "JM_GenerateJigs", "JM_Simulate", "JM_CheckJob",
                    "JM_PostProcess"]
@@ -671,4 +675,4 @@ MENU = JOB_TOOLBAR + ["JM_ImportMesh", "JM_SvgPlate", "Separator"] + PROGRAM_TOO
     PROGRAM_MORE + ["Separator", "JM_Settings", "JM_FitCoupon", "JM_GettingStarted", "Separator",
                     "JM_ErrorCodes", "JM_ProblemReport", "JM_WorkflowTest"]
 SAMPLES = ["JM_SamplePlate", "JM_SampleBracket", "JM_SampleTube", "JM_SampleMilled", "JM_SampleBar", "JM_SampleSvg",
-           "JM_SampleBigPlate", "JM_SampleStepped"]
+           "JM_SampleBigPlate", "JM_SampleStepped", "JM_SampleMotorMount"]

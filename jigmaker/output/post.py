@@ -129,12 +129,28 @@ def _guide_length_raw(setup, op):
     fr = G.setup_frame(JIG.direction(setup), stock)
     tdir = fr.inverse().Rotation.multVec(App.Vector(6.0, 0, 0))
     k = "ABCDEFGH".index(op.pass_) if op.pass_ in "ABCDEFGH" else 0
+    # look just outside the guide hole, in the wall round it, all four ways round: the top of that wall is where a
+    # collar comes to rest (a steel bushing is flush with it)
+    try:
+        from ..jigs import guide as GDJ
+        rb = GDJ.bore_radius(op, JIG.params(setup))
+    except Exception:
+        rb = 0.5 * op.drill_d
+    d = G.unit(op.direction)
+    u = d.cross(App.Vector(1, 0, 0)) if abs(d.x) < 0.9 else d.cross(App.Vector(0, 1, 0))
+    u = G.unit(u)
+    w = d.cross(u)
     for ti in range(k_max):
         e = op.entry + shift * k + tdir * ti
-        for sh in solids:
-            seg = H.first_segment(sh, e, op.direction, setup.Clearance.Value + 2.0)
-            if seg:
-                return seg[1]
+        tops = []
+        for off in (u, -u, w, -w):
+            for sh in solids:
+                seg = H.first_segment(sh, e + off * (rb + 0.8), op.direction, setup.Clearance.Value + 2.0)
+                if seg:
+                    tops.append(seg[1])
+                    break
+        if len(tops) >= 2:
+            return max(tops)
     return None
 
 
@@ -177,7 +193,10 @@ def fit_coupon(drills, comp, thickness, clr):
     return plate.removeSplitter()
 
 
-def bushing_shape(od, idia, length, flange=2.5):
+FLANGE = 2.5             # lift-out flange on top of a printed drop-in sleeve
+
+
+def bushing_shape(od, idia, length, flange=FLANGE):
     """A drop-in drill bushing: a tube that slides into a tap-sized guide hole, bored for the tap drill, with a
     flange on top to lift it out. Printed flange-down (no supports)."""
     tube = Part.makeCylinder(od / 2.0, length + flange)
@@ -185,6 +204,39 @@ def bushing_shape(od, idia, length, flange=2.5):
     body = tube.fuse(fl)
     bore = Part.makeCylinder(idia / 2.0, length + flange + 2.0, App.Vector(0, 0, -1.0))
     return body.cut(bore)
+
+
+SPACER_EXTRA = 0.2        # printed this much thick: sand it down to the depth
+
+
+def depth_spacer(shank, thickness):
+    """A horseshoe that slips round the end mill's shank between the bushing and the shaft collar: its thickness
+    is the depth of the hole (printed a little thick - sand it to size with calipers)."""
+    V = App.Vector
+    r_in = shank / 2.0 + 0.3
+    ring = Part.makeCylinder(r_in + 7.0, thickness).cut(Part.makeCylinder(r_in, thickness + 2, V(0, 0, -1)))
+    gap = Part.makeBox(r_in + 8.0, 2 * r_in, thickness + 2, V(0, -r_in, -1))
+    return ring.cut(gap)
+
+
+def press_coupon(ods, comp, fit, thickness=8.0):
+    """Test plate for the steel bushings: for each bushing OD, a hole at BushingPressFit - 0.05, as set and
+    + 0.05 (1, 2, 3 dots). Press a bushing into each: the one it goes into with a firm squeeze in the vise is
+    the press fit to use."""
+    V = App.Vector
+    cell = max(ods) + 8.0
+    L, W = 3 * cell + 10.0, len(ods) * cell + 2.0
+    plate = Part.makeBox(L, W, thickness)
+    cuts = []
+    for i, od in enumerate(ods):
+        y = W - 1.0 - cell * (i + 0.5)
+        for k, df in enumerate((-0.05, 0.0, 0.05)):
+            x = 8.0 + cell * (k + 0.5)
+            cuts.append(Part.makeCylinder(od / 2.0 + comp - (fit + df), thickness + 2, V(x, y, -1)))
+            for m in range(k + 1):
+                cuts.append(Part.makeCylinder(0.8, 1.0, V(x - cell / 2 + 2.0 + 2.2 * m, y + cell / 2 - 2.5,
+                                                          thickness - 0.6)))
+    return plate.cut(cuts).removeSplitter()
 
 
 def make_extras(job, rows, folder, base):
@@ -195,13 +247,14 @@ def make_extras(job, rows, folder, base):
         for r in rows:
             s = r["setup"]
             for op in r["ops"]:
-                if op.through or op.kind in ("TAP", "PUNCH") or op.depth <= 0:
+                if op.through or op.kind in ("TAP", "PUNCH", "MILL") or op.depth <= 0:
                     continue
                 g = guide_length(s, op)
                 if g is None:
                     continue
                 tip = getattr(op, "tip_extra", 0.3 * op.drill_d)
-                set_len = round(g + op.depth + tip, 1)    # includes the drill point
+                # includes the drill point; through a drop-in sleeve the collar stops on the sleeve's flange
+                set_len = round(g + op.depth + tip + (FLANGE if getattr(op, "bush_od", 0) > 0 else 0.0), 1)
                 key = (op.drill_name, set_len)
                 if key not in done:
                     fn = "%s_depthstop_%s_%.1fmm.stl" % (base, _safe(op.drill_name), set_len)
@@ -222,19 +275,62 @@ def make_extras(job, rows, folder, base):
                 continue
             comp = s.HoleCompensation.Value
             g = guide_length(s, op) or max(12.0, s.GuideLength.Value)
-            key = (round(op.bush_od, 2), round(op.drill_d, 2), round(g, 1))
+            steel = getattr(op, "steel", None)
+            # in a steel bushing the sleeve slides into the bushing's ground bore; otherwise into the printed hole
+            od = steel.bore - 0.15 if steel is not None else op.bush_od + 2 * comp - 0.25
+            key = (round(od, 2), round(op.drill_d, 2), round(g, 1))
             if key not in made:
-                fn = "%s_bushing_%s_for_%s.stl" % (base, _safe("%.2f" % op.bush_od), _safe(op.drill_name))
+                fn = "%s_%s_%s_for_%s.stl" % (base, "sleeve" if steel is not None else "bushing",
+                                              _safe("%.2f" % op.bush_od), _safe(op.drill_name))
                 try:
-                    export_stl(bushing_shape(op.bush_od + 2 * comp - 0.25, op.drill_d + 2 * comp, g - 0.3),
-                               os.path.join(folder, fn))
+                    export_stl(bushing_shape(od, op.drill_d + 2 * comp, g - 0.3), os.path.join(folder, fn))
                     out["files"].append(fn)
                 except Exception:
                     fn = "(could not make)"
                 made[key] = fn
-            out["bushings"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name, file=made[key]))
+            out["bushings"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name, file=made[key],
+                                        guide=getattr(op, "guide_name", "") or "", steel=steel is not None,
+                                        mill=getattr(op, "family", "") == "mill"))
+    out["spacers"] = []
+    made = {}
+    for r in rows:                      # depth spacers for the end mill's shaft collar
+        s = r["setup"]
+        for op in r["ops"]:
+            if op.kind != "MILL":
+                continue
+            shank = getattr(op, "bush_od", 0) or op.drill_d
+            key = (round(shank, 2), round(op.depth, 2))
+            if key not in made:
+                fn = "%s_depth_spacer_%s_%.2fmm.stl" % (base, _safe(op.drill_name), op.depth)
+                try:
+                    export_stl(depth_spacer(shank, op.depth + SPACER_EXTRA), os.path.join(folder, fn))
+                    out["files"].append(fn)
+                except Exception:
+                    fn = "(could not make)"
+                made[key] = fn
+            out["spacers"].append(dict(setup=s.Label, number=op.number, tool=op.drill_name, depth=op.depth,
+                                       file=made[key]))
+    steels = {}
+    for r in rows:
+        for op in r["ops"]:
+            st = getattr(op, "steel", None)
+            if st is not None:
+                steels[round(st.od, 3)] = st
+    out["press_coupon"] = None
+    if steels:
+        s0 = next(r["setup"] for r in rows if any(getattr(o, "steel", None) for o in r["ops"]))
+        fit = s0.BushingPressFit.Value
+        fn = "%s_bushing_press_fit_coupon.stl" % base
+        try:
+            export_stl(press_coupon(sorted(steels), s0.HoleCompensation.Value, fit), os.path.join(folder, fn))
+            out["files"].append(fn)
+            out["press_coupon"] = dict(file=fn, ods=sorted(steels), fit=fit)
+        except Exception:
+            pass
     if getattr(job, "FitCoupon", True) and rows:
-        drills = sorted({(op.drill_name, op.drill_d) for r in rows for op in r["ops"]}, key=lambda x: x[1])
+        # a tool that runs in a steel bushing doesn't touch the plastic - only printed guide holes are tested
+        drills = sorted({(op.drill_name, op.drill_d) for r in rows for op in r["ops"]
+                         if getattr(op, "steel", None) is None and op.kind != "MILL"}, key=lambda x: x[1])
         if drills:
             s0 = rows[0]["setup"]
             fn = "%s_fit_test_coupon.stl" % base

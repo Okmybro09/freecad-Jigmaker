@@ -63,3 +63,22 @@ tap drill -0.05/+0.15). `shop.drills.EVERYTHING` default set. `plan.advisor`: `s
 "size" = saw >= 3 mm, "size-file" = filing guides, unticked), threads ticked when sure. `gui.commands`:
 OPS_TOOLBAR (Cut / Drill / Tap / MoreOps drop-down), PROGRAM_MORE in menu + context menu; Auto-program = the
 default-ticked suggestions. `shop.units.readable_name` decodes ISO 10303 \\X\\hh escapes.
+
+1.5 (the job in stages): `plan/shopsteps.stages(job)` -> [(stage, lines)] in program order (Buy, Print, Cut to
+length, Cut to size, Shape, Drill and tap, Mill, Finish and check; `stage_of(jig)`); `steps()` flattens it.
+`plan/shopping.shopping(job)` reads the jigs' guide steps into the Buy list (drills, taps, cutters, end mills,
+steel bushings counted per guide hole, collars, hand tools) - the sheet's Buy tables use the same object.
+`output/sheet.html_sheet` is laid out by stage, each jig with "Locates on / Hold it" (`_locates`).
+Steel bushings: `shop/bushings.py` (DIN 179 / ANSI P catalogs, `choose(bore, tool name, length)` - inch names
+get ANSI). `jigs.guide.assign_bushings(steps, p)` sets `step.steel` (jig `Bushings` = steel, or any step of the
+"mill" family; coaxial steps take the bigger bushing) and is called from `doc.jig.guide_steps`, so every
+consumer sees it; `bore_radius()` = OD - press fit; bores get a `LEDGE` under the bushing, and the guide is at
+least bushing length + ledge. `step.guide_name` = the tool that sizes a shared guide (tap thread / end mill).
+`doc.operations.MillBushing` ("mill" family, kinds DRILL (pre-drill with `bush_od` = shank) + MILL),
+`Operation.drills_itself(obj, hole)` narrows what a DrillFirst op takes from the Drill op; `Hole.flat_bottom`
+(blind, no drill-point cone). `output.post`: drop-in `sleeve` STLs sized for the steel bore, `depth_spacer`,
+`press_coupon`; `guide_length` samples the wall beside the hole. Cut to length = the old Cut-off (KIND kept for
+saved files, `LABEL` used for new ones): `jigs.cutoff.end_slots` - inner wall = finished end, width = allowance
++ kerf. `plan.advisor`: `bar_axis`, `length_ends` (the length jig takes both bar ends out of `_size_plan`),
+`rip_cuts` / `rip_advice` (JM-W324), `mill_holes`; `shop_order` puts Cut to length first. `doc.job.default_stock`
+tries both catalogs (least cross-section, own units on a tie).

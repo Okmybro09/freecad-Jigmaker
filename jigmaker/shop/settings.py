@@ -15,6 +15,7 @@ DEFAULTS = {
     "Clearance": "0.25",
     "HoleCompensation": "0.1",
     "Engrave": "1",
+    "Bushings": "Printed guide holes",
 }
 
 

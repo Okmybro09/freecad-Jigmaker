@@ -14,13 +14,18 @@ JIG_STEP = {
              "straightedge along its two far edges and cut the blank out. Deburr it and mark that corner - it is "
              "the datum corner for the other jigs.",
     "saw": "%(j)s: make the saw cuts with the printed fences, in the order on the sheet.",
-    "cutoff": "%(j)s: slide the bar into the sleeve to the end stop and saw the part to length.",
+    "cutoff": "%(j)s: slide the bar in to the end stop and clamp sleeve and bar together. Scribe round the bar along "
+              "each slot's inner wall (carry the line under with a square), saw with the blade pressed on the slot's "
+              "outer wall, then file each end down to its line and check it with the square. Both ends come from "
+              "this one jig, so the length is right - and every later jig stops on these finished ends.",
     "drill": "%(j)s: %(fit)s, clamp, spot each hole, then drill %(what)s.",
     "punch": "%(j)s: centre-punch through the template holes.",
     "tap": "%(j)s: tap %(what)s with the tap guide (tap drill first if the sheet says so).",
     "ream": "%(j)s: ream %(what)s through the reamer guide.",
     "countersink": "%(j)s: countersink %(what)s - stop at the depth on the sheet.",
     "counterbore": "%(j)s: counterbore %(what)s - stop at the depth on the sheet.",
+    "mill": "%(j)s: with its steel bushing(s) pressed in, %(fit)s and clamp it to the drill press table - drop the end mill through a bushing before you tighten the clamps, so "
+            "it lines up with the spindle. %(mill)s",
     "dremel-pocket": "%(j)s: clamp the template on and route the pocket(s) with the bushing against the opening, "
                      "in shallow passes%(start)s.",
     "dremel-profile": "%(j)s: route round the outline with the bushing against the template. The part comes free "
@@ -30,7 +35,26 @@ JIG_STEP = {
     "file": "%(j)s: file down to the hardened guide - stop when the file skids on it.",
     "sander": "%(j)s: swing the part on the pivot against the sander to round the corners.",
 }
-LEAVES_ALLOWANCE = ("saw", "cutoff", "straightedge")
+LEAVES_ALLOWANCE = ("saw", "straightedge")
+MILL_HOW = ("For each hole: %sput the end mill in the chuck, lower it through the bushing onto the part and lock "
+            "the quill; lay the printed depth spacer on the bushing, slide the shaft collar down the shank onto it "
+            "and tighten it; take the spacer away and plunge until the collar sits on the bushing - a little at a "
+            "time, plenty of cutting fluid. Only ever straight down.")
+STAGES = ("Buy", "Print", "Cut to length", "Cut to size", "Shape", "Drill and tap", "Mill", "Finish and check")
+
+
+def stage_of(jig):
+    """Which stage of the job a jig belongs to."""
+    fam = jig.Family or "drill"
+    if fam == "cutoff":
+        return "Cut to length"
+    if fam == "blank" or any("to size" in o.Label for o in jig.Operations):
+        return "Cut to size"
+    if fam == "mill":
+        return "Mill"
+    if OPS.is_guide_family(fam):
+        return "Drill and tap"
+    return "Shape"
 
 
 def stock_text(job):
@@ -121,41 +145,78 @@ def _to_size_note(op, n, finished, datum, units):
 
 
 def steps(job):
+    """The whole job as one checklist (every stage's lines, in order)."""
+    return [line for _, lines in stages(job) for line in lines]
+
+
+def stages(job):
+    """[(stage title, [lines])] in shop order: buy, print, cut to length, cut to size, shape, drill and tap,
+    mill, finish and check. A stage comes back if the program goes back to it (the program's order rules)."""
+    from . import shopping as SH
     out = []
+
+    def add(title, line):
+        if out and out[-1][0] == title:
+            out[-1][1].append(line)
+        else:
+            out.append((title, [line]))
+
     st = job.Stock
     units = getattr(job, "SheetUnits", "mm")
     jigs = tree.jigs(job)
     has_blank = any(j.Family == "blank" for j in jigs)
+    has_length = any(j.Family == "cutoff" for j in jigs)
     rework = STK.is_rework(st)
     blank = "part" if rework else "blank"
-    if rework:
-        out.append("Clean and deburr the part you're modifying - burrs stop the jig from seating.")
-    elif not has_blank and STK.is_cut_from_bar(st):
-        cl = stock_text(job) or "the stock size on this sheet"
-        if materials.get(job.Material).hardenable and "round bar" in cl:
-            cl = cl.replace("round bar", "O1 drill rod (round bar)")
-        out.append("Cut the blank: %s. Square and deburr the ends." % cl)
+    cl = stock_text(job) or ""
+    if materials.get(job.Material).hardenable and "round bar" in cl:
+        cl = cl.replace("round bar", "O1 drill rod (round bar)")
+    try:
+        buy = SH.shopping(job, cl if (not rework and STK.is_cut_from_bar(st)) else "")
+        for line in SH.lines(buy, units):
+            add("Buy", line)
+    except Exception:
+        buy = None
     if jigs:
-        out.append("Print the jigs (%s) and the fit-test coupon. Check the coupon fits before going on."
-                   % ", ".join("J%d" % (i + 1) for i in range(len(jigs))))
-        hw = ["J%d: %s" % (i + 1, n.split("hardware: ", 1)[1].split(" (")[0])
-              for i, j in enumerate(jigs) for n in j.Notes if "hardware: " in n]
-        if hw:
-            out.append("Get the hardware: " + "; ".join(hw) + ".")
-    if any(OPS.is_guide_family(j.Family) for j in jigs) and not has_blank:
-        if not rework and str(st.Alignment).startswith("Flush") and st.StockType.startswith("Standard"):
-            out.append("Mark the datum corner on the blank: the bar's square factory corner the part sits in (%s, as "
-                       "you see the part in FreeCAD's front view). Those two factory edges are finished faces - "
-                       "don't file them. It matches the notched corner of each drill jig." % STK.datum_corner(st).lower())
+        add("Print", "Print the fit-test coupon first and check your drills slide through its holes - it sets the "
+                     "guide hole size for your printer. Then print the jigs (%s)."
+            % ", ".join("J%d" % (i + 1) for i in range(len(jigs))))
+        if buy is not None and buy.bushings:
+            add("Print", "Press the steel drill bushings into their jigs: square in the vise, a scrap of wood on top, "
+                         "flush with the top of the guide. They sit on a printed ledge, so drilling can't push them "
+                         "through. Too loose to stay put - a drop of CA glue; too tight - lower BushingPressFit.")
+        if buy is not None and buy.end_mills:
+            add("Print", "Sand each printed depth spacer to the thickness on the sheet, checking with calipers - "
+                         "it sets the depth of the milled holes.")
+    if rework:
+        add("Cut to length", "Clean and deburr the part you're modifying - burrs stop the jig from seating.")
+    elif not has_blank and STK.is_cut_from_bar(st):
+        if has_length:
+            add("Cut to length", "Saw a blank off the bar: %s (a tape measure is fine - the length jig sets the "
+                                 "real length)." % (cl or "the stock size on this sheet"))
         else:
-            out.append("Mark the datum corner on the %s (it matches the notched corner of each drill jig)." % blank)
+            add("Cut to length", "Cut the blank: %s. Square and deburr the ends." % (cl or "the stock size on this "
+                                                                                     "sheet"))
+    marked = False
     finished = {}                      # side ('+X'...) -> jig number that filed / sawed it to size
     datum = _datum_sides(job)
     for i, j in enumerate(jigs):
         fam = j.Family or "drill"
+        stage = stage_of(j)
+        if OPS.is_guide_family(fam) and not has_blank and not marked:
+            marked = True
+            if not rework and str(st.Alignment).startswith("Flush") and st.StockType.startswith("Standard"):
+                add(stage, "Mark the datum corner on the blank: the bar's square factory corner the part sits in (%s, "
+                           "as you see the part in FreeCAD's front view). Those two factory edges are finished faces "
+                           "- don't file them. It matches the notched corner of each drill jig%s."
+                    % (STK.datum_corner(st).lower(), " - and the end stop sits on the filed end" if has_length
+                       else ""))
+            else:
+                add(stage, "Mark the datum corner on the %s (it matches the notched corner of each drill jig)."
+                    % blank)
         lines = [l.split() for l in j.Program if l.startswith("N")]
         taps = [x[2] for x in lines if len(x) > 2 and x[1] == "TAP"]
-        drilled = [x for x in lines if len(x) > 2 and x[1] != "TAP"]
+        drilled = [x for x in lines if len(x) > 2 and x[1] not in ("TAP", "MILL")]
         n = len(drilled) or len(lines)
         sizes = [d for d in j.DrillNames if d not in taps]
         what = ("%d hole%s (%s)" % (n, "" if n == 1 else "s", ", ".join(sizes))) if n else "the holes"
@@ -166,8 +227,11 @@ def steps(job):
                      % ("s" if len(taps) > 1 else "", " / ".join(dict.fromkeys(taps))))
         start = ("; drill a start hole in the middle of each through window first"
                  if any("right through" in l for o in j.Operations for l in o.Program) else "")
+        pre = any(len(x) > 2 and x[1] == "DRILL" for x in lines)
+        mill = MILL_HOW % ("drill it out through the printed sleeve in the bushing and lift the sleeve out; "
+                           if pre else "")
         line = JIG_STEP.get(fam, "%(j)s: see its section below.") % dict(
-            j="J%d %s" % (i + 1, OPS.FAMILY_NAMES.get(fam, fam).lower()), what=what, start=start,
+            j="J%d %s" % (i + 1, OPS.FAMILY_NAMES.get(fam, fam).lower()), what=what, start=start, mill=mill,
             fit=_fit(j, blank) if OPS.is_guide_family(fam) else "")
         to_size = [o for o in j.Operations if "to size" in o.Label]
         if to_size:
@@ -179,9 +243,10 @@ def steps(job):
             else:
                 line += (" File the cut faces down to the line before the next jig - it sits on them." if later
                          else " File the cut faces down to the line.")
-        out.append(line)
+        add(stage, line)
     sides, inner = leftover.summary(job)
     L = (lambda v: '%.3f"' % (v / IN)) if units == "inch" else (lambda v: "%.2f mm" % v)
+    fin = "Finish and check"
     if sides:
         line = ("Bring it to size: file / sand %s (the bar is bigger than the part there)."
                 % ", ".join("%s off the %s" % (L(d), w) for w, d in sides))
@@ -190,20 +255,21 @@ def steps(job):
         if both and str(getattr(st, "Alignment", "")).startswith("Cent"):
             line += (" Tip: set the stock's Alignment to Flush and the part sits in one corner of the bar - then "
                      "there's only one face to file each way.")
-        out.append(line)
+        add(fin, line)
     if inner > 1.0:
         adv = leftover.advice(job, inner, skip_hand=True)
         if adv:
-            out.append(adv)
+            add(fin, adv)
     if job.Model is not None:
         mb = part_shape(job.Model).BoundBox
         try:
             has_holes = bool(H.find_holes(part_shape(job.Model)))
         except Exception:
             has_holes = True
-        out.append("Deburr every edge and check it: %s x %s x %s overall, then %s." % (
+        add(fin, "Deburr every edge and check it: %s x %s x %s overall, then %s." % (
             L(mb.XLength), L(mb.YLength), L(mb.ZLength),
             "the hole positions against the tables below" if has_holes else
             "each size against the drawing (calipers / micrometer)"))
-    out += materials.heat_treat_steps(job.Material)
-    return [localize(x, units) for x in out]
+    for x in materials.heat_treat_steps(job.Material):
+        add(fin, x)
+    return [(t, [localize(x, units) for x in ls]) for t, ls in out]

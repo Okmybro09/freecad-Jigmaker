@@ -111,3 +111,20 @@ def stepped_block(doc=None):
     s = Part.makeBox(80, 60, 30).cut(Part.makeBox(41, 62, 20, V(40, -1, 15)))
     s = s.cut([Part.makeCylinder(3.25, 20, V(60, 45, 5)), Part.makeCylinder(5.0, 20, V(60, 18, 5))])
     return _feature(doc, "SampleSteppedBlock", s)
+
+
+def motor_mount(doc=None):
+    """110 x 40 x 10 motor mount plate, made from 10 x 40 mm flat bar - the whole workflow in one part:
+    cut to length (length jig), 4 counterbored M5 clearance holes, 2 tapped M6 holes (drilled and tapped in one
+    setup), and an 8 mm flat-bottom locating hole 6 deep (end mill in a steel bushing)."""
+    doc = doc or App.ActiveDocument or App.newDocument("JigMakerSample")
+    s = Part.makeBox(110, 40, 10)
+    cut = []
+    for x in (12, 98):
+        for y in (9, 31):
+            cut.append(Part.makeCylinder(2.75, 14, V(x, y, -2)))               # M5 clearance
+            cut.append(Part.makeCylinder(5.0, 6, V(x, y, 4.5)))                # Ø10 x 5.5 counterbore
+    for x in (38, 72):
+        cut.append(Part.makeCylinder(2.5, 14, V(x, 20, -2)))                   # M6 tap drill, through
+    cut.append(Part.makeCylinder(4.0, 7, V(55, 20, 4)))                        # Ø8 flat bottom, 6 deep
+    return _feature(doc, "MotorMount", s.cut(cut))

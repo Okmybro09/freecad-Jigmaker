@@ -580,7 +580,7 @@ def wf_flush_corner_right_back(doc):
 
 def wf_suggestions_one_group_at_a_time(doc):
     """Add suggested operations, ticked group by group (holes, then the step, then cut-off + taps): the program
-    still runs in shop order (saw, drill, taps, cut-off), the drill op leaves the tapped holes to the taps,
+    still runs in shop order (cut to length, saw, drill, taps), the drill op leaves the tapped holes to the taps,
     holes modelled at a tap drill are ticked as threads and reamer sizes start unticked."""
     s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
     s = s.cut(Part.makeCylinder(2.5, 20, V(22, 9, -2)))
@@ -608,7 +608,7 @@ def wf_suggestions_one_group_at_a_time(doc):
                  gs),
                 ("reamers start unticked", all(not on for k, _, on in gs if k.startswith("ream:")), gs),
                 ("M5 tap offered", bool(taps), gs),
-                ("shop order", kinds == ["Saw cut", "Drill", "Tap", "Cut-off"], kinds),
+                ("shop order", kinds == ["Cut-off", "Saw cut", "Drill", "Tap"], kinds),
                 ("drill op leaves the tapped holes", not any("4.20" in l or "(5.00, 5.00" in l for l in drilled),
                  drilled),
                 ("check clean", not [m for l, m in jm.check(job) if l in ("error", "warn")],
@@ -681,6 +681,60 @@ def wf_round_part_no_turning(doc):
                 ("check job says lathe", any("need a lathe" in m for _, m in jm.check(job)),
                  jm.check(job))]
     return j, dict(min_jigs=1, checks=checks, allow_uncut="need a lathe")
+
+
+def wf_motor_mount_demo(doc):
+    """The demo part the whole way with suggested operations: length jig, drill + tap in one setup, counterbores,
+    a flat-bottom hole milled through a steel bushing (depth spacer, press-fit coupon)."""
+    p = samples.motor_mount(doc)
+    j = jm.new_job(p, doc)
+    set_stock(j, LengthAllowance=4.0)
+    AD.add_suggested(j)
+    doc.recompute()
+
+    def checks(job):
+        kinds = [o.Proxy.KIND for o in jm.operations(job)]
+        return [("order", kinds == ["Cut-off", "Drill", "Counterbore", "Tap", "Mill (bushing)"], kinds)]
+    return j, dict(min_jigs=4, checks=checks, sheet_has=("Steel drill bushings", "Depth spacers", "MILL",
+                                                         "Locates on", "Cut to length"))
+
+
+def wf_plate_steel_bushings(doc):
+    """The mounting plate with every drill in a steel bushing (DIN 179) - drill + tap in one setup through a
+    printed sleeve inside the tap's bushing."""
+    job, exp = wf_plate_drill_tap(doc)
+    exp["tweak"] = lambda jigs: [setattr(x, "Bushings", "Steel drill bushings") for x in jigs]
+
+    def checks(job):
+        st = [s for x in jm.jigs(job) for s in JIG.guide_steps(x)]
+        return [("every hole in a steel bushing", st and all(s.steel is not None for s in st),
+                 [(s.drill_name, s.steel) for s in st]),
+                ("taps share the bushing", all(s.steel.bore >= 5.0 for s in st if s.kind == "TAP"), "")]
+    exp["checks"] = checks
+    exp["sheet_has"] = ("DIN 179", "Steel drill bushings", "sits inside the steel bushing")
+    return job, exp
+
+
+def wf_inch_bar_steel_ansi(doc):
+    """Inch part from 1/4" x 1" flat bar with steel bushings: inch drills get ANSI type P bushings."""
+    p = samples.bar_part(doc)
+    j = jm.new_job(p, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Inch", Profile="Flat bar", LengthAllowance=4.0)
+    jm.add(j, OPS.Cutoff, tool=tool(TL.HACKSAW))
+    jm.add(j, OPS.Drill)
+    doc.recompute()
+
+    def tweak(jigs):
+        for x in jigs:
+            x.Bushings = "Steel drill bushings"
+
+    def checks(job):
+        st = [s for x in jm.jigs(job) if x.Family == "drill" for s in JIG.guide_steps(x)]
+        return [("ANSI P bushings for inch drills", st and all(s.steel is not None and
+                                                                (s.steel.standard == "ANSI P") == ('"' in s.drill_name
+                                                                                                   or s.drill_name.startswith("#"))
+                                                                for s in st), [(s.drill_name, s.steel and s.steel.standard) for s in st])]
+    return j, dict(min_jigs=2, tweak=tweak, checks=checks, sheet_has=("Steel drill bushings",))
 
 
 WORKFLOWS = [(n[3:], f) for n, f in sorted(globals().items()) if n.startswith("wf_") and callable(f)]

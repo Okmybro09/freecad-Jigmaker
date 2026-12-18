@@ -9,7 +9,7 @@ from ..geom import base as G
 from ..geom import holes as H
 from ..jigs import guide as GD
 from ..jigs import steps as STEP
-from ..shop import drills as DR, settings
+from ..shop import bushings as BU, drills as DR, settings
 from . import operations as OPS
 from . import props as P
 from . import stock as STK
@@ -54,8 +54,18 @@ FIELDS = [
     ("App::PropertyLength", "GuideLength", "Guide", "Total guide length for the drill (wall + boss)", 12.0),
     ("App::PropertyLength", "MinStickout", "Guide", "Minimum boss height above the jig surface", 0.0),
     ("App::PropertyLength", "BossWall", "Guide", "Wall around each guide hole", 3.0),
-    ("App::PropertyLength", "BushingOD", "Guide", "Press-in metal drill bushing OD (0 = print guide directly)", 0.0),
-    ("App::PropertyLength", "BushingPressFit", "Guide", "Interference for bushing press fit (per radius)", 0.05),
+    ("App::PropertyEnumeration", "Bushings", "Guide",
+     "Printed guide holes: the drill runs in the plastic (free, fine for a few parts).\nSteel drill bushings: a "
+     "hardened bushing for each drill is pressed into the jig (DIN 179 for metric drills, ANSI P for inch). They "
+     "don't wear, keep the drill square and can be reused - the sheet lists the ones to buy. Mill jigs always use "
+     "them.", BU.STYLES),
+    ("App::PropertyEnumeration", "BushingLength", "Guide",
+     "Steel bushings: which stock length to buy (longer = straighter holes, needs a thicker jig)", BU.LENGTHS),
+    ("App::PropertyLength", "BushingOD", "Guide",
+     "Advanced: one bushing outside diameter for every hole (0 = pick a catalogue bushing for each drill)", 0.0),
+    ("App::PropertyLength", "BushingPressFit", "Guide",
+     "How much smaller (per side) the printed hole is than the steel bushing, so it presses in tight. The fit "
+     "coupon has a row to check it", 0.05),
     ("App::PropertyLength", "MinGuideWall", "Guide", "Warn when there is less plastic than this between guide holes",
      1.2),
     ("App::PropertyBool", "ExitHoles", "Guide",
@@ -98,6 +108,7 @@ FAMILY_DEFAULTS = {
     "tap": dict(GuideLength=16.0), "ream": dict(GuideLength=16.0),
     "punch": dict(GuideLength=8.0, TopThickness=3.0, CoverDepth=3.0),
     "countersink": dict(GuideLength=10.0), "counterbore": dict(GuideLength=10.0),
+    "mill": dict(Bushings="Steel drill bushings", GuideLength=12.0),
 }
 OUTPUTS = ["Program", "Warnings", "Notes", "PegInfo", "PieceNames", "DrillNames"]
 NOTE_WORDS = ("printer bed", "hardware:", "split moved", "split runs", "isn't under this jig", "trimmed to",
@@ -257,7 +268,9 @@ def guide_steps(jig):
         if op.Active:
             steps.extend(op.Proxy.steps(op, jig.Family))
     _number(steps, jig)
-    GD.assign_passes(steps, params(jig))
+    p = params(jig)
+    GD.assign_bushings(steps, p)
+    GD.assign_passes(steps, p)
     return steps
 
 
@@ -409,6 +422,8 @@ def apply_shop_defaults(jig):
         except (ValueError, TypeError):
             pass
     jig.Engrave = settings.get("Engrave") not in ("0", "False", "false", "")
+    if settings.get("Bushings") in BU.STYLES:
+        jig.Bushings = settings.get("Bushings")
 
 
 def make(job, family, direction_name, custom=None):

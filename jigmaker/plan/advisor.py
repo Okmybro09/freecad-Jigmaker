@@ -7,7 +7,8 @@ from ..doc import operations as OPS
 from ..doc import stock as STK
 from ..geom import base as G
 from ..jigs import saw as JSAW
-from ..shop import materials, tools as TL
+from ..jigs import cutoff as JCO
+from ..shop import catalog as CAT, materials, tools as TL
 from . import program
 from .features import SIDE, plan
 from ..doc.props import part_shape
@@ -18,7 +19,15 @@ GROUP_KINDS = {"holes": (OPS.Drill, OPS.Countersink, OPS.Counterbore),
                "flats": (OPS.SawCut, OPS.FileGuide),
                "outline": (OPS.ChainDrill, OPS.DremelProfile, OPS.Straightedge, OPS.FileGuide),
                "cutoff": (OPS.Cutoff,), "tap": (OPS.Tap,), "ream": (OPS.Ream,),
-               "size": (OPS.SawCut,), "size-file": (OPS.FileGuide,)}
+               "size": (OPS.SawCut,), "size-file": (OPS.FileGuide,), "mill": (OPS.MillBushing,)}
+
+
+def _units(job):
+    u = getattr(job, "SheetUnits", None)
+    if u in ("mm", "inch"):
+        return u
+    from ..shop import settings
+    return "inch" if settings.get("Units") == "inch" else "mm"
 
 
 def _f(units):
@@ -62,10 +71,76 @@ def cutoff_room(job):
         return 0.0
 
 
+def bar_axis(job):
+    """Index (0 X, 1 Y, 2 Z) of the axis a bar stock runs along, or None (plate, block, the part itself)."""
+    st = job.Stock
+    try:
+        if st is None or STK.is_rework(st) or not st.StockType.startswith("Standard") or \
+                st.Profile == "Plate / sheet":
+            return None
+        mb = part_shape(job.Model).BoundBox
+        return CAT.choose_axes(st.Profile, (mb.XLength, mb.YLength, mb.ZLength), st.BarAxis)[0]
+    except Exception:
+        return None
+
+
+def length_ends(job):
+    """(axis index, extra at the low end, extra at the high end) when the part is cut to length from a bar and
+    there's something to scribe at either end - the length jig does both ends. None otherwise."""
+    a = bar_axis(job)
+    if a is None:
+        return None
+    try:
+        sb, mb = job.Stock.Shape.BoundBox, part_shape(job.Model).BoundBox
+    except Exception:
+        return None
+    lo = (mb.XMin - sb.XMin, mb.YMin - sb.YMin, mb.ZMin - sb.ZMin)[a]
+    hi = (sb.XMax - mb.XMax, sb.YMax - mb.YMax, sb.ZMax - mb.ZMax)[a]
+    if max(lo, hi) < JCO.MIN_SCRIBE:
+        return None
+    return a, lo, hi
+
+
+def rip_cuts(job):
+    """Cuts that run down the whole length of the bar (rip cuts): [(side, mm)]. Slow and hard to keep straight
+    with a hacksaw - better avoided by drawing the part to the bar's size."""
+    a = bar_axis(job)
+    if a is None:
+        return []
+    return [(side, x) for side, x, _ in size_sides(job) if SIDE_AXIS[side] != a]
+
+
+def rip_advice(job, units="mm"):
+    """Plain words: what the rip cuts are and how to design them away (None when there are none)."""
+    rips = rip_cuts(job)
+    if not rips:
+        return None
+    f = _f(units)
+    st = job.Stock
+    mb = part_shape(job.Model).BoundBox
+    sb = st.Shape.BoundBox
+    a = bar_axis(job)
+    dims = []
+    for i in range(3):
+        if i == a:
+            continue
+        pm = (mb.XLength, mb.YLength, mb.ZLength)[i]
+        sm = (sb.XLength, sb.YLength, sb.ZLength)[i]
+        if sm - pm >= SIZE_MIN:
+            dims.append((pm, sm, "XYZ"[i]))
+    what = "; ".join("%s off the %s" % (f(x), side.split(" ")[1].strip("()").lower()) for side, x in rips)
+    fix = " and ".join("%s along %s (not %s)" % (f(sm), c, f(pm)) for pm, sm, c in dims)
+    return ("Cuts down the length of the bar (%s): long cuts with a hacksaw are slow and hard to keep straight. If "
+            "the design allows, make the part %s - the bar's own mill-finished faces then are the part's faces: no "
+            "long cuts, and they're straighter than any hand cut. Otherwise saw well outside the line and file to it."
+            % (what, fix or "the bar's size"))
+
+
 SAW_MIN = 3.0          # thinner than this, file it off instead of sawing
 SIZE_MIN = 0.3         # less than this, leave it (a lick with a file while deburring)
 SIDES = (("+X (Right)", 0, +1), ("-X (Left)", 0, -1), ("+Y (Back)", 1, +1), ("-Y (Front)", 1, -1),
          ("+Z (Top)", 2, +1), ("-Z (Bottom)", 2, -1))
+SIDE_AXIS = {side: ax for side, ax, _ in SIDES}
 
 
 def size_sides(job):
@@ -108,12 +183,16 @@ def size_sides(job):
     return out
 
 
+def _hole(holes, key):
+    return next(h for h in holes if h.key == key)
+
+
 def hole_side(h):
     ent = h.best_entry(App.Vector(0, 0, 1))
     return _side(ent[1]) if ent else None
 
 
-def tap_ream(holes, lib=None):
+def tap_ream(holes, lib=None, units=None):
     """Holes that look threaded or reamed: [(key, kind, tool, side, [hole keys], text, ticked)].
     Threads are ticked when the hole is modelled at a common thread's tap drill (or as a modelled thread);
     holes only near a thread's outside size, and reamer sizes, are offered unticked - only you know."""
@@ -121,9 +200,11 @@ def tap_ream(holes, lib=None):
     groups = {}
     for h in holes:
         side = hole_side(h)
-        if side is None:
-            continue
-        hit = TL.likely_thread(lib, h.diameter)
+        if side is None or h.cbore_info or h.csinks:
+            continue                                   # a counterbored / countersunk hole is for a screw's head
+        if h.flat_bottom and TL.match_diameter(lib, "End mill", h.diameter, tol=0.05) is not None:
+            continue                                   # a flat-bottom hole an end mill makes
+        hit = TL.likely_thread(lib, h.diameter, units)
         if hit is not None and not hit[1] and not TL.is_common_thread(hit[0]):
             hit = None                                 # don't guess at rarely used threads
         if hit is not None:
@@ -210,6 +291,21 @@ def advise(job):
         out.append("Pocket(s) from %s: floor %s - Dremel pocket (carbide cutter in steel); Chain drill first if it's "
                    "deeper than the bit reaches." %
                    (SIDE.get(d, d), ", ".join("%s (%s deep)" % (ft["floor"], f(ft["depth"])) for ft in fs)))
+    if not rd and not rework:
+        le = length_ends(job)
+        if le is not None:
+            out.insert(0, "Cut to length first: the length jig scribes both ends from one setting (saw outside the "
+                          "lines, file to them). Every later jig stops on a finished end, so the holes are measured "
+                          "from the part, not from a rough saw cut.")
+        try:
+            ra = rip_advice(job, getattr(job, "SheetUnits", "mm"))
+        except Exception:
+            ra = None
+        if ra:
+            out.insert(1 if le is not None else 0, ra)
+    if any(h.flat_bottom for h in [h for hs in pl["holes"].values() for h in hs]):
+        out.append("Flat-bottom hole(s): Mill (bushing) - drill out, then plunge an end mill whose shank runs in a "
+                   "steel bushing; a printed spacer sets the depth.")
     if not out:
         out.append("A plain part: pick the stock size; file / sand it to size.")
     if rd:
@@ -230,9 +326,19 @@ def groups(job):
     word = lambda side: side.split(" ")[1].strip("()").lower()
     sawn = [x for x in sizes if x[1] >= SAW_MIN]
     filed = [x for x in sizes if x[1] < SAW_MIN]
+    le = None if rd0 or rework else length_ends(job)
+    if le is not None:
+        ax, lo, hi = le
+        ends = [("%s off the %s" % (f(x), nm)) for x, nm in ((lo, "-" + "XYZ"[ax] + " end"), (hi, "+" + "XYZ"[ax] +
+                                                                                          " end")) if x >= 0.05]
+        out.append(("cutoff", "Cut to length first - a length jig scribes both ends from one setting, you saw "
+                    "outside the lines and file to them: %s" % "; ".join(ends), True))
+    rips = {s_ for s_, _ in rip_cuts(job)} if le is not None else set()
     if sawn:
-        out.append(("size", "Saw the stock to size: %s (then file to the line)" % "; ".join(
-            "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn), True))
+        out.append(("size", "Saw the stock to size: %s (then file to the line)%s" % ("; ".join(
+            "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn),
+            " - cuts down the bar's length: see the advice about avoiding them" if rips & {x[0] for x in sawn}
+            else ""), True))
     if filed:
         out.append(("size-file", "File the stock to size with filing guides: %s (untick to file to a scribed line "
                     "by hand instead - saves filament)" % "; ".join(
@@ -256,16 +362,39 @@ def groups(job):
         out.append(("shaping", "Cut " + "; ".join(bits), True))
     if rd:
         if _round_extra(job, rd) > 2.5:
-            out.append(("cutoff", "Saw the part off the bar (cut-off sleeve)", True))
+            out.append(("cutoff", "Cut the part to length (length jig: scribe both ends, saw, file to the lines)",
+                        True))
         if pl["flats"]:
             out.append(("flats", "Saw and file the %d flat(s)" % len(pl["flats"]), True))
     ol = pl.get("outline")
     if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
         out.append(("outline", "Cut the outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""), True))
-    if not rd and not rework and cutoff_room(job) >= 3.0:
-        out.append(("cutoff", "Saw the part off the bar last (cut-off sleeve)", True))
-    for key, kind, t, side, keys, text, sure in tap_ream(allh):
+    for key, kind, t, side, keys, text, sure in tap_ream(allh, units=_units(job)):
         out.append((key, text, sure))
+    for key, t, side, keys, text, sure in mill_holes(allh):
+        out.append((key, text, sure))
+    return out
+
+
+def mill_holes(holes, lib=None):
+    """Flat-bottom blind holes an end mill makes: [(key, tool, side, [hole keys], text, ticked)]. Ticked when you
+    have an end mill of that size; otherwise offered so you know what to buy."""
+    lib = lib if lib is not None else TL.load()
+    groups = {}
+    for h in holes:
+        if not h.flat_bottom:
+            continue
+        side = hole_side(h)
+        t = TL.match_diameter(lib, "End mill", h.diameter, tol=0.05)
+        if side is None or t is None:
+            continue
+        groups.setdefault((t["name"], side), [t, []])[1].append(h)
+    out = []
+    for (name, side), (t, hs) in sorted(groups.items()):
+        text = ("Flat-bottom hole(s) %s from %s: drill out, then plunge the %s in a steel bushing (the floor comes "
+                "out flat; buy the bushing listed on the sheet)" % (", ".join(sorted({"Ø%.2f" % h.diameter
+                                                                                       for h in hs})), side, name))
+        out.append(("mill:%s:%s" % (name, side), t, side, [h.key for h in hs], text, True))
     return out
 
 
@@ -274,9 +403,9 @@ def _size_plan(job, rework):
     if rework:
         return []
     sides = size_sides(job)
-    if cutoff_room(job) >= SAW_MIN:
-        far = max(sides, key=lambda x: x[1]) if sides else None
-        sides = [x for x in sides if x is not far]
+    le = length_ends(job)
+    if le is not None:                 # both bar ends: the length jig
+        sides = [x for x in sides if SIDE_AXIS[x[0]] != le[0]]
     return sides
 
 
@@ -319,6 +448,11 @@ def add_suggested(job, only=None):
     saw = TL.find(lib, TL.HACKSAW)
     rd = pl["round"]
     made = []
+    if not rd and not rework and want("cutoff") and OPS.Cutoff not in mine and length_ends(job) is not None:
+        # cut to length first: both ends get finished from one jig, and every later jig stops on a finished end
+        made.append(program.add(job, OPS.Cutoff, tool=saw, auto=True))
+        made[-1].Proxy.fix_direction(made[-1])
+        made[-1].AutoCreated = False
     if not rd and (want("size") or want("size-file")):
         # square the bar to the part's size first: every jig then fits the finished outline
         for side, extra, face in _size_plan(job, rework):
@@ -352,13 +486,29 @@ def add_suggested(job, only=None):
                 made.append(program.add(job, OPS.FileGuide, d, faces=[fl["face"]], auto=True))
     allh = [h for hs in pl["holes"].values() for h in hs]
     if want("holes"):
-        for cls, has in ((OPS.Countersink, any(h.csinks for h in allh)),
-                         (OPS.Counterbore, any(h.cbore_info for h in allh))):
-            if has and cls not in mine:
-                dirs = [o.Direction for o in program.operations(job) if isinstance(o.Proxy, OPS.Drill)]
-                made.append(program.add(job, cls, dirs[0] if dirs else "+Z (Top)", auto=True))
+        dirs = [o.Direction for o in program.operations(job) if isinstance(o.Proxy, OPS.Drill)]
+        side0 = dirs[0] if dirs else "+Z (Top)"
+        if any(h.csinks for h in allh) and OPS.Countersink not in mine:
+            made.append(program.add(job, OPS.Countersink, side0, auto=True))
+        if OPS.Counterbore not in mine:
+            # one operation per counterbore size: a piloted counterbore if you have one, else an end mill in a
+            # steel bushing (Mill)
+            sizes = sorted({round(max(h.cbore_info, key=lambda c: c[0])[0], 2) for h in allh if h.cbore_info})
+            for dcb in sizes:
+                cb = TL.match_diameter(lib, "Counterbore", dcb, tol=0.3)
+                em = TL.match_diameter(lib, "End mill", dcb, tol=0.05)
+                keys = [h.key for h in allh if h.cbore_info and
+                        abs(max(h.cbore_info, key=lambda c: c[0])[0] - dcb) < 0.01]
+                if cb is not None or em is None:
+                    made.append(program.add(job, OPS.Counterbore, hole_side(_hole(allh, keys[0])) or side0,
+                                            tool=cb, holes=keys, auto=True))
+                else:
+                    o = program.add(job, OPS.MillBushing, hole_side(_hole(allh, keys[0])) or side0, tool=em,
+                                    holes=keys, auto=True)
+                    o.Label = o.Label.replace("Mill (bushing)", "Counterbore (end mill)")
+                    made.append(o)
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
-    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib) if want(x[0])]:
+    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job)) if want(x[0])]:
         made.append(program.add(job, OPS.Tap if kind == "tap" else OPS.Ream, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
             left = [k for k in d.Holes if k not in keys]
@@ -381,8 +531,8 @@ def add_suggested(job, only=None):
                 made.append(program.add(job, cls, side, auto=True))
         if (windows or differs) and OPS.FileGuide not in mine:
             made.append(program.add(job, OPS.FileGuide, side, auto=True))
-    if not rd and not rework and OPS.Cutoff not in mine and want("cutoff") and cutoff_room(job) >= 3.0:
-        made.append(program.add(job, OPS.Cutoff, tool=saw, auto=True))
+    for key, t, side, keys, text, _sure in [x for x in mill_holes(allh, lib) if want(x[0])]:
+        made.append(program.add(job, OPS.MillBushing, side, tool=t, holes=keys, auto=True))
     if not rd:
         shop_order(job, plate=bool(pl.get("plate")))
     program.renumber(job)
@@ -392,19 +542,23 @@ def add_suggested(job, only=None):
 
 def shop_order(job, plate=False):
     """Suggested operations of a block / bar part run in shop order, also when their groups were added one at a
-    time: shape the steps / pockets, then drill / tap / ream (the drill jig sits on the finished faces), then the
-    rest, and the cut-off last (every other jig holds the long bar). Only suggested operations move."""
+    time: cut to length, cut to size, shape the steps / pockets, then drill / tap / ream (the drill jig sits on the
+    finished faces), mill, then the rest. Only suggested operations move."""
     shaping = (OPS.SawCut, OPS.DremelPocket) + (() if plate else (OPS.ChainDrill,))
     holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore)
 
     def rank(o):
+        if isinstance(o.Proxy, OPS.Cutoff):
+            return -1                   # cut to length: every later jig stops on a finished end
         if "to size" in o.Label:
             return 0
         if isinstance(o.Proxy, shaping):
             return 1
         if isinstance(o.Proxy, holes):
             return 2
-        return 9 if isinstance(o.Proxy, OPS.Cutoff) else 5
+        if isinstance(o.Proxy, OPS.MillBushing):
+            return 3
+        return 5
     ops = program.operations(job)
     autos = [o for o in ops if o.AutoCreated]
     want = sorted(autos, key=lambda o: (rank(o), autos.index(o)))

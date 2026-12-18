@@ -23,11 +23,12 @@ programmed and no jigs are made. (<b>Auto-program</b> adds a Drill operation for
 <li><b>Choose stock</b>: catalog bar, plate or tube; a custom shape; the part you are modifying (tick the holes
 it already has); or an oversize block.</li>
 <li><b>Add operations</b> - press <b>Add suggested operations</b> to have Jig Maker read the part and add what it
-needs (tick the groups you want; faces already picked), or add them yourself from the <i>Drill press</i> and
-<i>Hand tool</i> toolbars:
+needs, in shop order: cut to length, cut to size, drill and tap, mill (tick the groups you want; faces already
+picked), or add them yourself - <b>Cut</b>, <b>Drill</b>, <b>Tap</b> on the toolbar, the rest under <b>More
+operations...</b>:
   <ul>
-  <li>Drill, Chain drill, Tap, Ream, Countersink, Counterbore, Punch template</li>
-  <li>Cut-off, Dremel profile, Dremel pocket,
+  <li>Drill, Tap, Mill (end mill in a steel bushing), Chain drill, Ream, Countersink, Counterbore, Punch template</li>
+  <li>Cut to length (length jig: scribe, saw, file to the line), Dremel profile, Dremel pocket,
   Straightedge cut (grinder / jigsaw), Filing guide (an outline, or a flat's floor), Sander radius, Saw cut</li>
   <li><b>Cutting from a bigger sheet?</b> Add a <b>Blank template</b>: it hooks on a square factory corner of the
   sheet and sets the straightedge (or the scribe lines) for the blank. It always goes first.</li>

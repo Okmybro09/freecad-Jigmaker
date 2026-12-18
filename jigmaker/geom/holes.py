@@ -24,6 +24,7 @@ class Hole(object):
         self.cbore_info = []      # (diameter, t0, t1) of each counterbore step
         self.csinks = []          # (max diameter, included angle, t0, t1)
         self.open_side = False    # a U-slot / keyhole end: the drill breaks out of a side face
+        self.point_bottom = False  # a blind hole modelled with a drill-point cone at the bottom
 
     @property
     def diameter(self):
@@ -36,6 +37,12 @@ class Hole(object):
     @property
     def through(self):
         return self.open_lo and self.open_hi
+
+    @property
+    def flat_bottom(self):
+        """A blind hole with a flat floor (an end mill makes it; a drill leaves a cone)."""
+        return (self.open_lo or self.open_hi) and not self.through and not self.point_bottom and \
+            not self.open_side
 
     def point(self, t):
         return self.center + self.axis * t
@@ -275,6 +282,8 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             if coaxial(c, a, cn["apex"], cn["a"]) and cn["rmax"] > g["r"] + 1e-3:
                 tx = [(q - c).dot(a) for q in cn["pts"]]
                 h.csinks.append((2 * cn["rmax"], cn["angle"], min(tx), max(tx)))
+            elif coaxial(c, a, cn["apex"], cn["a"]) and cn["rmax"] > 0.5 * g["r"]:
+                h.point_bottom = True
         if not (min_d - 1e-6 <= h.diameter <= max_d + 1e-6):
             continue
         h.open_lo = _is_open(shape, h, h.t0, -1)

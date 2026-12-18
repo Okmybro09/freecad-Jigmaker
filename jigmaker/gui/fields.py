@@ -9,7 +9,7 @@ LABELS = {
     # operations
     "Direction": "Work from", "ChainDiameter": "Chain drill", "ChainWeb": "Web between holes",
     "FinishAllowance": "Leave outside the line", "ClearPockets": "Rough out blind pockets too",
-    "RailDiameter": "Guide rail / pin", "DrillFirst": "Drill the tap holes too",
+    "RailDiameter": "Guide rail / pin", "DrillFirst": "Drill the holes first", "Counterbores": "Mill counterbores too",
     "CsinkDiameter": "Diameter at the surface", "CsinkAngle": "Countersink angle",
     "CboreDiameter": "Counterbore diameter", "CboreDepth": "Counterbore depth",
     "MaxAngle": "Steepest wall", "EndAllowance": "Leave at the ends",
@@ -21,7 +21,8 @@ LABELS = {
     "DatumNotch": "Datum corner notch",
     # jig: guides
     "GuideStyle": "Guide style", "GuideLength": "Guide length", "BossWall": "Boss wall",
-    "MinStickout": "Min. drill stick-out", "BushingOD": "Metal bushing OD", "ExitHoles": "Chip exit holes",
+    "MinStickout": "Min. drill stick-out", "BushingOD": "One bushing OD for all",
+    "Bushings": "Guide the drills with", "BushingLength": "Steel bushing length", "ExitHoles": "Chip exit holes",
     "AutoSplit": "Split close holes over jigs A / B", "BushingPressFit": "Bushing press fit",
     "MinGuideWall": "Warn below this wall", "ClampSlot": "Clamp tab slot", "ExplodeDistance": "Show halves apart by",
     # jig: pegs
@@ -47,7 +48,7 @@ LABELS = {
 
 UNITS = {"App::PropertyLength": " mm", "App::PropertyDistance": " mm", "App::PropertyAngle": "°"}
 _ZERO = re.compile(r"\(0\s*=\s*([A-Za-z][^:,)]*)")
-ZERO_TEXT = {"BushingOD": "None (printed hole)", "CsinkDiameter": "From the model", "PinDiameter": "None",
+ZERO_TEXT = {"BushingOD": "Catalogue size per drill", "CsinkDiameter": "From the model", "PinDiameter": "None",
              "CoverDepth": "Auto (60%)", "CustomLength": "Part length", "Length": "Part length"}
 
 
