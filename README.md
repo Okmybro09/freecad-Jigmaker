@@ -12,6 +12,17 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.4.2
+
+* **Fixed: jigs shown beside the bar and turned.** Jigs built in a turned working position (filing guides, side
+  drill guides, sleeves) were moved back into place with the shape's own placement - and FreeCAD throws that
+  away when a shape is set during a recompute, so they appeared rotated and off to the side of the bar (and the
+  STLs / checks were right, but what you saw wasn't). Every shape is now handed to FreeCAD with its position in
+  the geometry. The test stand-in now follows FreeCAD's rule, so the "jig clear of the stock" checks catch this.
+* **Cut-to-size steps say what each cut is measured from.** Each to-size jig fits the bar as the one before
+  leaves it; the setup sheet now says how much it takes off and what the bar sits on - the factory edge or the
+  end you just finished (that cut sets the size exactly), or the rough end (that cut only squares it).
+
 ## What's new in 1.4.1
 
 * **Every program starts by cutting the stock to size,** then drills, then taps. A new job now starts from the

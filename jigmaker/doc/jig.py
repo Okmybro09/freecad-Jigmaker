@@ -164,7 +164,7 @@ class Jig(P.Proxy):
             notes.insert(0, "%d jigs in this set (%s): drill every hole marked A with jig A, then swap to B%s"
                          % (len(passes), ", ".join(passes), ", then C..." if len(passes) > 2 else ""))
         obj.Notes = notes
-        obj.Shape = shape
+        P.set_shape(obj, shape)
 
     def build_template(self, obj):
         op = obj.Operations[0]
@@ -193,7 +193,7 @@ class Jig(P.Proxy):
         vol = shape.Volume if res.ok else 0.0
         obj.PrintMass = round(vol / 1000.0 * settings.number("PrintDensity", 1.24), 1)
         obj.Summary = "%s, %d piece(s), ~%.0f g filament" % (op.Label, len(shape.Solids) if vol else 0, obj.PrintMass)
-        obj.Shape = shape
+        P.set_shape(obj, shape)
 
 
 # ====================================================================== what a jig is built from

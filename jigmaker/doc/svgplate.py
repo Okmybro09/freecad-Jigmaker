@@ -29,7 +29,7 @@ class SvgPlate(P.Proxy):
         if res["outline"] is None:
             log.warn("SVG plate: %s" % obj.Summary)
             return
-        obj.Shape = plate_shape(res, P.num(obj.Thickness))
+        P.set_shape(obj, plate_shape(res, P.num(obj.Thickness)))
 
 
 def _poly_face(pts):

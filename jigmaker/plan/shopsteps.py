@@ -75,6 +75,51 @@ def _fit(jig, blank):
     return fit
 
 
+SIDE_TEXT = {"+X": "right side", "-X": "left side", "+Y": "back", "-Y": "front", "+Z": "top end", "-Z": "bottom end"}
+OPPOSITE = {"+X": "-X", "-X": "+X", "+Y": "-Y", "-Y": "+Y", "+Z": "-Z", "-Z": "+Z"}
+
+
+def _datum_sides(job):
+    """Sides where the bar's own (factory) face is already the part's face - finished, never cut."""
+    out = set()
+    try:
+        sb, mb = job.Stock.Shape.BoundBox, part_shape(job.Model).BoundBox
+        for ax in "XYZ":
+            if abs(getattr(sb, ax + "Min") - getattr(mb, ax + "Min")) < 0.05:
+                out.add("-" + ax)
+            if abs(getattr(sb, ax + "Max") - getattr(mb, ax + "Max")) < 0.05:
+                out.add("+" + ax)
+    except Exception:
+        pass
+    return out
+
+
+def _to_size_note(op, n, finished, datum, units):
+    """What the bar sits on in a cut-to-size jig - and so what the size is measured from."""
+    side = op.Direction.split(" ")[0]
+    opp = OPPOSITE.get(side, "")
+    rem = op.Shape
+    try:
+        ax = "XYZ".index(side[1])
+        bb = rem.BoundBox
+        mm = (bb.XLength, bb.YLength, bb.ZLength)[ax]
+        amount = ('%.3f"' % (mm / IN)) if units == "inch" else "%.2f mm" % mm
+    except Exception:
+        amount = ""
+    head = "This takes %s off the %s." % (amount, SIDE_TEXT.get(side, side)) if amount else ""
+    if opp in finished:
+        ref = ("The bar sits on the %s you finished with J%d, so this sets that size exactly - seat it firmly."
+               % (SIDE_TEXT.get(opp, opp), finished[opp]))
+    elif opp in datum:
+        ref = ("The bar sits against its factory %s (a finished face), so this sets that size exactly."
+               % SIDE_TEXT.get(opp, opp))
+    else:
+        ref = ("The bar sits on its rough %s here, so this cut just squares the %s; the jig for the %s sets the "
+               "size from it." % (SIDE_TEXT.get(opp, opp), SIDE_TEXT.get(side, side), SIDE_TEXT.get(opp, opp)))
+    finished[side] = n
+    return "%s %s Do the cut-to-size jigs in order - each one fits the bar as the one before leaves it." % (head, ref)
+
+
 def steps(job):
     out = []
     st = job.Stock
@@ -104,6 +149,8 @@ def steps(job):
                        "don't file them. It matches the notched corner of each drill jig." % STK.datum_corner(st).lower())
         else:
             out.append("Mark the datum corner on the %s (it matches the notched corner of each drill jig)." % blank)
+    finished = {}                      # side ('+X'...) -> jig number that filed / sawed it to size
+    datum = _datum_sides(job)
     for i, j in enumerate(jigs):
         fam = j.Family or "drill"
         lines = [l.split() for l in j.Program if l.startswith("N")]
@@ -122,7 +169,10 @@ def steps(job):
         line = JIG_STEP.get(fam, "%(j)s: see its section below.") % dict(
             j="J%d %s" % (i + 1, OPS.FAMILY_NAMES.get(fam, fam).lower()), what=what, start=start,
             fit=_fit(j, blank) if OPS.is_guide_family(fam) else "")
-        if fam in LEAVES_ALLOWANCE:
+        to_size = [o for o in j.Operations if "to size" in o.Label]
+        if to_size:
+            line += " " + _to_size_note(to_size[0], i + 1, finished, datum, units)
+        if fam in LEAVES_ALLOWANCE and not to_size:
             later = jigs[i + 1:]
             if later and later[0].Family in ("file", "dremel-profile", "sander"):
                 line += " Leave the edges a little outside the line - the next jig takes them to size."

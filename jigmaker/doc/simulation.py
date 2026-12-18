@@ -26,7 +26,7 @@ class Simulation(P.Proxy):
         obj.DrilledHoles = res["steps"]
         obj.MissingHoles = res["missing"]
         obj.Showing = res["showing"]
-        obj.Shape = res["shape"]
+        P.set_shape(obj, res["shape"])
 
 
 def simulate(job, upto=0):

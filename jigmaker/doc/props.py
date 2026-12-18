@@ -1,5 +1,6 @@
 """Shared plumbing for Jig Maker's document objects: declaring properties, links to the part, proxies."""
 import FreeCAD as App
+import Part
 
 from .. import errors as ERR
 from .. import log
@@ -73,6 +74,27 @@ def part_root(obj):
             return cur
         cur = body
     return cur
+
+
+def placed(shape):
+    """A shape whose position is in its geometry, not in its own Placement. FreeCAD throws away the shape's
+    Placement when a shape is set during a recompute (the object's Placement wins), so a jig built in a turned
+    working frame and moved back by its Placement would be shown turned and beside the bar. Wrapping it in a
+    compound keeps the move inside, where FreeCAD leaves it alone."""
+    try:
+        if shape is None or shape.isNull():
+            return shape
+        pl = shape.Placement
+        if pl.Base.Length < 1e-9 and abs(pl.Rotation.Angle) < 1e-12:
+            return shape
+        return Part.makeCompound([shape])
+    except Exception:
+        return shape
+
+
+def set_shape(obj, shape):
+    """obj.Shape = shape, exactly where the shape is (see placed) - the only way Jig Maker sets a shape."""
+    obj.Shape = placed(shape)
 
 
 def part_shape(model):

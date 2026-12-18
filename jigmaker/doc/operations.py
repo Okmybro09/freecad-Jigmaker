@@ -320,7 +320,7 @@ class Operation(P.Proxy):
         n = len(keys)
         obj.Summary = "%s%s%s" % (self.KIND, (" - " + t["name"]) if t else "", (", %d hole(s)" % n) if n else "")
         try:
-            obj.Shape = self.removed(v)
+            P.set_shape(obj, self.removed(v))
         except Exception as ex:
             obj.Warnings = list(obj.Warnings) + ["Preview failed: %s" % ex]
 

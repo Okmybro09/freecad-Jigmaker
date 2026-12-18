@@ -85,7 +85,7 @@ class Stock(P.Proxy):
             if out:
                 obj.FitWarning = (obj.FitWarning + " The part sticks out of the stock (%.0f mm3) - check the stock "
                                   "size, BarAxis, Turn and Alignment." % out).strip()
-        obj.Shape = sh
+        P.set_shape(obj, sh)
 
 
 def shape_for(obj):

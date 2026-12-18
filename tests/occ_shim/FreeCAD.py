@@ -251,9 +251,11 @@ class DocumentObject(object):
         d["Proxy"] = None
         d["ViewObject"] = None
         d["_touched"] = True
+        d["_recomputing"] = False
         if typ.startswith("Part::"):
             import Part
             d["Shape"] = Part.Shape()
+            d["Placement"] = Placement()
         if "Group" in typ:
             d["Group"] = []
 
@@ -290,6 +292,14 @@ class DocumentObject(object):
             v = Vector(v)
         elif t in _LISTS:
             v = list(v)
+        if k == "Shape" and self.TypeId.startswith("Part::") and v is not None and not v.isNull():
+            # like FreeCAD's Part::Feature: a shape set during a recompute takes the OBJECT's placement (its
+            # own is thrown away); set from outside, the object takes the shape's placement
+            if self.__dict__.get("_recomputing"):
+                v = v.copy()
+                v.Placement = self.__dict__["Placement"]
+            else:
+                self.__dict__["Placement"] = v.Placement
         self.__dict__[k] = v
         if k not in ("Label", "Shape", "Proxy", "ViewObject"):
             self.__dict__["_touched"] = True
@@ -330,7 +340,11 @@ class DocumentObject(object):
 
     def recompute(self):
         if self.Proxy is not None and hasattr(self.Proxy, "execute"):
-            self.Proxy.execute(self)
+            self.__dict__["_recomputing"] = True
+            try:
+                self.Proxy.execute(self)
+            finally:
+                self.__dict__["_recomputing"] = False
         self.__dict__["_touched"] = False
         return True
 
@@ -404,7 +418,11 @@ class Document(object):
             visit(o, set())
         for o in order:
             if o.Proxy is not None and hasattr(o.Proxy, "execute"):
-                o.Proxy.execute(o)
+                o.__dict__["_recomputing"] = True
+                try:
+                    o.Proxy.execute(o)
+                finally:
+                    o.__dict__["_recomputing"] = False
         return len(order)
 
     def openTransaction(self, *a):
