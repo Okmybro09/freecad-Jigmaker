@@ -384,9 +384,9 @@ def test_motor_mount_cut_to_length_drill_tap_mill():
     advisor.add_suggested(j)
     doc.recompute()
     ops = jm.operations(j)
-    assert [o.Label for o in ops] == ["01 Cut to length", "02 Drill", "03 Counterbore", "04 Tap", "05 Mill (bushing)"]
+    assert [o.Label for o in ops] == ["01 Cut to length", "02 Drill", "03 Tap", "04 Counterbore", "05 Mill (bushing)"]
     assert "4 hole(s)" in ops[1].Summary                                  # tap / mill holes are drilled by them
-    assert [l.split()[0] for l in ops[3].Program] == ["DRILL", "TAP"] * 2
+    assert [l.split()[0] for l in ops[2].Program] == ["DRILL", "TAP"] * 2
     assert [l.split()[0] for l in ops[4].Program][:2] == ["DRILL", "MILL"]
     jigs = jm.generate(j)
     doc.recompute()

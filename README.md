@@ -12,6 +12,38 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.6: jigs that can't shift
+
+Built and checked against one part that needs all 16 operations (*Samples → every operation*: a 200 x 60 x 12 mm
+arm from 12 x 60 flat bar - length jig, drilled / reamed / tapped / countersunk / counterbored / milled holes,
+punched edge holes, a sawn step, a routed pocket, grinder-cut chamfers, a chain-drilled and filed window, a routed
+outline and a sanded round end). The program runs it to the finished part with nothing cut into the part and
+nothing left but filing allowance.
+
+* **Datums that survive.** The shop order is now: cut to length (the ends and the bar's factory faces become the
+  datums) → every hole, drilled from those datums while the whole bar is still there to sit the jig on → ream
+  (reamed holes are the best locating pins) → tap → countersinks, counterbores and milled holes → shaping. Every
+  shaping template **pins into those holes** instead of sitting against an edge it is about to cut, so it can't
+  shift as the cut goes round.
+* **Pins sized for the hole as it is at that step.** A jig used before a hole is reamed used to get a pin the
+  finished size - too big for the undersize pilot. Pins now match the hole's size at that point, skip tapped
+  holes, and prefer reamed holes. **Loose pins** (a drill shank or dowel through the jig) are the default: they
+  locate to a few hundredths and reach holes on a lower floor (a template on the top face pinned into a hole in a
+  step). Printed pegs are still a choice.
+* **Check job catches jigs that will shift:** a template that sits on only one pin (it can turn round it,
+  `JM-W410`) and a template that sits on metal its own cut removes (`JM-W411`).
+* **Push before you clamp.** Every jig on the sheet now says what it locates on, which way to push the part (into
+  the notched corner / against the end stop, so the clearance is all on the far side), how to hold it, and the
+  accuracy to expect.
+* **Hollow thick plates.** Thick-plate drill jigs (and the taller plates steel bushings need) are hollowed from
+  underneath - ribs, a rim and a pad round every guide and pin - 35-50 % less plastic, and they still print flat
+  on their top face with no supports.
+* Fixed: drilling a flat-bottom hole no longer sends the drill point through its floor; a hole the Mill operation
+  makes is left out of the Drill operation; the straightedge template no longer leaves loose strips along edges
+  that aren't cut; thick profiles get a top-bearing pattern bit (a trim router) instead of a Dremel bit that can't
+  reach; a blank template on bar stock is flagged as redundant (`JM-W325`); the slot ends of a window are no
+  longer offered as threads, and a hole that is exactly a reamer size is offered as a dowel hole, not a thread.
+
 ## What's new in 1.5: how a job goes, rethought
 
 Every job now runs the way you'd do it in a home shop, in stages - **buy, print, cut to length, cut to size,
@@ -394,6 +426,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W322` | No drill in your set is close enough - the hole comes out oversize | Fine for clearance holes. If the fit matters, buy the size the message names and add it in Settings. |
 | `JM-W323` | A big end mill for a drill press | Drill the hole out first (DrillFirst), take it slowly - or use a smaller end mill. |
 | `JM-W324` | Cuts down the length of the bar (rip cuts) | If the design allows, make the part the bar's size so the bar's own faces are the part's faces. Otherwise saw well outside the line and file to it. |
+| `JM-W325` | A blank template on bar stock | The length jig already sets the length; this template only marks where to saw the blank off a long bar - a tape measure does that too. Delete it to save the filament, or keep it as a saw guide. |
 | `JM-W401` | A hole is outside the jig | Raise CoverDepth, change JigStyle, or drill it from another side. |
 | `JM-W402` | Guide holes too close together | Leave AutoSplit on (the holes go on jigs A / B), use BushingOD, or split the holes over two operations. |
 | `JM-W403` | A tile joint crosses a guide hole | Change the bed size, or move / split the jig differently. |
@@ -403,6 +436,8 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W407` | A saw fence couldn't be made | Raise CoverDepth, or saw that cut with a straightedge instead. |
 | `JM-W408` | A sleeve used the stock shape | Usually fine. Check the sleeve slides onto your stock before drilling. |
 | `JM-W409` | A clamp tab was skipped | Clamp the jig directly instead. |
+| `JM-W410` | A template sits on only one pin - it can turn | Drill or ream a second hole before this step, far from the first (a dowel hole is ideal), or set the jig's pegs to Manual and pick two. |
+| `JM-W411` | A template sits on metal its own cut removes - it will shift | Drill or ream two holes earlier in the program so the template pins into them, or reorder the cuts so its seat goes last. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -417,7 +452,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 
 * `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
   library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 36 complete workflows on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 37 complete workflows on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

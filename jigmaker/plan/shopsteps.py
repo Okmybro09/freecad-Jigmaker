@@ -80,7 +80,8 @@ def stock_text(job):
 def _fit(jig, blank):
     jt = jig.JigType or jig.JigStyle
     if jt == "Sleeve":
-        fit = "slide the jig onto the %s from the end (notch on your marked corner)" % blank
+        fit = ("slide the jig onto the %s from the end (notch on your marked corner), push the %s against the end "
+               "stop and the notched side so the clearance can't let it shift" % (blank, blank))
     elif jt == "Clamshell":
         fit = "close the two halves round the %s and %s" % (
             blank, "bolt them together, tightening evenly" if jig.ClampBolts != "None" else "clamp them together")
@@ -88,12 +89,13 @@ def _fit(jig, blank):
         fit = ("set the jig on the %s and push the %s hard into its corner - it locates on the two factory edges "
                "only (notch on your marked corner)" % (blank, blank))
     else:
-        fit = "press the jig down over the %s (notch on your marked corner)" % blank
+        fit = ("press the jig down over the %s (notch on your marked corner) and push the %s into that corner so "
+               "the clearance can't let it shift" % (blank, blank))
     pins = [p for p in jig.PegInfo if p.startswith(("printed peg", "loose pin"))]
     loose = sorted({p.split("push a ")[1].split(" drill")[0] for p in pins if "push a " in p})
     if loose:
-        fit += ", push %s drill shanks / dowels through it into the existing holes to lock it in place" % \
-            " / ".join(loose)
+        fit += (", push %s drill shanks / dowels through it into the holes drilled earlier - they set the position"
+                % " / ".join(loose))
     elif pins:
         fit += ", seat its printed pegs in the existing holes"
     return fit

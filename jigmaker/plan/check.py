@@ -5,6 +5,7 @@ import platform
 import sys
 
 import FreeCAD as App
+import Part
 
 from .. import errors as ERR
 from .. import log
@@ -142,9 +143,16 @@ def check_job(job):
         if OPS.is_guide_family(j.Family):
             out += _check_guides(j, guide_length)
         if j.PrintMass > 150 and j.GuideStyle.startswith("Thick") and OPS.is_guide_family(j.Family) and \
-                j.JigType == "Cap":
-            out.append(("ok", "Tip: %s is %.0f g. Set its Guide style to Bosses for a much lighter jig (a thin plate "
-                              "with a boss round each guide hole)." % (j.Label, j.PrintMass)))
+                j.JigType == "Cap" and not getattr(j, "Hollow", True):
+            out.append(("ok", "Tip: %s is %.0f g. Turn on Hollow (it hollows the plate from underneath, ribs and "
+                              "pads round the guides) for a much lighter jig that still prints flat."
+                        % (j.Label, j.PrintMass)))
+        try:
+            w = waste_contact(j)
+        except Exception:
+            w = None
+        if w:
+            out.append(("warn", w))
     if ops:
         try:
             out += [("warn", "Not programmed: " + x) for x in SIM.simulate(job)["missing"]]
@@ -182,6 +190,58 @@ def check_job(job):
     if not any(lvl == "error" for lvl, _ in out):
         out.append(("ok", "No errors found."))
     return ERR.tag_all([(lvl, localize(msg, job.SheetUnits)) for lvl, msg in out])
+
+
+SITS_ON_CUT = ("saw", "file", "dremel-profile", "dremel-pocket")    # templates that stay on while they cut
+
+
+def contact_report(jig_shape, stock, waste, clr, n=3):
+    """Where a jig touches the stock, and how much of that is on metal its own cut takes away:
+    (contact mm2, on-waste mm2). Sampled on the jig's faces that come within the clearance of the stock."""
+    tot = waste_a = 0.0
+    sbb = stock.BoundBox
+    m = clr + 0.5
+    for f in jig_shape.Faces:
+        if f.Area < 1.0:
+            continue
+        fb = f.BoundBox
+        if fb.XMin > sbb.XMax + m or fb.XMax < sbb.XMin - m or fb.YMin > sbb.YMax + m or fb.YMax < sbb.YMin - m \
+                or fb.ZMin > sbb.ZMax + m or fb.ZMax < sbb.ZMin - m:
+            continue
+        if f.distToShape(stock)[0] > clr + 0.3:
+            continue
+        u0, u1, v0, v1 = f.ParameterRange
+        pts = [f.valueAt(u0 + (u1 - u0) * (a + 0.5) / n, v0 + (v1 - v0) * (b + 0.5) / n)
+               for a in range(n) for b in range(n)]
+        pts = [q for q in pts if f.isInside(q, 1e-3, True)]
+        if not pts:
+            continue
+        w = f.Area / len(pts)
+        for q in pts:
+            d, pr, _ = stock.distToShape(Part.Vertex(q))
+            if d > clr + 0.3:
+                continue
+            tot += w
+            if waste is not None and waste.isInside(pr[0][0], 0.05, True):
+                waste_a += w
+    return tot, waste_a
+
+
+def waste_contact(j):
+    """A template that stays on while it cuts must not sit on metal its own cut removes - as the cut goes it
+    loses its seat and shifts. Words for Check job, or None."""
+    if j.Family not in SITS_ON_CUT or j.Shape.isNull():
+        return None
+    ws = [o.Shape for o in j.Operations if o.Active and not o.Shape.isNull() and o.Shape.Volume > 1e-6]
+    if not ws:
+        return None
+    waste = ws[0] if len(ws) == 1 else ws[0].fuse(ws[1:])
+    tot, wa = contact_report(j.Shape, JIG.jig_stock(j), waste, P.num(j.Clearance))
+    if tot > 1.0 and wa > 0.25 * tot and len(getattr(j, "PegInfo", []) or []) < 2:
+        return ("%s sits on metal its own cut removes (%.0f%% of where it touches the part) - it will shift as "
+                "the cut goes. Drill / ream two holes before this step so it pins into them, or cut in an order "
+                "that leaves its seat until last." % (j.Label, 100.0 * wa / tot))
+    return None
 
 
 def _check_guides(j, guide_length):

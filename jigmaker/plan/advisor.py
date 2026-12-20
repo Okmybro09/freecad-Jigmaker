@@ -200,24 +200,26 @@ def tap_ream(holes, lib=None, units=None):
     groups = {}
     for h in holes:
         side = hole_side(h)
-        if side is None or h.cbore_info or h.csinks:
-            continue                                   # a counterbored / countersunk hole is for a screw's head
+        if side is None or h.cbore_info or h.csinks or h.open_side:
+            continue                                   # a screw head's hole, or the round end of a slot / window
         if h.flat_bottom and TL.match_diameter(lib, "End mill", h.diameter, tol=0.05) is not None:
             continue                                   # a flat-bottom hole an end mill makes
         hit = TL.likely_thread(lib, h.diameter, units)
         if hit is not None and not hit[1] and not TL.is_common_thread(hit[0]):
             hit = None                                 # don't guess at rarely used threads
+        ream = TL.match_diameter(lib, "Reamer", h.diameter, tol=0.02)
+        if hit is not None and not hit[1] and ream is not None:
+            hit = None                                 # exactly a reamer size and only near a thread: a dowel hole
         if hit is not None:
             t, sure = hit
             kind = "tap"
         else:
-            t, sure, kind = TL.match_diameter(lib, "Reamer", h.diameter, tol=0.02), False, "ream"
+            t, sure, kind = ream, False, "ream"
         if t is not None:
-            g = groups.setdefault((kind, t["name"], side), [t, [], True])
+            g = groups.setdefault((kind, t["name"], side, sure), [t, [], sure])
             g[1].append(h)
-            g[2] = g[2] and sure
     out = []
-    for (kind, name, side), (t, hs, sure) in sorted(groups.items()):
+    for (kind, name, side, _s), (t, hs, sure) in sorted(groups.items(), key=lambda kv: kv[0][:3] + (not kv[0][3],)):
         dia = ", ".join(sorted({"Ø%.2f" % h.diameter for h in hs}))
         if kind == "tap" and sure:
             text = ("Thread %d hole(s) (%s) %s from %s: drill %.2f mm and tap in one setup, square and centred "
@@ -229,7 +231,10 @@ def tap_ream(holes, lib=None, units=None):
         else:
             text = ("Ream %d hole(s) (%s) from %s with the %s - tick only for an accurate fit (dowel pins, a "
                     "shaft): it drills undersize, then reams" % (len(hs), dia, side, name.replace("Reamer ", "")))
-        out.append(("%s:%s:%s" % (kind, name, side), kind, t, side, [h.key for h in hs], text, sure))
+        key = "%s:%s:%s" % (kind, name, side)
+        if any(o[0] == key for o in out):
+            key += ":maybe"
+        out.append((key, kind, t, side, [h.key for h in hs], text, sure))
     return out
 
 
@@ -465,7 +470,7 @@ def add_suggested(job, only=None):
         for o in made:
             o.AutoCreated = False                # kept by Auto-program below; marked again at the end
     if not rd and pl["features"] and want("shaping"):
-        # cut the steps / pockets first, while the bar is long and easy to hold: the drill jig then sits on them
+        # steps / pockets: shop_order puts them after the holes, so their templates can pin into the holes
         made += _add_features(job, pl["features"], mine, saw, lib)
         for o in made:
             o.AutoCreated = False
@@ -489,7 +494,7 @@ def add_suggested(job, only=None):
         dirs = [o.Direction for o in program.operations(job) if isinstance(o.Proxy, OPS.Drill)]
         side0 = dirs[0] if dirs else "+Z (Top)"
         if any(h.csinks for h in allh) and OPS.Countersink not in mine:
-            made.append(program.add(job, OPS.Countersink, side0, auto=True))
+            made.append(program.add(job, OPS.Countersink, side0, tool=_countersink(lib, allh), auto=True))
         if OPS.Counterbore not in mine:
             # one operation per counterbore size: a piloted counterbore if you have one, else an end mill in a
             # steel bushing (Mill)
@@ -528,11 +533,23 @@ def add_suggested(job, only=None):
         if differs:
             cls = OPS.DremelProfile if curved else OPS.Straightedge
             if cls not in mine:
-                made.append(program.add(job, cls, side, auto=True))
+                th = {"X": stock.BoundBox.XLength, "Y": stock.BoundBox.YLength,
+                      "Z": stock.BoundBox.ZLength}[pl["plate"]] if stock is not None else 0.0
+                made.append(program.add(job, cls, side, auto=True,
+                                        tool=_dremel_bit(job, lib, th) if cls is OPS.DremelProfile else None))
         if (windows or differs) and OPS.FileGuide not in mine:
             made.append(program.add(job, OPS.FileGuide, side, auto=True))
     for key, t, side, keys, text, _sure in [x for x in mill_holes(allh, lib) if want(x[0])]:
         made.append(program.add(job, OPS.MillBushing, side, tool=t, holes=keys, auto=True))
+        for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
+            left = [k for k in d.Holes if k not in keys]          # the Mill operation drills these itself
+            if left != list(d.Holes):
+                if left:
+                    d.Holes = left
+                elif d.AutoCreated:
+                    if d in made:
+                        made.remove(d)
+                    program.remove(job, d)
     if not rd:
         shop_order(job, plate=bool(pl.get("plate")))
     program.renumber(job)
@@ -541,24 +558,37 @@ def add_suggested(job, only=None):
 
 
 def shop_order(job, plate=False):
-    """Suggested operations of a block / bar part run in shop order, also when their groups were added one at a
-    time: cut to length, cut to size, shape the steps / pockets, then drill / tap / ream (the drill jig sits on the
-    finished faces), mill, then the rest. Only suggested operations move."""
+    """Suggested operations run in shop order, also when their groups were added one at a time, so that every jig
+    locates on something the earlier steps finished and its own cuts don't remove:
+      cut to length / to size  - the ends and the factory faces become the datums;
+      holes (drill, tap, ream, countersink, counterbore, mill) - drilled from those datums while the whole bar is
+          still there to sit the drill jig on;
+      shaping (steps, pockets, outline, windows, filing) - every template pins into those holes, so it can't
+          shift when a cut takes away an edge it would otherwise have sat against;
+      sander radius last - it pivots on a hole round the finished outline.
+    Only suggested operations move."""
     shaping = (OPS.SawCut, OPS.DremelPocket) + (() if plate else (OPS.ChainDrill,))
-    holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore)
+    holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore, OPS.Punch)
 
     def rank(o):
+        if isinstance(o.Proxy, OPS.BlankTemplate):
+            return -2
         if isinstance(o.Proxy, OPS.Cutoff):
             return -1                   # cut to length: every later jig stops on a finished end
         if "to size" in o.Label:
             return 0
-        if isinstance(o.Proxy, shaping):
-            return 1
         if isinstance(o.Proxy, holes):
-            return 2
+            # drill, then ream (the reamed holes are the best pins for every later jig), tap, then the
+            # countersinks / counterbores, which pin into the reamed holes
+            return 1 + 0.1 * [OPS.Drill, OPS.Ream, OPS.Tap, OPS.Punch, OPS.Countersink,
+                              OPS.Counterbore].index(type(o.Proxy))
         if isinstance(o.Proxy, OPS.MillBushing):
+            return 2
+        if isinstance(o.Proxy, shaping):
             return 3
-        return 5
+        if isinstance(o.Proxy, OPS.SanderRadius):
+            return 6
+        return 4
     ops = program.operations(job)
     autos = [o for o in ops if o.AutoCreated]
     want = sorted(autos, key=lambda o: (rank(o), autos.index(o)))
@@ -568,14 +598,41 @@ def shop_order(job, plate=False):
     program.reorder(job, [next(it) if o.AutoCreated else o for o in ops])
 
 
-def _add_features(job, feats, mine, saw, lib):
-    """Saw cuts for steps the saw can reach, chain drill for the rest, Dremel pockets for pockets."""
-    made = []
+def _dremel_bit(job, lib, depth=0.0):
+    """A router bit for soft metals, a carbide cutter for steel; for a profile deeper than a Dremel bit reaches
+    in a soft metal, a trim router's top-bearing pattern bit."""
     steel = materials.get(job.Material).steel
     bit = TL.find(lib, TL.CARBIDE) if steel else None
+    if bit is None and not steel and depth > 0:
+        deep = [t for t in TL.of_kind(lib, "Rotary bit (Dremel)") if t.get("max_depth", 0) >= depth and
+                "carbide" not in t["name"].lower()]
+        if deep and not any(t.get("max_depth", 0) >= depth for t in TL.of_kind(lib, "Rotary bit (Dremel)")
+                            if "router bit" in t["name"].lower()):
+            # the template sits on top of the part: a top-bearing pattern bit (a flush-trim bit's bearing is at
+            # its tip, for a template underneath)
+            top = [t for t in deep if "top bearing" in t["name"].lower() or "bushing" in t["name"].lower()]
+            bit = min(top or deep, key=lambda t: t["max_depth"])
     if bit is None:
         bit = next((t for t in lib if t["kind"] == "Rotary bit (Dremel)" and "carbide" not in t["name"].lower()),
                    None) or next((t for t in lib if t["kind"] == "Rotary bit (Dremel)"), None)
+    return bit
+
+
+def _countersink(lib, holes):
+    """The countersink whose angle matches the model's and whose body is big enough."""
+    want = [c for h in holes for c in h.csinks]
+    if not want:
+        return None
+    dmax = max(c[0] for c in want)
+    ang = want[0][1]
+    c = [t for t in TL.of_kind(lib, "Countersink") if t["diameter"] >= dmax - 0.01]
+    return min(c, key=lambda t: (abs(t["angle"] - ang), t["diameter"])) if c else None
+
+
+def _add_features(job, feats, mine, saw, lib):
+    """Saw cuts for steps the saw can reach, chain drill for the rest, Dremel pockets for pockets."""
+    made = []
+    bit = _dremel_bit(job, lib)
     stock, shape = job.Stock.Shape, part_shape(job.Model)
     by_dir = {}
     for ft in feats:

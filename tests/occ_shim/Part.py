@@ -390,6 +390,13 @@ class Compound(Shape):
 
 
 class Vertex(Shape):
+    def __init__(self, arg=None):
+        if hasattr(arg, "x") and hasattr(arg, "z") and not hasattr(arg, "wrapped"):     # Part.Vertex(Vector)
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+            from OCP.gp import gp_Pnt
+            arg = BRepBuilderAPI_MakeVertex(gp_Pnt(arg.x, arg.y, arg.z)).Vertex()
+        Shape.__init__(self, arg)
+
     @property
     def Point(self):
         return _v(BRep_Tool.Pnt_s(TopoDS.Vertex(self.wrapped)))

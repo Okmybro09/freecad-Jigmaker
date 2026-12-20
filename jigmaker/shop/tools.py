@@ -122,6 +122,7 @@ def thread_candidates(tools, hole_d):
     return [(t, how) for _, t, how in out]
 HACKSAW = "Hacksaw"
 CARBIDE = 'Dremel carbide cutter 1/8" (steel) + 5/16" bushing'
+PATTERN = 'Pattern bit 1/2" (top bearing, trim router - aluminium / brass)'
 
 
 def tool(kind, name, **kw):
@@ -149,6 +150,7 @@ def defaults():
           tool("Rotary bit (Dremel)", "Flush-trim bit 1/4\" (bearing)", diameter=6.35, bushing_od=6.35,
                max_depth=12.0),
           tool("Rotary bit (Dremel)", CARBIDE, diameter=3.175, bushing_od=7.94, max_depth=8.0),
+          tool("Rotary bit (Dremel)", PATTERN, diameter=12.7, bushing_od=12.7, max_depth=25.0),
           tool("Rotary bit (Dremel)", 'Dremel carbide cutter 1/16" (steel, small corners) + 5/16" bushing',
                diameter=1.6, bushing_od=7.94, max_depth=5.0),
           tool("Saw", HACKSAW, kerf=1.0),

@@ -19,7 +19,7 @@ from .props import part_shape
 STYLES = ["Auto", "Cap", "Sleeve", "Clamshell"]
 GUIDE_STYLES = ["Thick plate (prints flat, no supports)", "Bosses (less plastic)"]
 PEG_MODES = ["Auto", "Manual", "Off"]
-PEG_STYLES = ["Printed pegs", "Loose pins (dowel / drill shank)"]
+PEG_STYLES = ["Loose pins (dowel / drill shank)", "Printed pegs"]
 HALF_ALIGN = ["Printed pegs", "Dowel / bolt holes", "None"]
 CLAMP_BOLTS = ["None", "M3", "M4", "M5", "M6", "#8", "#10", '1/4"']
 LOCATE_ON = ["Auto", "All sides", "Datum edges only"]
@@ -66,6 +66,9 @@ FIELDS = [
     ("App::PropertyLength", "BushingPressFit", "Guide",
      "How much smaller (per side) the printed hole is than the steel bushing, so it presses in tight. The fit "
      "coupon has a row to check it", 0.05),
+    ("App::PropertyBool", "Hollow", "Guide",
+     "Thick-plate jigs: hollow the plate from underneath, leaving ribs, a rim and a pad round every guide - much "
+     "less plastic, still prints flat on its top with no supports", True),
     ("App::PropertyLength", "MinGuideWall", "Guide", "Warn when there is less plastic than this between guide holes",
      1.2),
     ("App::PropertyBool", "ExitHoles", "Guide",
@@ -77,8 +80,10 @@ FIELDS = [
      "shift. Auto picks the holes farthest apart.", PEG_MODES),
     ("App::PropertyStringList", "PegHoles", "Pegs", "Manual mode: hole ids to peg into", []),
     ("App::PropertyEnumeration", "PegStyle", "Pegs",
-     "Printed pegs are part of the jig. Loose pins: the jig gets a hole and you push a dowel or a drill shank "
-     "through it into the part (always used on Sleeve jigs).", PEG_STYLES),
+     "Loose pins (recommended): the jig gets a hole and you push a dowel or a drill shank of the hole's size "
+     "through it into the part - it locates to a few hundredths and reaches holes on a lower floor (always used "
+     "on Sleeve jigs). Printed pegs are part of the jig: no pins needed, but they're made undersize (PegClearance) "
+     "so the jig can move that much, and they can snap off.", PEG_STYLES),
     ("App::PropertyInteger", "PegCount", "Pegs", "Auto mode: how many pegs", 2),
     ("App::PropertyLength", "PegLength", "Pegs", "How far pegs reach into their holes", 6.0),
     ("App::PropertyLength", "PegClearance", "Pegs", "Printed pegs are this much smaller (per side) than the hole",
@@ -111,7 +116,7 @@ FAMILY_DEFAULTS = {
     "mill": dict(Bushings="Steel drill bushings", GuideLength=12.0),
 }
 OUTPUTS = ["Program", "Warnings", "Notes", "PegInfo", "PieceNames", "DrillNames"]
-NOTE_WORDS = ("printer bed", "hardware:", "split moved", "split runs", "isn't under this jig", "trimmed to",
+NOTE_WORDS = ("printer bed", "hardware:", "hollowed underneath", "split moved", "split runs", "isn't under this jig", "trimmed to",
               "locates on the two datum")
 
 
@@ -197,7 +202,13 @@ class Jig(P.Proxy):
         obj.PieceNames = names
         obj.PegInfo = [n for n in res.notes if n.startswith(("printed peg", "loose pin"))]
         obj.Notes = [n for n in res.notes if n not in obj.PegInfo]
-        obj.Warnings = res.warnings
+        warns = list(res.warnings)
+        if obj.Family in ("dremel-profile", "file") and len(obj.PegInfo) == 1 and not getattr(op, "Faces", None):
+            # a plate on top of the part with one pin turns round that pin while you cut its outline
+            warns.append("Only one locating pin under this template - it can turn round that pin while you cut. "
+                         "Drill (or ream) a second hole before this step, far from the first, or set the pegs "
+                         "to Manual and pick two.")
+        obj.Warnings = warns
         obj.JigType = getattr(op.Proxy, "jig_type", lambda o: obj.Family)(op)
         obj.Program = list(op.Program)
         obj.DrillNames = []
@@ -310,17 +321,27 @@ def peg_candidates(jig, this_keys):
     [(hole, source)]"""
     job = tree.find_job(jig)
     stock = jig_stock(jig)
-    earlier = {}
+    earlier, size, tapped, reamed = {}, {}, set(), set()
     for j in tree.jigs(job):
         if j is jig:
             break
         if j.Active and OPS.is_guide_family(j.Family):
             for st in guide_steps(j):
-                if st.kind not in ("CHAIN", "CLEAR", "PUNCH"):
-                    earlier[st.hole.key] = "%s N%02d" % (tree.jig_number(j), st.number)
+                if st.kind in ("CHAIN", "CLEAR", "PUNCH"):
+                    continue
+                k = st.hole.key
+                earlier[k] = "%s N%02d" % (tree.jig_number(j), st.number)
+                if st.kind == "TAP":
+                    tapped.add(k)
+                elif st.kind in ("DRILL", "REAM"):
+                    # the hole is as big as it has been drilled / reamed SO FAR - a hole that's reamed later is
+                    # still its undersize pilot when this jig is used
+                    size[k] = max(size.get(k, 0.0), st.drill_d)
+                    if st.kind == "REAM":
+                        reamed.add(k)
     out = []
     for h in H.find_holes(part_shape(jig.Model)):
-        if h.key in this_keys:
+        if h.key in this_keys or getattr(h, "open_side", False):
             continue
         try:
             if not H.still_to_drill(h, stock):
@@ -328,9 +349,41 @@ def peg_candidates(jig, this_keys):
                 continue
         except Exception:
             pass
-        if h.key in earlier:
-            out.append((h, "hole from " + earlier[h.key]))
+        if h.key in earlier and h.key not in tapped:     # threads are a poor locating fit
+            h2 = _sized(h, size.get(h.key, h.diameter))
+            h2.reamed = h.key in reamed
+            out.append((h2, "hole from " + earlier[h.key]))
     return out
+
+
+class _SizedHole(object):
+    """A hole as it is when a jig is used (maybe still its pilot size)."""
+
+    def __init__(self, h, d):
+        self.__dict__.update(h.__dict__)
+        self._h = h
+        self.radius = 0.5 * d
+
+    def __getattr__(self, n):
+        return getattr(self._h, n)
+
+    @property
+    def diameter(self):
+        return 2.0 * self.radius
+
+    @property
+    def length(self):
+        return self._h.length
+
+    def best_entry(self, pref):
+        return self._h.best_entry(pref)
+
+    def label(self):
+        return self._h.label()
+
+
+def _sized(h, d):
+    return _SizedHole(h, d)
 
 
 def pegs(jig, steps):
@@ -362,10 +415,14 @@ def pegs(jig, steps):
         cands.append(dict(key=h.key, entry=entry, dir=d, radius=h.radius, depth=h.length,
                           label=peg_label(h, src, job), pin_name=DR.snap(h.diameter, dset, "Next smaller",
                                                                          s["MyDrills"])[0],
+                          reamed=bool(getattr(h, "reamed", False)),
                           optional=side, auto=jig.PegMode == "Auto"))
     if jig.PegMode == "Auto":
         facing = [c for c in cands if not c["optional"]]
-        cands = _spread(facing if facing else cands, max(0, int(jig.PegCount)))
+        pool = facing if facing else cands
+        good = [c for c in pool if c.get("reamed")]       # reamed holes locate best (an H7 fit on the pin)
+        n = max(0, int(jig.PegCount))
+        cands = _spread(good, n) if len(good) >= n else _spread(pool, n)
     return cands
 
 

@@ -694,7 +694,7 @@ JIG_SECTIONS = [
     ("Template", ["TemplateThickness"], lambda st, g: not g, "box"),
     ("Locating pegs", ["PegMode", "PegStyle", "PegCount", "PegLength", "PegClearance"], lambda st, g: True, "more"),
     ("Shape details", ["TrimToHoles", "WallThickness", "TopThickness", "ClampTabs", "ClampSlot", "DatumNotch",
-                       "BossWall", "MinStickout", "ExitHoles", "BushingOD", "BushingPressFit", "MinGuideWall"],
+                       "BossWall", "MinStickout", "ExitHoles", "Hollow", "BushingOD", "BushingPressFit", "MinGuideWall"],
      lambda st, g: True, "more"),
     ("Labels", ["Engrave", "LabelHeight", "EngraveDepth"], lambda st, g: True, "more"),
 ]

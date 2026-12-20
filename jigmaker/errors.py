@@ -173,6 +173,10 @@ CATALOG = [
     E("JM-W324", "Cuts down the length of the bar (rip cuts)",
       "If the design allows, make the part the bar's size so the bar's own faces are the part's faces. Otherwise "
       "saw well outside the line and file to it.", r"cuts down the length of the bar"),
+    E("JM-W325", "A blank template on bar stock",
+      "The length jig already sets the length; this template only marks where to saw the blank off a long bar - a "
+      "tape measure does that too. Delete it to save the filament, or keep it as a saw guide.",
+      r"blank template on bar stock"),
     E("JM-W401", "A hole is outside the jig",
       "Raise CoverDepth, change JigStyle, or drill it from another side.", r"is outside the jig body"),
     E("JM-W402", "Guide holes too close together",
@@ -198,6 +202,12 @@ CATALOG = [
     E("JM-W409", "A clamp tab was skipped",
       "Clamp the jig directly instead.", r"Clamp tab skipped"),
     # ---------------------------------------------------------------- buttons
+    E("JM-W410", "A template sits on only one pin - it can turn",
+      "Drill or ream a second hole before this step, far from the first (a dowel hole is ideal), or set the jig's "
+      "pegs to Manual and pick two.", r"only one locating pin under this template"),
+    E("JM-W411", "A template sits on metal its own cut removes - it will shift",
+      "Drill or ream two holes earlier in the program so the template pins into them, or reorder the cuts so its "
+      "seat goes last.", r"sits on metal its own cut removes"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

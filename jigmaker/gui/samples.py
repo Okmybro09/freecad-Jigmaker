@@ -128,3 +128,39 @@ def motor_mount(doc=None):
         cut.append(Part.makeCylinder(2.5, 14, V(x, 20, -2)))                   # M6 tap drill, through
     cut.append(Part.makeCylinder(4.0, 7, V(55, 20, 4)))                        # Ø8 flat bottom, 6 deep
     return _feature(doc, "MotorMount", s.cut(cut))
+
+
+def every_operation(doc=None):
+    """200 x 60 x 12 mm arm from 12 x 60 mm flat bar that needs every kind of operation: a round end (Dremel
+    profile, then the disc sander on a reamed pivot hole), chamfered corners (grinder on a straightedge, then a
+    filing guide), a step (saw), a through window (chain drill, filed), a shallow pocket (Dremel), plain,
+    tapped, reamed, countersunk, counterbored and flat-bottom holes, and two holes in the edge marked with a
+    centre-punch template."""
+    doc = doc or App.ActiveDocument or App.newDocument("JigMakerSample")
+    L, W, T = 200.0, 60.0, 12.0
+    s = Part.makeBox(L - 30, W, T, V(30, 0, 0)).fuse(Part.makeCylinder(30, T, V(30, 30, 0)))    # R30 round end
+    for y0, sg in ((0.0, 1), (W, -1)):                                                         # 45 deg x 12 chamfers
+        prism = Part.makePolygon([V(L - 13, y0 - sg, -1), V(L + 1, y0 - sg, -1), V(L + 1, y0 + sg * 13, -1),
+                                  V(L - 13, y0 - sg, -1)])
+        s = s.cut(Part.Face(prism).extrude(V(0, 0, T + 2)))
+    s = s.cut(Part.makeBox(41, W + 2, 5, V(L - 40, -1, T - 4)))                    # step: 4 deep, 40 long
+    win = Part.makeBox(18, 12, T + 2, V(116, 24, -1)).fuse(
+        [Part.makeCylinder(6, T + 2, V(116, 30, -1)), Part.makeCylinder(6, T + 2, V(134, 30, -1))])
+    s = s.cut(win)                                                                 # 30 x 12 window
+    pk = Part.makeBox(24, 14, 4, V(58, 23, T - 3))
+    pk = pk.makeFillet(3, [e for e in pk.Edges if abs(e.BoundBox.ZLength - 4) < 1e-6])
+    s = s.cut(pk)                                                                  # 3 mm deep pocket
+    cut = [Part.makeCylinder(3.0, T + 2, V(30, 30, -1)),                           # Ø6 H7 pivot (ream)
+           Part.makeCylinder(3.0, T + 2, V(178, 30, -1))]                          # Ø6 H7 dowel in the step
+    for y in (12, 48):
+        cut.append(Part.makeCylinder(3.3, T + 2, V(48, y, -1)))                    # Ø6.6 clearance (drill)
+        cut.append(Part.makeCylinder(2.75, T + 2, V(70, y - 2 if y < 30 else y + 2, -1)))   # M5 countersunk
+        cut.append(Part.makeCone(0, 5.5, 5.5, V(70, y - 2 if y < 30 else y + 2, T - 5.5)))      # Ø11 x 90 deg
+        cut.append(Part.makeCylinder(2.75, T + 2, V(96, y - 2 if y < 30 else y + 2, -1)))   # M5 counterbored
+        cut.append(Part.makeCylinder(5.0, 6, V(96, y - 2 if y < 30 else y + 2, T - 5.5)))
+        cut.append(Part.makeCylinder(2.5, T + 2, V(150, y - 2 if y < 30 else y + 2, -1)))  # M6 tap drill
+    cut.append(Part.makeCylinder(5.0, 6, V(96, 30, T - 5)))                         # Ø10 x 5 flat bottom (mill)
+    for x in (60, 140):                                                            # Ø4 x 9 in the edge (punch)
+        cut.append(Part.makeCylinder(2.0, 10, V(x, -1, 6), V(0, 1, 0)))
+        cut.append(Part.makeCone(2.0, 0.0, 2.0 / 1.664, V(x, 9, 6), V(0, 1, 0)))     # drill point
+    return _feature(doc, "EveryOperation", s.cut(cut))

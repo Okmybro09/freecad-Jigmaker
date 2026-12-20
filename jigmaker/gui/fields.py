@@ -22,7 +22,7 @@ LABELS = {
     # jig: guides
     "GuideStyle": "Guide style", "GuideLength": "Guide length", "BossWall": "Boss wall",
     "MinStickout": "Min. drill stick-out", "BushingOD": "One bushing OD for all",
-    "Bushings": "Guide the drills with", "BushingLength": "Steel bushing length", "ExitHoles": "Chip exit holes",
+    "Bushings": "Guide the drills with", "Hollow": "Hollow thick plates underneath", "BushingLength": "Steel bushing length", "ExitHoles": "Chip exit holes",
     "AutoSplit": "Split close holes over jigs A / B", "BushingPressFit": "Bushing press fit",
     "MinGuideWall": "Warn below this wall", "ClampSlot": "Clamp tab slot", "ExplodeDistance": "Show halves apart by",
     # jig: pegs

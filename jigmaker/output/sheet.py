@@ -10,6 +10,7 @@ from ..plan import shopsteps
 from ..shop import drills as DR, materials, settings
 from ..shop.units import localize, number
 from .post import COUPON_STEP, guide_length
+from ..doc import props as P
 
 
 def program_overview(job):
@@ -140,31 +141,70 @@ def chart_svg(bb, ops, units, width=640):
 
 
 def _locates(s, has_length):
-    """What a jig locates on (so you know which faces have to be right before you use it) and how to hold it."""
+    """What a jig locates on (so you know which faces have to be right before you use it), how to hold it, which
+    way to push the part before clamping (so the clearance can't let it shift), and the accuracy to expect."""
     fam = getattr(s, "Family", "") or "drill"
     jt = getattr(s, "JigType", "") or s.JigStyle
-    pegs = bool(getattr(s, "PegInfo", None))
+    pins = [x for x in (getattr(s, "PegInfo", None) or []) if x.startswith(("loose pin", "printed peg"))]
+    clr = P.num(getattr(s, "Clearance", 0.25))
+    pin_txt = (", plus %d pin%s in holes drilled earlier (the pins set the position)"
+               % (len(pins), "" if len(pins) == 1 else "s")) if pins else ""
     if fam == "cutoff":
         return ("the bar's sides, all round; the raw end only touches the end stop - the slots set the length, so "
                 "the end stop doesn't need to be accurate",
-                "sleeve and bar clamped together, the sleeve in the vise")
-    if fam == "mill":
-        where = "the finished end against the end stop and the bar's sides" if jt == "Sleeve" and has_length \
-            else "the datum corner (the notch) and the faces it covers"
-        return (where + (", plus pins in holes drilled earlier" if pegs else ""),
-                "clamped to the drill press table - it must not move while the end mill plunges; line it up by "
-                "dropping the end mill through the bushing before you tighten the clamps")
+                "sleeve and bar clamped together, the sleeve in the vise",
+                "nothing to push: sideways play moves both scribe lines together, so the length can't change",
+                "length within about 0.2 mm (filed to the scribed lines); check the ends with a square")
+    if fam == "blank":
+        return ("a square factory corner of the bar or sheet", "clamped to the bench",
+                "both lips hard against the two factory edges", "about 1 mm - it only marks the rough blank")
     if OPS.is_guide_family(fam):
         if jt == "Sleeve":
             where = "the bar's sides all round and the %s against the end stop" % (
                 "finished (filed) end" if has_length else "end")
+            push = ("the bar against the end stop and against the side wall by the notch, then clamp - the %.2f mm "
+                    "clearance is then all on the far side" % clr)
         elif jt == "Clamshell":
             where = "the bar all round (the two halves close on it)"
+            push = "tighten the halves evenly so they centre the bar"
         else:
             where = "the top and the sides it laps over, notch on the datum corner"
-        return (where + (", plus pegs in holes drilled earlier" if pegs else ""),
+            push = ("the part into the notched corner - against the datum side and the datum end - then clamp; the "
+                    "%.2f mm clearance is then all on the far sides" % clr)
+        if pins:
+            push = "the pins in first (they set the position), then " + push
+        acc = ("hole positions within about 0.08 mm with the steel bushings" if fam == "mill" or
+               getattr(s, "Bushings", "").startswith("Steel") else
+               "hole positions within about 0.15 mm (printed guides - check the fit coupon first)")
+        hold = ("clamped to the drill press table - it must not move while the end mill plunges; line it up by "
+                "dropping the end mill through the bushing before you tighten the clamps" if fam == "mill" else
                 "jig and part clamped together, then clamped to the drill press table - never held by hand")
-    return (None, None)
+        if fam == "punch":
+            acc = "about 0.3 mm - a centre punch and a freehand drill; use a drill guide where it matters"
+        return (where + pin_txt, hold, push, acc)
+    acc = {"saw": "the cut lands 0.5 mm outside the line; file to the line for about 0.1 mm",
+           "file": "within about 0.1 mm where the file rides on steel strips; the plastic edges wear - go gently",
+           "dremel-profile": "within about 0.2 mm of the line - the bushing / bearing must stay on the template",
+           "dremel-pocket": "within about 0.2 mm; floor depth set by the bit's depth stop",
+           "straightedge": "a rough cut 0.5 mm outside the line - finish with the filing guide",
+           "sander": "the radius within about 0.1 mm, centred on the pivot hole"}.get(fam)
+    if fam in ("dremel-profile", "file", "dremel-pocket") and pins:
+        return ("the pins in holes drilled earlier%s - never an edge it cuts, so it can't shift as the cut goes "
+                "round" % ("" if len(pins) > 1 else " (only one - it can turn!)"),
+                "template and part clamped together, clamps kept clear of the edge you're working on",
+                "the pins all the way through the template into the part before you clamp", acc)
+    if fam == "saw":
+        return ("finished faces on the side of the cut that stays (each fence stops at its cut line)",
+                "the part in the vise, the fence clamped on with a small clamp at each end",
+                "the fence hard against the faces it covers", acc)
+    if fam == "straightedge":
+        return ("the corner it marks - it comes off before you cut, the clamped steel straightedge guides the "
+                "tool", "the straightedge clamped to the part on the side that stays",
+                "the template into the corner, then the straightedge against its edge", acc)
+    if fam == "sander":
+        return ("the pivot pin in the part's hole", "the pivot plate clamped to the sander table",
+                "the part against the pin as you swing it", acc)
+    return (None, None, None, acc)
 
 
 def _row_stage(r):
@@ -358,9 +398,11 @@ def html_sheet(info, rows, missing, extras=None):
                 r["picture"], e(s.Label), "- the printed pieces" if getattr(s, "Family", "") == "saw"
                 else "on the stock (grey) as it is at this step - the jig is drawn see-through"))
         out.append("<p>Print: %s</p>" % ", ".join("<code>%s</code>" % e(n) for n in r["files"]))
-        where, hold = _locates(s, has_length)
+        where, hold, push, acc = _locates(s, has_length)
         if where:
-            out.append("<div class='locate'><b>Locates on:</b> %s.<br><b>Hold it:</b> %s.</div>" % (e(where), e(hold)))
+            out.append("<div class='locate'><b>Locates on:</b> %s.<br><b>Push:</b> %s.<br><b>Hold it:</b> %s.%s</div>"
+                       % (e(where), e(push), e(hold), ("<br><b>Expect:</b> %s (typical, with care)." % e(acc))
+                          if acc else ""))
         load = None if s.Family == "cutoff" else LOAD.get(getattr(s, "JigType", "") or s.JigStyle, LOAD["Template"])
         if load is None:
             pass

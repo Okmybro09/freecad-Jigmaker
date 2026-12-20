@@ -423,6 +423,12 @@ class Drill(Operation):
             else:
                 STEP.pick_drill(st, h.diameter, p)
             st.tip_extra = 0.3 * st.drill_d
+            if not through and getattr(h, "flat_bottom", False):
+                # a flat floor: the drill's point must stop AT the floor, not go past it into the part
+                tip = 0.5 * st.drill_d / math.tan(math.radians(59.0))
+                st.depth, st.tip_extra = max(depth - tip, 0.5), tip
+                st.notes.append("flat-bottom hole: stops with the point on the floor - flatten the floor with an "
+                                "end mill (Mill) or a flat-bottom drill")
             out.append(st)
         return out
 
@@ -1010,6 +1016,12 @@ class BlankTemplate(TemplateOp):
         if not str(getattr(v.obj.Stock, "StockType", "")).startswith(("Standard", "Bounding", "Custom")):
             w.append("A blank template is for stock you cut from a bigger sheet - set the stock to a sheet / plate "
                      "size or Bounding box first.")
+        st = v.obj.Stock
+        if str(getattr(st, "StockType", "")).startswith("Standard") and getattr(st, "Profile", "") != \
+                "Plate / sheet" and any(isinstance(getattr(o, "Proxy", None), Cutoff) and o.Active
+                                        for o in tree.operations(tree.find_job(v.obj))):
+            w.append("A blank template on bar stock only marks where to saw the blank off the long bar - the Cut to "
+                     "length jig sets the real length (a tape measure does this job too).")
         return w
 
 

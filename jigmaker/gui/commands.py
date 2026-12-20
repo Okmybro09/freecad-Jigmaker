@@ -643,6 +643,9 @@ COMMANDS = [
     ("JM_SampleMotorMount", Sample("motor_mount", "Sample: motor mount (cut to length, drill, tap, mill)",
                                    "The whole workflow on one part: from 10 x 40 flat bar - length jig, counterbored "
                                    "and tapped holes, a flat-bottom hole milled through a steel bushing")),
+    ("JM_SampleEveryOp", Sample("every_operation", "Sample: every operation (from 12 x 60 flat bar)",
+                                "One part that needs all 16 operations, from bar stock - see the Every operation "
+                                "example in the README for the program")),
     ("JM_SampleSvg", SampleSvg()),
 ]
 OP_COMMANDS = []
@@ -675,4 +678,5 @@ MENU = JOB_TOOLBAR + ["JM_ImportMesh", "JM_SvgPlate", "Separator"] + PROGRAM_TOO
     PROGRAM_MORE + ["Separator", "JM_Settings", "JM_FitCoupon", "JM_GettingStarted", "Separator",
                     "JM_ErrorCodes", "JM_ProblemReport", "JM_WorkflowTest"]
 SAMPLES = ["JM_SamplePlate", "JM_SampleBracket", "JM_SampleTube", "JM_SampleMilled", "JM_SampleBar", "JM_SampleSvg",
-           "JM_SampleBigPlate", "JM_SampleStepped", "JM_SampleMotorMount"]
+           "JM_SampleBigPlate", "JM_SampleStepped", "JM_SampleMotorMount",
+           "JM_SampleEveryOp"]

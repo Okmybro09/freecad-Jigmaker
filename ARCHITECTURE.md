@@ -82,3 +82,14 @@ saved files, `LABEL` used for new ones): `jigs.cutoff.end_slots` - inner wall = 
 + kerf. `plan.advisor`: `bar_axis`, `length_ends` (the length jig takes both bar ends out of `_size_plan`),
 `rip_cuts` / `rip_advice` (JM-W324), `mill_holes`; `shop_order` puts Cut to length first. `doc.job.default_stock`
 tries both catalogs (least cross-section, own units on a tie).
+
+1.6 (jigs that can't shift): `plan.advisor.shop_order` = cut to length / size → holes (Drill, Ream, Tap, Punch,
+Countersink, Counterbore) → Mill → shaping → sander, so shaping templates pin into holes. `doc.jig.peg_candidates`
+returns `_SizedHole`s at the size drilled SO FAR (pilot before reaming), skips tapped holes, marks `reamed`
+(preferred by `pegs`). Default `PegStyle` = loose pins; `jigs.outline._template_pegs` lets a loose pin reach 40 mm
+down (a lower floor). `doc.jig.build_template` warns on a one-pin profile / filing template (JM-W410);
+`plan.check.waste_contact` samples where a template touches the stock and how much is on its own ops' removal
+(JM-W411, families in `SITS_ON_CUT`). `jigs.guide._hollow` hollows grown thick-plate caps on box stock (SKIN /
+RIB / pads round bores and pin holes). `Drill.make_steps` stops a flat-bottom hole's point at the floor.
+`jigs.outline.straightedge_template` keeps only pieces over waste. `gui.samples.every_operation` + workflow
+`every_operation` (all 16 kinds; asserts two pins, pins in reamed holes, hollowing).

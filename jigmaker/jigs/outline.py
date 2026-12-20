@@ -127,7 +127,7 @@ def _template_pegs(plate, pegs, frame, p, warnings, notes):
     for pg in pegs:
         e = frame.multVec(pg["entry"])
         d = G.unit(frame.Rotation.multVec(pg["dir"]))
-        seg = H.first_segment(plate, e, d, 3.0)
+        seg = H.first_segment(plate, e, d, 40.0)      # a loose pin reaches a hole on a lower floor too
         if seg is None:
             if pg.get("auto") and not pg.get("optional"):
                 notes.append("peg %s isn't under this template, so it isn't used" % pg["label"])
@@ -135,7 +135,7 @@ def _template_pegs(plate, pegs, frame, p, warnings, notes):
                 warnings.append("Peg %s is not under the template - skipped." % pg["label"])
             continue
         lo, hi = seg
-        if p.get("PegStyle", "Printed").startswith("Printed") and d.z > 0.9995:
+        if p.get("PegStyle", "Loose").startswith("Printed") and d.z > 0.9995 and lo < 3.0:
             L = max(1.5, min(p.get("PegLength", 6.0), pg["depth"] - 0.5))
             adds.append(GD.make_peg(pg["radius"] - p.get("PegClearance", 0.15), e + d * (lo + 0.5), -d, lo + 0.5 + L))
             notes.append("printed peg into %s" % pg["label"])
@@ -254,6 +254,16 @@ def straightedge_template(stock_shape, model_shape, direction, p, offset):
     if keep:
         bb = r["S"].BoundBox
         shape = shape.cut(G.xform(prism(keep, bb.ZMin - 50, bb.ZMax + 200), frame.inverse()))
+        # keep only pieces that sit over waste: a side lip along a face the part already has (a factory edge,
+        # nothing to cut) would come off as a loose strip that marks nothing
+        try:
+            tall = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength + 250, App.Vector(bb.XMin, bb.YMin, bb.ZMin - 50))
+            waste = G.xform(tall.cut(prism(r["keeper"], bb.ZMin - 60, bb.ZMax + 210)), frame.inverse())
+            sols = [x for x in shape.Solids if x.common(waste).Volume > 1.0]
+            if sols and len(sols) < len(shape.Solids):
+                shape = Part.makeCompound(sols) if len(sols) > 1 else sols[0]
+        except Exception:
+            pass
     notes.append("for each straight edge: slide the steel straightedge against the template's inside edge, "
                  "clamp it to the part, lift the template off, cut with the guard / shoe on the straightedge")
     return shape, warnings, notes

@@ -291,8 +291,11 @@ def build_one(stock_shape, ops, direction, p):
     if style == "Cap" and not has_flat_base(stock):
         warnings.append("The stock has no flat underside here, so it will rock on the drill press table. "
                         "Use the Sleeve or Clamshell jig style (they have a flat base).")
+    thick_grown = False
     if p.get("GuideStyle", "Bosses").startswith("Thick"):
+        t0 = top
         top = max([top, p["GuideLength"]] + [o.steel.length + LEDGE for o in ops if getattr(o, "steel", None)])
+        thick_grown = top >= t0 + 4.0
     boxlike = is_boxlike(stock)
     local_ops = [(op, frame.multVec(op.entry), unit(frame.Rotation.multVec(op.direction))) for op in ops]
 
@@ -669,7 +672,7 @@ def build_one(stock_shape, ops, direction, p):
                 warnings.append("Peg %d (%s) is not under the jig - skipped." % (k + 1, pg["label"]))
             continue
         lo, hi = seg
-        printed = p.get("PegStyle", "Printed").startswith("Printed")
+        printed = p.get("PegStyle", "Loose").startswith("Printed")
         if style == "Sleeve":
             printed = False      # a fixed peg would stop the bar sliding in
         elif style == "Clamshell":
@@ -726,6 +729,8 @@ def build_one(stock_shape, ops, direction, p):
                 else:
                     warnings.append("Clamp tab skipped - nothing to attach it to on this side.")
         j = j.cut(tools_of(c_))
+        if i == 0 and len(pieces) == 1 and style == "Cap" and thick_grown and boxlike and p.get("Hollow", True):
+            j = _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings)
         # locating pegs: on the piece whose side they come from
         for peg, d in loc_pegs:
             if len(pieces) == 1 or (i == 0) == (d.z > 0):
@@ -776,6 +781,51 @@ def build_one(stock_shape, ops, direction, p):
     for n in peg_notes:
         warnings.append("INFO: " + n)
     return shape, out, warnings
+
+
+SKIN = 3.0          # a hollowed thick plate keeps this much solid on top (the face that prints on the bed)
+RIB = 2.4           # ribs between the hollows (6 lines of a 0.4 mm nozzle)
+RIB_PITCH = 30.0
+
+
+def _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings):
+    """A thick plate only needs to be thick round its guides: hollow it from the stock side, leaving a solid skin
+    on top (the face it prints on - so it still prints flat with no supports), a rim where it sits on the stock's
+    edges, a pad round every guide and pin, and ribs to keep it stiff. Saves most of the plastic."""
+    zl = bb.ZMax + clr - 0.01
+    zh = bb.ZMax + clr + top - SKIN
+    rim = 3.0
+    x0, x1, y0, y1 = bb.XMin + rim, bb.XMax - rim, bb.YMin + rim, bb.YMax - rim
+    if zh - zl < 3.0 or x1 - x0 < 12.0 or y1 - y0 < 12.0:
+        return j
+    try:
+        hol = Part.makeBox(x1 - x0, y1 - y0, zh - zl, App.Vector(x0, y0, zl))
+        keep = []
+        for op, e, d, r in bore_info:
+            keep.append(Part.makeCylinder(r + p.get("BossWall", 3.0) + 1.0, top + 20.0,
+                                          App.Vector(e.x, e.y, zl - 10.0)))
+        for b in loc_bores:
+            c = b.BoundBox.Center
+            keep.append(Part.makeCylinder(0.5 * b.BoundBox.XLength + 3.0, top + 20.0, App.Vector(c.x, c.y, zl - 10.0)))
+        n = max(1, int((x1 - x0) / RIB_PITCH))
+        for k in range(1, n + 1):
+            xr = x0 + (x1 - x0) * k / (n + 1)
+            keep.append(Part.makeBox(RIB, y1 - y0 + 2, top + 20.0, App.Vector(xr - RIB / 2, y0 - 1, zl - 10.0)))
+        if y1 - y0 > 40.0:
+            keep.append(Part.makeBox(x1 - x0 + 2, RIB, top + 20.0, App.Vector(x0 - 1, 0.5 * (y0 + y1) - RIB / 2,
+                                                                              zl - 10.0)))
+        hol = hol.cut(keep)
+        if hol.Volume < 50.0:
+            return j
+        v0 = j.Volume
+        out = j.cut(hol)
+        if out.isValid() and out.Solids and len(out.Solids) == len(j.Solids):
+            warnings.append("INFO: hollowed underneath (ribs and pads round the guides) - %.0f%% less plastic; it "
+                            "still prints flat on its top face with no supports" % (100 * (1 - out.Volume / v0)))
+            return out
+    except Exception:
+        pass
+    return j
 
 
 BOLTS = {"M3": (3.4, 5.5, 2.8), "M4": (4.5, 7.0, 3.6), "M5": (5.5, 8.0, 4.3), "M6": (6.6, 10.0, 5.4),

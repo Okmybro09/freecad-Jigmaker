@@ -580,7 +580,7 @@ def wf_flush_corner_right_back(doc):
 
 def wf_suggestions_one_group_at_a_time(doc):
     """Add suggested operations, ticked group by group (holes, then the step, then cut-off + taps): the program
-    still runs in shop order (cut to length, saw, drill, taps), the drill op leaves the tapped holes to the taps,
+    still runs in shop order (cut to length, drill, taps, then the saw - its fences can pin into the holes), the drill op leaves the tapped holes to the taps,
     holes modelled at a tap drill are ticked as threads and reamer sizes start unticked."""
     s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
     s = s.cut(Part.makeCylinder(2.5, 20, V(22, 9, -2)))
@@ -608,7 +608,7 @@ def wf_suggestions_one_group_at_a_time(doc):
                  gs),
                 ("reamers start unticked", all(not on for k, _, on in gs if k.startswith("ream:")), gs),
                 ("M5 tap offered", bool(taps), gs),
-                ("shop order", kinds == ["Cut-off", "Saw cut", "Drill", "Tap"], kinds),
+                ("shop order", kinds == ["Cut-off", "Drill", "Tap", "Saw cut"], kinds),
                 ("drill op leaves the tapped holes", not any("4.20" in l or "(5.00, 5.00" in l for l in drilled),
                  drilled),
                 ("check clean", not [m for l, m in jm.check(job) if l in ("error", "warn")],
@@ -694,7 +694,7 @@ def wf_motor_mount_demo(doc):
 
     def checks(job):
         kinds = [o.Proxy.KIND for o in jm.operations(job)]
-        return [("order", kinds == ["Cut-off", "Drill", "Counterbore", "Tap", "Mill (bushing)"], kinds)]
+        return [("order", kinds == ["Cut-off", "Drill", "Tap", "Counterbore", "Mill (bushing)"], kinds)]
     return j, dict(min_jigs=4, checks=checks, sheet_has=("Steel drill bushings", "Depth spacers", "MILL",
                                                          "Locates on", "Cut to length"))
 
@@ -735,6 +735,45 @@ def wf_inch_bar_steel_ansi(doc):
                                                                                                    or s.drill_name.startswith("#"))
                                                                 for s in st), [(s.drill_name, s.steel and s.steel.standard) for s in st])]
     return j, dict(min_jigs=2, tweak=tweak, checks=checks, sheet_has=("Steel drill bushings",))
+
+
+def wf_every_operation(doc):
+    """One part from 12 x 60 mm flat bar that needs all 16 kinds of operation, in shop order: length jig, every
+    hole drilled / reamed / tapped from the datums while the whole bar is there, countersinks, counterbores and
+    the milled hole pinned in the reamed holes, then the saw, pocket, grinder, chain drill, router and filing
+    templates - each on two pins, never on an edge it cuts - and the sander on the reamed pivot hole."""
+    p = samples.every_operation(doc)
+    j = jm.new_job(p, doc)
+    set_stock(j, LengthAllowance=4.0)
+    keys = [k for k, _, on in AD.groups(j) if on] + ["ream:Reamer 6 mm H7:+Z (Top)"]
+    AD.add_suggested(j, only=keys)
+    from jigmaker.plan import program as PRG
+    for o in [o for o in jm.operations(j) if o.OpType == "Drill" and o.Direction.startswith("-Y")]:
+        PRG.remove(j, o)                                   # the edge holes: punched and drilled freehand
+    jm.add(j, OPS.Punch, direction="-Y (Front)", tool=tool('Centre punch 1/4" body'))
+    se = jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    jm.add(j, OPS.SanderRadius, tool=tool("Disc sander"))
+    jm.add(j, OPS.BlankTemplate)
+    kinds = [k.KIND for k in OPS.KINDS]
+    order = ["Blank template", "Cut-off", "Drill", "Ream", "Tap", "Punch template", "Countersink", "Counterbore",
+             "Mill (bushing)", "Saw cut", "Dremel pocket", "Straightedge cut", "Chain drill", "Dremel profile",
+             "Filing guide", "Sander radius"]
+    assert sorted(order) == sorted(kinds), set(kinds) ^ set(order)
+    PRG.reorder(j, sorted(jm.operations(j), key=lambda o: order.index(o.OpType)))
+    doc.recompute()
+
+    def checks(job):
+        ops = [o.OpType for o in jm.operations(job)]
+        jigs = jm.jigs(job)
+        pinned = {x.Family: len(x.PegInfo) for x in jigs if x.Family in ("file", "dremel-profile", "dremel-pocket")}
+        late = [x for x in jigs if x.Family in ("countersink", "counterbore", "mill")]
+        return [("all 16 operations", sorted(ops) == sorted(order), ops),
+                ("templates on two pins", pinned and all(n >= 2 for n in pinned.values()), pinned),
+                ("later guides pin into the reamed holes",
+                 all(any("6.00 mm hole" in pg for pg in x.PegInfo) for x in late), [list(x.PegInfo) for x in late]),
+                ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")]
+    return j, dict(min_jigs=14, checks=checks, expect_warn="measure your angle grinder",
+                   sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
 
 WORKFLOWS = [(n[3:], f) for n, f in sorted(globals().items()) if n.startswith("wf_") and callable(f)]
