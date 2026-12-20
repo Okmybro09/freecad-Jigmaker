@@ -12,6 +12,30 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.6.2: every operation, attacked
+
+A new test, `tests/break_ops.py`, throws 69 awkward cases at all 16 operations - a 0.5 mm and a 30 mm hole,
+holes 0.4 mm from the edge, angled and cross-drilled holes, holes on a sloped face and through a tube wall, a part
+rotated and moved in FreeCAD, 1 mm sheet, a 300 mm part (bigger than the bed), steps and filing on both sides,
+islands in pockets, V-notches sharper than the bit, inch units, steel, wood, a missing or wrong-size tool, the
+operations in the wrong order. Every case must not crash, never cut into the part, give jigs that sit on the stock
+without overlapping it, export closed STLs, and give every warning a real error code. Fixed:
+
+* **Chain drilling cut into the part** round a pocket with an island: clearing holes clipped the island, and the
+  chain holes round a blind pocket sent their points through its floor.
+* **A router bit "reached" everywhere.** Gaps narrower than the bit and sharp inside corners are now left (they
+  come out at the bit's radius) and the operation says how much is left to file (`JM-W418`).
+* **Reamed blind holes:** the undersize pilot's point went through a flat floor, and the reamer was modelled with a
+  drill point; both fixed (a blind reamed hole notes that its last 1 mm stays drill size).
+* **Operations that silently did nothing** (a chain too big for the slot, an end mill matching no hole) now say
+  why (`JM-W413`).
+* **Jigs too big for the bed** were drawn with their tiles shifted 6 mm apart, putting a lip inside the stock on
+  screen - tiles now show where they go.
+* **Picking a side face** with the operation still working from the top now tells you which side to set
+  (`JM-W419`) instead of talking about "an opening".
+* Freehand-drilled punched holes stop their point at a flat floor; warnings that had no error code now do
+  (`JM-W414`-`W417`).
+
 ## What's new in 1.6.1: checked against the real files
 
 The every-operation part was re-checked with an independent mesh checker (not the workbench's own code) on the
@@ -464,6 +488,13 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W410` | A template sits on only one pin - it can turn | Drill or ream a second hole before this step, far from the first (a dowel hole is ideal), or set the jig's pegs to Manual and pick two. |
 | `JM-W411` | A template sits on metal its own cut removes - it will shift | Drill or ream two holes earlier in the program so the template pins into them, or reorder the cuts so its seat goes last. |
 | `JM-W412` | A drop-in sleeve would be too thin to print | Give the guide a bigger hole (steel bushing, or BushingOD) or use a smaller drill for that step. |
+| `JM-W413` | This operation has nothing to do | Check the side it works from (Direction), the tool (its size must match the holes) and the holes / faces picked - or delete it. |
+| `JM-W414` | No straight saw cuts from this side | A saw follows a flat face of the part that runs straight down from the side it works on. Pick the faces to cut along (the wall and floor of a step), or change the side. |
+| `JM-W415` | The stock is thicker than the bit can cut | Cut from both sides (flip the part and the template), rough it out first (chain drill / saw), or use a longer bit (a trim router's pattern bit). |
+| `JM-W416` | No edges long enough for the filing guide's steel strips | The plastic edge is the guide there - file lightly and check with calipers; it wears. |
+| `JM-W417` | Nothing to file on that face | The face picked is already the stock's face (nothing sticks out past it). Pick a face the stock is bigger than, or delete the operation. |
+| `JM-W418` | The bit can't reach all of the waste | Gaps narrower than the bit and sharp inside corners stay (corners come out rounded to the bit's radius). File / saw them out by hand, or use a smaller bit. |
+| `JM-W419` | A picked face doesn't face the side the operation works from | Set the operation's side (Direction) to the side the face looks toward - one operation per face. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -478,7 +509,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 
 * `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
   library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 37 complete workflows on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 37 complete workflows, and `tests/break_ops.py` (69 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

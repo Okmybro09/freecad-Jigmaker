@@ -1,0 +1,837 @@
+"""Try to break every operation: awkward parts, stock, sides, tools and settings, one operation kind at a time.
+
+For every case the whole chain runs - add the operation, recompute, generate the jigs, check the job, simulate,
+shop steps, post-process (STLs + sheet) - and these must hold:
+  * nothing crashes (a crash anywhere is a failure, with its traceback);
+  * the simulated program never cuts into the part (< 1 mm3);
+  * every jig is a valid, closed solid that doesn't overlap the stock it goes on (< 0.5 mm3);
+  * every warning / error the user sees has a real error code (not the JM-W900 / JM-E900 fallback);
+  * no leftover template text (None, %s, nan) in the shop steps or the sheet;
+  * every exported STL is a closed mesh (when trimesh is installed).
+A case may say what it expects instead (a warning, or that no jig can be made) - not crashing and saying so
+plainly IS the right answer for a part that can't be done.
+
+Run:  PYTHONPATH=tests/occ_shim:. python3 tests/break_ops.py [name-substring ...]
+"""
+import os
+import re
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+ARGS = sys.argv[1:]
+sys.argv = sys.argv[:1]
+import workflows as W  # noqa: E402
+from workflows import App, Part, V, jm, OPS, JIG, tool, feature, set_stock, face, facing, samples  # noqa: E402
+from jigmaker import errors as ERR  # noqa: E402
+from jigmaker.doc import simulation as SIM  # noqa: E402
+from jigmaker.doc.props import part_shape, num as P_num  # noqa: E402
+from jigmaker.plan import shopsteps  # noqa: E402
+from jigmaker.output import post  # noqa: E402
+
+try:
+    import trimesh
+except Exception:
+    trimesh = None
+
+JUNK = re.compile(r"\bNone\b|%\(|%s|%d|%\.\d|\{\w*\}|\bnan\b")
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+def plate(L=80, Wd=50, T=6, cuts=()):
+    s = Part.makeBox(L, Wd, T)
+    return s.cut(list(cuts)) if cuts else s
+
+
+def cyl(x, y, r, z0=-1, h=100, axis=V(0, 0, 1)):
+    return Part.makeCylinder(r, h, V(x, y, z0), axis)
+
+
+def job_for(doc, name, shape, **stock):
+    p = feature(doc, name, shape)
+    j = jm.new_job(p, doc)
+    if stock:
+        set_stock(j, **stock)
+    return j
+
+
+# ------------------------------------------------------------------------------------------------ Drill
+@case
+def drill_hole_at_the_edge(doc):
+    """A hole whose wall is 0.4 mm from the side of the part."""
+    j = job_for(doc, "EdgeHole", plate(cuts=[cyl(3.6, 25, 3.2)]))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def drill_tiny_and_huge(doc):
+    """A 0.5 mm hole and a 30 mm hole (bigger than any drill in the set)."""
+    j = job_for(doc, "TinyHuge", plate(120, 60, 6, [cyl(15, 30, 0.25), cyl(70, 30, 15)]))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def drill_angled_30deg(doc):
+    """A hole at 30 degrees through a block."""
+    ax = V(0.5, 0, 0.866)
+    s = Part.makeBox(60, 40, 20).cut(Part.makeCylinder(2.5, 80, V(10, 20, -20), ax))
+    j = job_for(doc, "Angled", s)
+    o = jm.add(j, OPS.Drill)
+    o.MaxAngle = 45
+    return j, {}
+
+
+@case
+def drill_blind_from_bottom(doc):
+    s = Part.makeBox(60, 40, 15).cut([cyl(20, 20, 2.5, z0=-1, h=9), cyl(40, 20, 2.5, z0=-1, h=9)])
+    j = job_for(doc, "BlindBottom", s)
+    jm.add(j, OPS.Drill, direction="-Z (Bottom)")
+    return j, {}
+
+
+@case
+def drill_part_longer_than_bed(doc):
+    """300 mm plate: the drill jig has to be split to fit the bed."""
+    cuts = [cyl(x, 20, 2.75) for x in range(15, 300, 30)]
+    j = job_for(doc, "Long", plate(300, 40, 5, cuts))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def drill_sheet_1mm(doc):
+    j = job_for(doc, "Sheet1", plate(100, 60, 1.0, [cyl(20, 20, 1.6), cyl(80, 40, 2.5)]))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def drill_radial_in_round_bar(doc):
+    s = Part.makeCylinder(10, 80, V(0, 0, 0), V(1, 0, 0)).cut(
+        [Part.makeCylinder(2.0, 30, V(x, 0, -15)) for x in (20, 50)])
+    j = job_for(doc, "RoundRadial", s)
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def drill_steel_bushings_tiny_and_inch(doc):
+    s = plate(80, 50, 8, [cyl(15, 15, 0.4), cyl(40, 25, 3.175), cyl(65, 35, 6.35)])
+    j = job_for(doc, "SteelMix", s)
+    jm.add(j, OPS.Drill)
+    doc.recompute()
+    return j, {"tweak": lambda js: [setattr(x, "Bushings", "Steel drill bushings") for x in js]}
+
+
+@case
+def drill_no_holes_at_all(doc):
+    j = job_for(doc, "NoHoles", plate())
+    jm.add(j, OPS.Drill)
+    return j, {"no_jigs_ok": True}
+
+
+# ------------------------------------------------------------------------------------------- Chain drill
+@case
+def chain_window_narrower_than_drill(doc):
+    s = plate(80, 50, 5, [Part.makeBox(30, 2.0, 10, V(25, 24, -1))])
+    j = job_for(doc, "NarrowSlot", s)
+    jm.add(j, OPS.ChainDrill)
+    return j, {}
+
+
+@case
+def chain_big_pocket_with_island(doc):
+    s = Part.makeBox(100, 80, 12).cut(Part.makeBox(70, 50, 8, V(15, 15, 5))).fuse(
+        Part.makeBox(10, 10, 8, V(45, 35, 4)))
+    j = job_for(doc, "Island", s.removeSplitter())
+    o = jm.add(j, OPS.ChainDrill)
+    o.ClearPockets = True
+    return j, {}
+
+
+@case
+def chain_outline_star(doc):
+    import math
+    pts = []
+    for k in range(10):
+        r = 35 if k % 2 == 0 else 15
+        a = k * math.pi / 5
+        pts.append(V(50 + r * math.cos(a), 50 + r * math.sin(a), 0))
+    pts.append(pts[0])
+    star = Part.Face(Part.makePolygon(pts)).extrude(V(0, 0, 4))
+    j = job_for(doc, "Star", star, StockType="Bounding box")
+    jm.add(j, OPS.ChainDrill)
+    return j, {}
+
+
+# --------------------------------------------------------------------------------------------------- Tap
+@case
+def tap_m3_in_2mm_sheet(doc):
+    j = job_for(doc, "TapThin", plate(60, 40, 2, [cyl(15, 20, 1.25), cyl(45, 20, 1.25)]))
+    jm.add(j, OPS.Tap, tool=tool("Tap M3x0.5"))
+    return j, {}
+
+
+@case
+def tap_m20_near_edge(doc):
+    j = job_for(doc, "TapEdge", plate(60, 40, 20, [cyl(12, 20, 8.75)]))
+    jm.add(j, OPS.Tap, tool=tool("Tap M20x2.5"))
+    return j, {}
+
+
+@case
+def tap_without_tool_odd_size(doc):
+    j = job_for(doc, "TapOdd", plate(60, 40, 10, [cyl(20, 20, 3.65)]))
+    jm.add(j, OPS.Tap)
+    return j, {}
+
+
+@case
+def tap_blind_with_point_and_steel(doc):
+    s = Part.makeBox(50, 40, 20).cut([cyl(25, 20, 2.5, z0=8, h=13), Part.makeCone(0, 2.5, 1.5, V(25, 20, 6.5))])
+    j = job_for(doc, "TapBlind", s)
+    j.Material = "Alloy steel (4140 / 4130)"
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    doc.recompute()
+    return j, {"tweak": lambda js: [setattr(x, "Bushings", "Steel drill bushings") for x in js]}
+
+
+@case
+def tap_inch_in_metric_part_from_side(doc):
+    s = Part.makeBox(60, 30, 30).cut(Part.makeCylinder(2.55, 70, V(-1, 15, 15), V(1, 0, 0)))
+    j = job_for(doc, "TapSide", s)
+    jm.add(j, OPS.Tap, direction="+X (Right)", tool=tool('Tap 1/4"-20 UNC'))
+    return j, {}
+
+
+# ------------------------------------------------------------------------------------------------- Ream
+@case
+def ream_blind_and_unknown_size(doc):
+    s = Part.makeBox(60, 40, 20).cut([cyl(15, 20, 3, z0=8, h=13), cyl(45, 20, 3.5)])
+    j = job_for(doc, "ReamMix", s)
+    jm.add(j, OPS.Ream, tool=tool("Reamer 6 mm H7"))
+    jm.add(j, OPS.Ream)
+    return j, {}
+
+
+# ------------------------------------------------------------------------------------------- Countersink
+@case
+def countersink_near_edge_and_bigger_than_tool(doc):
+    cuts = [cyl(6, 20, 2.75), Part.makeCone(0, 5.5, 5.5, V(6, 20, 6 - 5.5)),
+            cyl(40, 20, 4.5), Part.makeCone(0, 9.0, 9.0, V(40, 20, 6 - 9.0))]
+    j = job_for(doc, "CsinkEdge", plate(70, 40, 6, cuts))
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Countersink, tool=tool("Countersink 90° 12.4 mm"))
+    return j, {}
+
+
+@case
+def countersink_82_inch_on_bottom(doc):
+    import math
+    h = 4.0 / math.tan(math.radians(41))
+    cuts = [cyl(30, 20, 2.0), Part.makeCone(4.0, 0, h, V(30, 20, 0))]
+    j = job_for(doc, "Csink82", plate(60, 40, 8, cuts))
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Countersink, direction="-Z (Bottom)", tool=tool('Countersink 82° 1/2"'))
+    return j, {}
+
+
+# ------------------------------------------------------------------------------------------- Counterbore
+@case
+def counterbore_bigger_than_any_cutter_and_bottom(doc):
+    cuts = [cyl(20, 25, 2.75), cyl(20, 25, 8, z0=6, h=10),          # Ø16 cbore on top: no cutter
+            cyl(60, 25, 2.75), cyl(60, 25, 5, z0=-1, h=6.5)]        # Ø10 cbore on the bottom
+    j = job_for(doc, "CboreBig", plate(80, 50, 12, cuts))
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Counterbore)
+    jm.add(j, OPS.Counterbore, direction="-Z (Bottom)", tool=tool("Counterbore M5 socket head (10.0 / pilot 5.5)"))
+    return j, {}
+
+
+# ----------------------------------------------------------------------------------------- Mill (bushing)
+@case
+def mill_no_matching_end_mill(doc):
+    s = Part.makeBox(60, 40, 15).cut(cyl(30, 20, 3.5, z0=10, h=10))       # Ø7 flat: no 7 mm end mill
+    j = job_for(doc, "MillNone", s)
+    jm.add(j, OPS.MillBushing, tool=tool("End mill 8 mm"))
+    return j, {}
+
+
+@case
+def mill_deep_flat_bottom(doc):
+    s = Part.makeBox(60, 40, 40).cut(cyl(30, 20, 5, z0=10, h=40))          # Ø10 x 30 deep
+    j = job_for(doc, "MillDeep", s)
+    jm.add(j, OPS.MillBushing, tool=tool("End mill 10 mm"))
+    return j, {}
+
+
+@case
+def mill_big_counterbore_no_bushing(doc):
+    s = Part.makeBox(80, 80, 20).cut([cyl(40, 40, 5), cyl(40, 40, 15, z0=12, h=10)])   # Ø30 cbore
+    j = job_for(doc, "MillBig", s)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.MillBushing, tool=tool("End mill 16 mm"))
+    return j, {}
+
+
+@case
+def mill_tiny_end_mill_steel(doc):
+    s = Part.makeBox(40, 30, 10).cut(cyl(20, 15, 1.0, z0=7, h=5))
+    j = job_for(doc, "MillTiny", s)
+    j.Material = "Mild steel"
+    jm.add(j, OPS.MillBushing, tool=tool("End mill 2 mm"))
+    return j, {}
+
+
+@case
+def mill_inch_end_mill(doc):
+    s = Part.makeBox(60, 40, 15).cut(cyl(30, 20, 3.175, z0=9, h=10))
+    j = job_for(doc, "MillInch", s)
+    jm.add(j, OPS.MillBushing, tool=tool('End mill 1/4"'))
+    return j, {}
+
+
+# ------------------------------------------------------------------------------------------------ Punch
+@case
+def punch_on_top_and_on_round(doc):
+    j = job_for(doc, "PunchTop", plate(80, 50, 3, [cyl(10, 10, 2), cyl(70, 40, 2), cyl(40, 25, 0.5)]))
+    jm.add(j, OPS.Punch, tool=tool('Centre punch 1/4" body'))
+    return j, {}
+
+
+@case
+def punch_radial_round_bar(doc):
+    s = Part.makeCylinder(12, 80, V(0, 0, 0), V(1, 0, 0)).cut([Part.makeCylinder(2.0, 30, V(x, 0, -15))
+                                                                for x in (20, 60)])
+    j = job_for(doc, "PunchRound", s)
+    jm.add(j, OPS.Punch, tool=tool('Centre punch 1/4" body'))
+    return j, {}
+
+
+# --------------------------------------------------------------------------------------- Cut to length
+@case
+def cutoff_no_allowance(doc):
+    j = job_for(doc, "CutNone", Part.makeBox(100, 40, 10))
+    set_stock(j, LengthAllowance=0.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    return j, {"no_jigs_ok": True}
+
+
+@case
+def cutoff_round_bar_long(doc):
+    j = job_for(doc, "CutRound", Part.makeCylinder(10, 260, V(0, 0, 0), V(1, 0, 0)))
+    set_stock(j, LengthAllowance=6.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    return j, {}
+
+
+@case
+def cutoff_tiny_part(doc):
+    j = job_for(doc, "CutTiny", Part.makeBox(8, 10, 10))
+    set_stock(j, LengthAllowance=4.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Jeweller's saw"))
+    return j, {}
+
+
+@case
+def cutoff_one_end_only(doc):
+    j = job_for(doc, "CutOneEnd", Part.makeBox(90, 40, 10))
+    set_stock(j, LengthAllowance=5.0, Alignment="Flush to corner")
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    return j, {}
+
+
+# ---------------------------------------------------------------------------------------------- Saw cut
+@case
+def saw_step_in_thin_sheet(doc):
+    s = Part.makeBox(80, 40, 3).cut(Part.makeBox(30, 42, 1.5, V(50, -1, 1.5)))
+    j = job_for(doc, "SawThin", s)
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    return j, {}
+
+
+@case
+def saw_no_faces_on_plain_block(doc):
+    j = job_for(doc, "SawNone", Part.makeBox(60, 40, 20), StockType="Bounding box")
+    jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    return j, {"no_jigs_ok": True}
+
+
+@case
+def saw_angled_face(doc):
+    s = Part.makeBox(80, 40, 20)
+    wedge = Part.Face(Part.makePolygon([V(50, -1, 20.01), V(81, -1, 20.01), V(81, -1, 5), V(50, -1, 20.01)])
+                      ).extrude(V(0, 42, 0))
+    s = s.cut(wedge)
+    j = job_for(doc, "SawAngle", s)
+    jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    return j, {}
+
+
+@case
+def saw_notch_full_depth(doc):
+    s = Part.makeBox(80, 40, 10).cut(Part.makeBox(10, 20, 12, V(35, -1, -1)))
+    j = job_for(doc, "SawNotch", s)
+    jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    return j, {}
+
+
+# --------------------------------------------------------------------------------------- Dremel profile
+@case
+def profile_sharp_inside_corners(doc):
+    s = Part.Face(Part.makePolygon([V(0, 0, 0), V(60, 0, 0), V(60, 40, 0), V(32, 40, 0), V(30, 10, 0),
+                                    V(28, 40, 0), V(0, 40, 0), V(0, 0, 0)])).extrude(V(0, 0, 4))
+    j = job_for(doc, "SharpV", s, StockType="Bounding box")
+    jm.add(j, OPS.DremelProfile, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    return j, {}
+
+
+@case
+def profile_thick_and_tiny(doc):
+    s = Part.makeCylinder(6, 30)
+    j = job_for(doc, "TinyThick", s, StockType="Bounding box")
+    jm.add(j, OPS.DremelProfile, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    return j, {}
+
+
+# ---------------------------------------------------------------------------------------- Dremel pocket
+@case
+def pocket_narrow_and_deep(doc):
+    s = Part.makeBox(80, 50, 20).cut([Part.makeBox(30, 1.2, 3, V(10, 10, 17.5)),     # 1.2 mm wide
+                                      Part.makeBox(20, 20, 15, V(50, 15, 6))])        # 14 deep
+    j = job_for(doc, "PocketBad", s)
+    jm.add(j, OPS.DremelPocket, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    return j, {}
+
+
+@case
+def pocket_with_island(doc):
+    s = Part.makeBox(80, 60, 10).cut(Part.makeBox(50, 40, 4, V(15, 10, 7))).fuse(
+        Part.makeBox(10, 10, 4, V(35, 25, 6))).removeSplitter()
+    j = job_for(doc, "PocketIsland", s)
+    jm.add(j, OPS.DremelPocket, tool=tool('Dremel 1/8" router bit + 5/16" bushing'))
+    return j, {}
+
+
+# ----------------------------------------------------------------------------------------- Straightedge
+@case
+def straightedge_round_part(doc):
+    j = job_for(doc, "SERound", Part.makeCylinder(30, 5), StockType="Bounding box")
+    jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    return j, {}
+
+
+@case
+def straightedge_shallow_angle(doc):
+    s = Part.Face(Part.makePolygon([V(0, 0, 0), V(100, 0, 0), V(100, 33, 0), V(0, 50, 0), V(0, 0, 0)])
+                  ).extrude(V(0, 0, 3))
+    j = job_for(doc, "SEShallow", s, StockType="Bounding box")
+    jm.add(j, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)"))
+    return j, {}
+
+
+# ---------------------------------------------------------------------------------------- Filing guide
+@case
+def file_curved_tiny(doc):
+    j = job_for(doc, "FileTiny", Part.makeCylinder(5, 3), StockType="Bounding box")
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    return j, {}
+
+
+@case
+def file_one_face_of_block(doc):
+    s = Part.makeBox(60, 40, 15)
+    j = job_for(doc, "FileOne", s)
+    set_stock(j, StockType="Bounding box", ExtXpos=1.5)
+    o = jm.add(j, OPS.FileGuide, direction="+X (Right)", tool=tool("Flat file + 3 mm steel strip"))
+    o.Faces = [face(s, facing("x", 1, 60))]
+    return j, {"need_jigs": 1}
+
+
+# ---------------------------------------------------------------------------------------- Sander radius
+@case
+def sander_no_pivot_hole(doc):
+    s = Part.makeBox(60, 30, 6).fuse(Part.makeCylinder(15, 6, V(60, 15, 0))).removeSplitter()
+    j = job_for(doc, "SandNoPivot", s, StockType="Bounding box")
+    jm.add(j, OPS.SanderRadius, tool=tool("Disc sander"))
+    return j, {}
+
+
+@case
+def sander_both_ends_and_concave(doc):
+    s = Part.makeBox(80, 30, 6, V(15, 0, 0)).fuse([Part.makeCylinder(15, 6, V(15, 15, 0)),
+                                                    Part.makeCylinder(15, 6, V(95, 15, 0))]).removeSplitter()
+    s = s.cut([cyl(15, 15, 3), cyl(95, 15, 3), cyl(55, 35, 10)])        # pivots + a concave scallop
+    j = job_for(doc, "SandBoth", s, StockType="Bounding box")
+    jm.add(j, OPS.SanderRadius, tool=tool("Disc sander"))
+    return j, {}
+
+
+# ------------------------------------------------------------------------------------- Blank template
+@case
+def blank_plate_bigger_than_bed(doc):
+    j = job_for(doc, "BlankBig", plate(320, 250, 3, [cyl(20, 20, 3)]))
+    set_stock(j, StockType="Bounding box", ExtXpos=3, ExtYpos=3)
+    jm.add(j, OPS.BlankTemplate)
+    return j, {}
+
+
+@case
+def blank_tiny(doc):
+    j = job_for(doc, "BlankTiny", plate(12, 8, 1))
+    set_stock(j, StockType="Bounding box", ExtXpos=2, ExtYpos=2)
+    jm.add(j, OPS.BlankTemplate)
+    return j, {}
+
+
+# ------------------------------------------------------------------------------- mixed / whole-job abuse
+@case
+def everything_inch_units(doc):
+    j, exp = W.wf_every_operation(doc)
+    j.SheetUnits = "inch"
+    return j, {}
+
+
+@case
+def ops_in_the_wrong_order(doc):
+    """Filing guide before the holes it should pin into, tap before drill: must still work or say why."""
+    s = plate(100, 50, 8, [cyl(20, 25, 2.5), cyl(80, 25, 3.0)])
+    j = job_for(doc, "WrongOrder", s, StockType="Bounding box", ExtXpos=2.0)
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def operation_disabled_and_tool_deleted(doc):
+    j = job_for(doc, "Disabled", plate(60, 40, 6, [cyl(20, 20, 2.5)]))
+    o = jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    o.ToolName = "a tool that isn't in the library"
+    d = jm.add(j, OPS.Drill)
+    d.Active = False
+    return j, {}
+
+
+@case
+def rework_part_some_holes_exist(doc):
+    s = plate(80, 50, 8, [cyl(20, 25, 2.5), cyl(60, 25, 3.3)])
+    j = job_for(doc, "Rework", s)
+    set_stock(j, StockType="Part - some holes already made")
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    return j, {}
+
+
+# ======================================================================================= round two
+@case
+def r2_cross_drilled_holes(doc):
+    s = Part.makeBox(60, 40, 30).cut([cyl(30, 20, 3), Part.makeCylinder(2.5, 80, V(-1, 20, 15), V(1, 0, 0))])
+    j = job_for(doc, "Cross", s)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Tap, direction="+X (Right)", tool=tool("Tap M6x1"))
+    return j, {}
+
+
+@case
+def r2_hole_on_sloped_face(doc):
+    wedge = Part.Face(Part.makePolygon([V(0, 0, 0), V(80, 0, 0), V(80, 0, 10), V(0, 0, 30), V(0, 0, 0)])
+                      ).extrude(V(0, 40, 0))
+    s = wedge.cut([cyl(20, 20, 2.5), cyl(60, 20, 2.5)])
+    j = job_for(doc, "Sloped", s)
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def r2_tube_wall_holes(doc):
+    tube = Part.makeCylinder(15, 80, V(0, 0, 0), V(1, 0, 0)).cut(Part.makeCylinder(12, 82, V(-1, 0, 0), V(1, 0, 0)))
+    s = tube.cut([Part.makeCylinder(2.0, 40, V(x, 0, -20)) for x in (20, 60)])
+    j = job_for(doc, "Tube", s)
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def r2_rotated_and_moved_part(doc):
+    """The part's Placement is rotated 37 deg and moved - jigs must still land on it."""
+    s = plate(80, 40, 8, [cyl(20, 20, 2.75), cyl(60, 20, 2.5)])
+    p = feature(doc, "Rotated", s)
+    p.Placement = App.Placement(V(130, -45, 12), App.Rotation(V(0, 0, 1), 37))
+    doc.recompute()
+    j = jm.new_job(p, doc)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    return j, {}
+
+
+@case
+def r2_steps_on_both_ends(doc):
+    """The user's case: cuts on both sides - each fence must sit on metal that stays."""
+    s = Part.makeBox(120, 40, 12).cut([Part.makeBox(20, 42, 5, V(-1, -1, 7)), Part.makeBox(20, 42, 5, V(101, -1, 7))])
+    j = job_for(doc, "TwoSteps", s)
+    jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    return j, {}
+
+
+@case
+def r2_file_both_long_sides(doc):
+    s = Part.makeBox(100, 36, 10)
+    j = job_for(doc, "FileBoth", s)
+    set_stock(j, StockType="Bounding box", ExtYpos=1.5, ExtYneg=1.5)
+    a = jm.add(j, OPS.FileGuide, direction="+Y (Back)", tool=tool("Flat file + 3 mm steel strip"))
+    a.Faces = [face(s, facing("y", 1, 36))]
+    b = jm.add(j, OPS.FileGuide, direction="-Y (Front)", tool=tool("Flat file + 3 mm steel strip"))
+    b.Faces = [face(s, facing("y", -1, 0))]
+    return j, {"need_jigs": 2}
+
+
+@case
+def r2_file_face_from_wrong_side(doc):
+    """Picking a side face with the operation still working from the top: it must say which side to set."""
+    s = Part.makeBox(100, 36, 10)
+    j = job_for(doc, "FileWrong", s)
+    set_stock(j, StockType="Bounding box", ExtYpos=1.5)
+    o = jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    o.Faces = [face(s, facing("y", 1, 36))]
+    return j, {"no_jigs_ok": True, "expect": "set the operation's side (Direction) to +Y (Back)"}
+
+
+@case
+def r2_chamfer_both_corners_no_holes(doc):
+    s = Part.Face(Part.makePolygon([V(0, 0, 0), V(90, 0, 0), V(100, 10, 0), V(100, 30, 0), V(90, 40, 0),
+                                    V(0, 40, 0), V(0, 0, 0)])).extrude(V(0, 0, 6))
+    j = job_for(doc, "Chamfers", s, StockType="Bounding box")
+    jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    return j, {}
+
+
+@case
+def r2_bar_along_y_and_z(doc):
+    j = job_for(doc, "BarY", Part.makeBox(20, 140, 10).cut([cyl(10, 30, 2.75), cyl(10, 110, 2.75)]))
+    set_stock(j, LengthAllowance=4.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def r2_tall_part_bar_along_z(doc):
+    j = job_for(doc, "BarZ", Part.makeBox(20, 20, 120).cut([Part.makeCylinder(2.5, 30, V(-1, 10, 60), V(1, 0, 0))]))
+    set_stock(j, LengthAllowance=4.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    jm.add(j, OPS.Drill, direction="-X (Left)")
+    return j, {}
+
+
+@case
+def r2_wood_and_plastic(doc):
+    j = job_for(doc, "Wood", plate(80, 50, 12, [cyl(20, 25, 3), cyl(60, 25, 5, z0=6, h=10), cyl(60, 25, 2.75)]))
+    j.Material = "Wood"
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Counterbore, tool=tool("Counterbore M5 socket head (10.0 / pilot 5.5)"))
+    return j, {}
+
+
+@case
+def r2_mill_flat_hole_crossing_window(doc):
+    s = Part.makeBox(80, 50, 12).cut([Part.makeBox(30, 10, 14, V(25, 20, -1)), cyl(25, 25, 4, z0=6, h=10)])
+    j = job_for(doc, "MillWin", s)
+    jm.add(j, OPS.MillBushing, tool=tool("End mill 8 mm"))
+    return j, {}
+
+
+@case
+def r2_tap_m2_and_slot_end(doc):
+    s = Part.makeBox(60, 40, 6).cut([cyl(10, 10, 0.8),
+                                     Part.makeBox(20, 6, 8, V(30, 17, -1)), cyl(30, 20, 3)])   # slot end Ø6
+    j = job_for(doc, "TapSmall", s)
+    jm.add(j, OPS.Tap, tool=tool("Tap M2x0.4"))
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    return j, {}
+
+
+@case
+def r2_sander_pivot_off_centre(doc):
+    s = Part.makeBox(60, 30, 6).fuse(Part.makeCylinder(15, 6, V(60, 15, 0))).removeSplitter()
+    s = s.cut(cyl(20, 15, 3))                      # a hole, but not at the arc's centre
+    j = job_for(doc, "SandOff", s, StockType="Bounding box")
+    jm.add(j, OPS.SanderRadius, tool=tool("Disc sander"))
+    return j, {}
+
+
+@case
+def r2_punch_from_side_tall(doc):
+    s = Part.makeBox(30, 20, 90).cut([Part.makeCylinder(2.0, 10, V(15, -1, z), V(0, 1, 0)) for z in (15, 45, 75)])
+    j = job_for(doc, "PunchSide", s)
+    jm.add(j, OPS.Punch, direction="-Y (Front)", tool=tool('Centre punch 1/4" body'))
+    return j, {}
+
+
+@case
+def r2_cutoff_with_holes_at_the_ends(doc):
+    s = Part.makeBox(100, 30, 10).cut([cyl(3.5, 15, 2.5), cyl(96.5, 15, 2.5)])
+    j = job_for(doc, "CutHoles", s)
+    set_stock(j, LengthAllowance=4.0)
+    jm.add(j, OPS.Cutoff, tool=tool("Hacksaw"))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def r2_motor_mount_inch_steel_everything(doc):
+    j, exp = W.wf_motor_mount_demo(doc)
+    j.SheetUnits = "inch"
+    j.Material = "Stainless steel"
+    return j, {"tweak": lambda js: [setattr(x, "Bushings", "Steel drill bushings") for x in js
+                                    if x.Family in ("drill", "counterbore", "mill")]}
+
+
+# =============================================================================================== runner
+def coded(msg, level):
+    c = ERR.classify(msg, level)
+    return c not in ("JM-W900", "JM-E900")
+
+
+def run(fn):
+    name = fn.__name__
+    fails, notes = [], []
+    t0 = time.time()
+
+    def bad(what, detail=""):
+        fails.append("%s%s" % (what, (": " + str(detail).strip()[-700:]) if detail else ""))
+
+    try:
+        doc = App.newDocument(name)
+        job, exp = fn(doc)
+        doc.recompute()
+    except Exception:
+        bad("CRASH building the case", traceback.format_exc())
+        return name, fails, notes, time.time() - t0
+    for o in jm.operations(job):
+        for w in o.Warnings:
+            if not coded(w, "warn"):
+                bad("uncoded operation warning", "%s: %s" % (o.Label, w))
+    try:
+        jigs = jm.generate(job)
+        doc.recompute()
+        if exp.get("tweak"):
+            exp["tweak"](jm.jigs(job))
+            doc.recompute()
+    except Exception:
+        bad("CRASH generating jigs", traceback.format_exc())
+        return name, fails, notes, time.time() - t0
+    jigs = jm.jigs(job)
+    good = [g for g in jigs if not g.Shape.isNull() and g.Shape.Solids]
+    if exp.get("need_jigs") and len(good) < exp["need_jigs"]:
+        bad("expected %d usable jigs, got %d" % (exp["need_jigs"], len(good)),
+            "; ".join("%s: %s" % (g.Label, list(g.Warnings)) for g in jigs))
+    if exp.get("expect"):
+        said = " ".join([w for o in jm.operations(job) for w in o.Warnings] + [w for g in jigs for w in g.Warnings])
+        if exp["expect"] not in said:
+            bad("didn't say what was expected", "wanted '%s' in: %s" % (exp["expect"], said[:300]))
+    if not jigs and not exp.get("no_jigs_ok"):
+        if not any(o.Warnings for o in jm.operations(job)):
+            bad("no jigs and no warning saying why")
+    for g in jigs:
+        for w in g.Warnings:
+            if not w.startswith("INFO") and not coded(w, "warn"):
+                bad("uncoded jig warning", "%s: %s" % (g.Label, w))
+        sh = g.Shape
+        if sh.isNull() or not sh.Solids:
+            if not any(not w.startswith("INFO") for w in g.Warnings):
+                bad("empty jig with no warning", g.Label)
+            continue
+        if not sh.isValid():
+            bad("invalid jig shape", g.Label)
+        # (closedness is checked on the exported STLs below - the same test a slicer applies)
+        try:
+            st = JIG.jig_stock(g)
+            if g.Family not in ("saw",):           # saw fences after the first are laid out beside the stock
+                ov = sh.common(st).Volume
+                if ov > 0.5:
+                    bad("jig overlaps the stock", "%s by %.1f mm3" % (g.Label, ov))
+            if g.Family not in ("saw", "sander", "blank"):   # these are laid out / used off the part
+                gap = sh.distToShape(st)[0]
+                if gap > P_num(g.Clearance) + 1.5:
+                    bad("jig floats away from the stock", "%s is %.1f mm from it" % (g.Label, gap))
+        except Exception:
+            bad("CRASH checking jig vs stock", traceback.format_exc())
+    try:
+        res = jm.check(job)
+        for lv, m in res:
+            if lv in ("warn", "error") and not coded(m, lv):
+                bad("uncoded check message", m)
+            if lv == "error":
+                notes.append("check error: " + m[:160])
+    except Exception:
+        bad("CRASH in Check job", traceback.format_exc())
+    try:
+        sim = SIM.simulate(job)
+        cut_in = part_shape(job.Model).cut(sim["shape"])
+        # skins thinner than 0.03 mm are a drill 0.005 mm over the modelled size - no tool holds that
+        real = [x for x in cut_in.Solids if x.Volume > 1e-6 and 2 * x.Volume / max(x.Area, 1e-9) > 0.03]
+        over = sum(x.Volume for x in real)
+        if over > 1.0:
+            bad("the program cuts into the part", "%.1f mm3" % over)
+    except Exception:
+        bad("CRASH simulating", traceback.format_exc())
+    for units in ("mm", "inch"):
+        try:
+            job.SheetUnits = units
+            text = " ".join(x for _, ls in shopsteps.stages(job) for x in ls)
+            if JUNK.search(text):
+                bad("template junk in shop steps (%s)" % units, JUNK.search(text).group(0) + " in " +
+                    text[max(0, JUNK.search(text).start() - 80):JUNK.search(text).end() + 40])
+        except Exception:
+            bad("CRASH in shop steps (%s)" % units, traceback.format_exc())
+    try:
+        out = tempfile.mkdtemp(prefix="brk_")
+        path, files = post.post_process(job, out)
+        html = re.sub(r"<[^>]+>", " ", open(path).read())
+        html = re.sub(r"<svg.*?</svg>", " ", html, flags=re.S)
+        m = JUNK.search(html)
+        if m:
+            bad("template junk in the sheet", html[max(0, m.start() - 80):m.end() + 40])
+        if trimesh is not None:
+            for f in files:
+                if f.lower().endswith(".stl"):
+                    try:
+                        msh = trimesh.load(os.path.join(out, f), force="mesh")
+                        if len(msh.faces) and not msh.is_watertight:
+                            bad("STL not closed", f)
+                    except Exception as ex:
+                        bad("STL unreadable", "%s %r" % (f, ex))
+    except Exception:
+        bad("CRASH post-processing", traceback.format_exc())
+    notes.append("%d jig(s): %s" % (len(jigs), "; ".join(g.Label for g in jigs)[:150]))
+    return name, fails, notes, time.time() - t0
+
+
+if __name__ == "__main__":
+    picked = [c for c in CASES if not ARGS or any(a in c.__name__ for a in ARGS)]
+    total = 0
+    for fn in picked:
+        try:
+            name, fails, notes, secs = run(fn)
+        except Exception:
+            name, fails, notes, secs = fn.__name__, ["HARNESS CRASH: " + traceback.format_exc()[-600:]], [], 0.0
+        total += bool(fails)
+        print("%-4s %-46s %5.1fs" % ("ok" if not fails else "FAIL", name, secs), flush=True)
+        for f in fails:
+            print("       x " + f.replace("\n", "\n         "), flush=True)
+        if os.environ.get("VERBOSE"):
+            for n in notes:
+                print("       - " + n)
+    print("%d / %d cases clean" % (len(picked) - total, len(picked)))

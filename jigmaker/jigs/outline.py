@@ -82,10 +82,36 @@ def offset_faces(faces, d, join=0):
     return out
 
 
-def removal(stock_shape, model_shape, direction, which):
+def _offset_faces(faces, d):
+    """2D offset of flat faces (arc corners), merged; [] when it closes up."""
+    out = []
+    for f in faces:
+        try:
+            out += list(f.makeOffset2D(d, 0, False, False, False).Faces)
+        except Exception:
+            if d < 0:
+                continue                  # shrank to nothing
+            out.append(f)
+    if len(out) > 1:
+        fu = G.fuse2d(out)
+        out = list(fu.Faces) if fu is not None else out
+    return out
+
+
+def reach_limit(region_faces, tool_r):
+    """The part of a 2D waste region a round tool of radius tool_r can sweep (morphological opening): what's
+    narrower than the tool, and sharp inside corners, stay."""
+    if tool_r <= 1e-3 or not region_faces:
+        return region_faces
+    shrunk = _offset_faces(region_faces, -tool_r)
+    return _offset_faces(shrunk, tool_r) if shrunk else []
+
+
+def removal(stock_shape, model_shape, direction, which, tool_r=0.0):
     """Material an operation takes away (for previews and the simulation), global coords.
     which: 'outline' (outside the part's outline), 'pockets' (windows + pockets),
-    'ends' (beyond the part's ends along the bar)."""
+    'ends' (beyond the part's ends along the bar). tool_r: a round cutter's radius - it can't get into gaps
+    narrower than itself or into sharp inside corners, so those stay."""
     r = regions(stock_shape, model_shape, direction)
     S, M = r["S"], r["M"]
     bb = S.BoundBox
@@ -94,6 +120,23 @@ def removal(stock_shape, model_shape, direction, which):
     if which in ("outline", "file"):
         kp = prism(r["keeper"], z0, z1)
         res = waste.cut(kp) if kp else waste
+        if which == "outline" and tool_r > 1e-3 and kp:
+            # where the bit's centre can go: outside the part grown by the bit radius; it sweeps that grown back
+            m = tool_r + 2.0 + max(bb.XLength, bb.YLength) * 0.05
+            box = Part.Face(Part.makePolygon([App.Vector(bb.XMin - m, bb.YMin - m, 0),
+                                              App.Vector(bb.XMax + m, bb.YMin - m, 0),
+                                              App.Vector(bb.XMax + m, bb.YMax + m, 0),
+                                              App.Vector(bb.XMin - m, bb.YMax + m, 0),
+                                              App.Vector(bb.XMin - m, bb.YMin - m, 0)]))
+            try:
+                grown = _offset_faces(r["keeper"], tool_r)
+                centre = box.cut(grown) if grown else box
+                swept = _offset_faces(list(centre.Faces), tool_r)
+                sp = prism(swept, z0, z1) if swept else None
+                if sp is not None:
+                    res = res.common(sp)
+            except Exception:
+                pass
         if which == "file" and r["windows"]:       # filing also finishes inside cut-outs
             wp = prism(r["windows"], z0, z1)
             if wp:
@@ -102,7 +145,7 @@ def removal(stock_shape, model_shape, direction, which):
                 except Exception:
                     pass
     elif which == "pockets":
-        pp = prism(r["opened"] or (r["windows"] + r["pockets"]), z0, z1)
+        pp = prism(reach_limit(r["opened"] or (r["windows"] + r["pockets"]), tool_r), z0, z1)
         res = waste.common(pp) if pp else Part.Shape()
     else:
         mb = M.BoundBox

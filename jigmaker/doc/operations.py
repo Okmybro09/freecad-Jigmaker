@@ -277,6 +277,11 @@ class Operation(P.Proxy):
     def warnings(self, v):
         return []
 
+    def nothing_reason(self, v):
+        """Why a hole operation found nothing to do (shown instead of silently making no jig)."""
+        return ("Nothing for this %s to do from %s - no hole there it can make. Check the side (Direction), the "
+                "tool, and the holes picked." % (self.KIND, v.obj.Direction))
+
     def hand_regions(self, obj):
         """[(solid, advice)] waste this operation leaves for the hand on purpose."""
         return []
@@ -329,6 +334,11 @@ class Operation(P.Proxy):
                 warnings.append("The Ø%.2f mm hole(s) would be drilled %s - %.2f mm over size, the closest drill in "
                                 "your set. If the fit matters, get a %s drill (then add it in Settings > My drills)."
                                 % (hd, st.drill_name, diff, DR.suggest(hd)))
+        if not keys and not warnings and all(f in GUIDE_FAMILIES for f in self.FAMILIES) and \
+                getattr(obj, "Active", True):
+            why = self.nothing_reason(v)
+            if why:
+                warnings.append(why)
         obj.Warnings = warnings + self.warnings(v)
         n = len(keys)
         obj.Summary = "%s%s%s" % (self.KIND, (" - " + t["name"]) if t else "", (", %d hole(s)" % n) if n else "")
@@ -455,6 +465,12 @@ class ChainDrill(Operation):
     FACES_HELP = ("Roughing out down to: %s (a grid of holes, each as deep as the waste goes).",
                   "None chosen: a chain round the part's outline (and a grid in blind pockets). Pick the floor or a "
                   "wall of a pocket / step / slot to rough out just that.")
+
+    def nothing_reason(self, v):
+        d = v.tool["diameter"] if v.tool else v.num("ChainDiameter")
+        return ("No room for a single chain hole from %s: the openings are narrower than the chain drill (%.2f mm) "
+                "plus the finish allowance each side, or there's no waste. Cut a narrow slot with a jeweller's saw "
+                "and file it, or set a smaller ChainDiameter." % (v.obj.Direction, d))
 
     def make_steps(self, v, family):
         if family != "drill":
@@ -639,11 +655,22 @@ class Ream(Operation):
                     continue
                 under = t["diameter"] - (0.2 if t["diameter"] <= 6 else 0.3)
                 name, dd, _ = DR.snap(under, p["DrillSet"], "Next smaller", p["MyDrills"])
-                out.append(STEP.make(h, entry, d, depth, through, dd, name, "DRILL", family, v.label,
-                                     ["undersize for %.2f reamer" % t["diameter"]]))
+                st = STEP.make(h, entry, d, depth, through, dd, name, "DRILL", family, v.label,
+                               ["undersize for %.2f reamer" % t["diameter"]])
+                if not through and not getattr(h, "point_bottom", False):
+                    tip = 0.5 * dd / math.tan(math.radians(59.0))       # point stops at the modelled floor
+                    st.depth, st.tip_extra = max(depth - tip, 0.5), tip
+                out.append(st)
             elif family == "ream":
-                out.append(STEP.make(h, entry, d, depth, through, t["diameter"], t["name"].replace("Reamer ", ""),
-                                     "REAM", family, v.label, ["slow, plenty of oil, don't reverse"], tip=0.5))
+                notes = ["slow, plenty of oil, don't reverse"]
+                rd = depth
+                if not through and not getattr(h, "point_bottom", False):
+                    # a reamer's lead chamfer can't reach into the corner of a flat floor
+                    rd = max(depth - 1.0, 0.5)
+                    notes.append("blind: the last 1 mm stays drill size - model it deeper or use a bottoming "
+                                 "reamer if the pin must go right in")
+                out.append(STEP.make(h, entry, d, rd, through, t["diameter"], t["name"].replace("Reamer ", ""),
+                                     "REAM", family, v.label, notes, tip=0.5))
         return out
 
 
@@ -726,6 +753,11 @@ class MillBushing(Operation):
 
     def drills_itself(self, obj, h):
         return h.flat_bottom
+
+    def nothing_reason(self, v):
+        d = v.tool["diameter"] if v.tool else 0.0
+        return ("Nothing for this %s to do from %s: no flat-bottom hole or counterbore of %.2f mm (the end mill's "
+                "size) there. Pick the end mill that matches the hole." % (self.KIND, v.obj.Direction, d))
 
     def _sizes(self, v):
         t = v.tool
@@ -815,6 +847,8 @@ class Punch(Operation):
             try:
                 st = STEP.make(h, entry, d, depth, through, h.diameter, "", "DRILL", "punch", v.label)
                 st.tip_extra = 0.3 * h.diameter
+                if not through and not getattr(h, "point_bottom", False):
+                    st.depth = max(depth - 0.5 * h.diameter / math.tan(math.radians(59.0)), 0.5)
                 bodies.append(STEP.step_body(st))
             except Exception:
                 pass
@@ -859,11 +893,41 @@ class DremelProfile(TemplateOp):
         return ["ROUTE outline with %s - set the bit to reach %.1f mm below the template, several shallow passes"
                 % (t["name"], min(T.XLength, T.YLength, T.ZLength) + 0.5)]
 
+    def removed(self, v):
+        try:
+            return JO.removal(v.stock, v.model, v.direction, self.REMOVAL, _bit_r(v.tool))
+        except Exception:
+            return TemplateOp.removed(self, v)
+
     def warnings(self, v):
         t = v.tool
+        out = []
         if t and t.get("max_depth") and v.stock.BoundBox.ZLength > t["max_depth"]:
-            return ["The stock may be thicker than the bit can cut (%.1f mm) - check the depth." % t["max_depth"]]
+            out.append("The stock may be thicker than the bit can cut (%.1f mm) - check the depth." % t["max_depth"])
+        out += _unreached(self, v, "outline")
+        return out
+
+
+def _bit_r(t):
+    return 0.5 * t["diameter"] if t and t.get("diameter") else 0.0
+
+
+def _unreached(op, v, which):
+    """Words when a round bit can't reach part of the waste (gaps narrower than it, sharp inside corners)."""
+    r = _bit_r(v.tool)
+    if r <= 0:
         return []
+    try:
+        full = JO.removal(v.stock, v.model, v.direction, which)
+        got = JO.removal(v.stock, v.model, v.direction, which, r)
+        left = (full.Volume if not full.isNull() else 0.0) - (got.Volume if not got.isNull() else 0.0)
+    except Exception:
+        return []
+    if left > 1.0:
+        return ["The Ø%.2f mm bit can't reach %.0f mm3 of the waste - gaps narrower than the bit and sharp inside "
+                "corners (they come out R%.2f). File / saw those out by hand, or use a smaller bit."
+                % (2 * r, left, r)]
+    return []
 
 
 class DremelPocket(TemplateOp):
@@ -890,7 +954,10 @@ class DremelPocket(TemplateOp):
                 return self._chosen(v)["removal"] or Part.Shape()
             except Exception:
                 return Part.Shape()
-        return TemplateOp.removed(self, v)
+        try:
+            return JO.removal(v.stock, v.model, v.direction, self.REMOVAL, _bit_r(v.tool))
+        except Exception:
+            return TemplateOp.removed(self, v)
 
     def template(self, obj, stock, p):
         v = self.view(obj)
@@ -920,7 +987,7 @@ class DremelPocket(TemplateOp):
 
     def warnings(self, v):
         if not v.faces:
-            return []
+            return _unreached(self, v, "pockets")
         try:
             ch = self._chosen(v)
         except Exception as ex:

@@ -458,3 +458,15 @@ def rect_circle(x0, x1, y0, y1, c, r):
     nx = min(max(c.x, x0), x1)
     ny = min(max(c.y, y0), y1)
     return (nx - c.x) ** 2 + (ny - c.y) ** 2 < r * r
+
+
+SIDE_NAMES = (((1, 0, 0), "+X (Right)"), ((-1, 0, 0), "-X (Left)"), ((0, 1, 0), "+Y (Back)"),
+              ((0, -1, 0), "-Y (Front)"), ((0, 0, 1), "+Z (Top)"), ((0, 0, -1), "-Z (Bottom)"))
+
+
+def side_name(n):
+    """'+Y (Back)' for a direction along an axis (the names the Direction setting uses), else None."""
+    for (x, y, z), name in SIDE_NAMES:
+        if n.x * x + n.y * y + n.z * z > 0.999:
+            return name
+    return None

@@ -93,3 +93,13 @@ down (a lower floor). `doc.jig.build_template` warns on a one-pin profile / fili
 RIB / pads round bores and pin holes). `Drill.make_steps` stops a flat-bottom hole's point at the floor.
 `jigs.outline.straightedge_template` keeps only pieces over waste. `gui.samples.every_operation` + workflow
 `every_operation` (all 16 kinds; asserts two pins, pins in reamed holes, hollowing).
+
+1.6.2 (break-it pass): `tests/break_ops.py` - 69 adversarial cases over all 16 operations with invariants (no
+crash, no cut into the part beyond a 0.03 mm skin, jigs valid / not overlapping / not floating off the stock,
+closed STLs, every warning coded, `expect` / `need_jigs` per case). Fixes: `jigs.chain.chain_outline` ring check
+for clearing holes beside islands + points stop at blind floors; `jigs.outline.removal(..., tool_r)` with
+`reach_limit` / grown-keeper sweep (round bit can't reach narrow gaps / sharp inside corners; `_unreached` →
+JM-W418) used by DremelProfile / DremelPocket; Ream pilot point + reamer lead body (`steps.step_body` REAM);
+`Operation.nothing_reason` (JM-W413; ChainDrill / MillBushing override); tiles no longer translated 6 mm
+(`guide.build_one`); `pocket.pocket_regions` names the side to set (`geom.base.side_name`, JM-W419); Punch removal
+point stops at floors; codes JM-W414..W417.

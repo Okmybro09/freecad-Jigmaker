@@ -98,6 +98,14 @@ def step_body(st):
     if st.kind in ("CBORE", "MILL"):
         d = unit(st.direction)
         return Part.makeCylinder(st.drill_d / 2, st.depth + 0.5, st.entry - d * st.depth, d)
+    if st.kind == "REAM" and not st.through:
+        # a reamer's end is a short 45 deg lead, not a drill point
+        d = unit(st.direction)
+        r = st.drill_d / 2
+        lead = min(0.3, 0.9 * r)
+        bottom = st.entry - d * st.depth
+        return Part.makeCylinder(r, st.depth + 1.0, bottom, d).fuse(
+            Part.makeCone(r, r - lead, lead, bottom, -d))
     return drill_tool_body(st)
 
 

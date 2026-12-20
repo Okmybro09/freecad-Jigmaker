@@ -34,8 +34,15 @@ def pocket_regions(stock_shape, model_shape, direction, names):
             got = [x for x in got if x.BoundBox.XMin > sb.XMin + 1e-3 and x.BoundBox.XMax < sb.XMax - 1e-3
                    and x.BoundBox.YMin > sb.YMin + 1e-3 and x.BoundBox.YMax < sb.YMax - 1e-3]
             if not got:
-                warnings.append("%s is a wall of an opening that runs out to the edge of the stock - pick the "
-                                "opening's floor instead." % nm)
+                # an outside face of the part with stock beyond it (filing / cutting the bar to size): it faces
+                # sideways from this operation's side - say which side to set instead
+                side = G.side_name(frame.inverse().Rotation.multVec(n)) if hasattr(G, "side_name") else None
+                if side:
+                    warnings.append("%s faces %s, not the side this works from - to bring it to size set the "
+                                    "operation's side (Direction) to %s, one operation per face." % (nm, side, side))
+                else:
+                    warnings.append("%s is a wall of an opening that runs out to the edge of the stock - pick the "
+                                    "opening's floor instead." % nm)
                 continue
             for x in got:
                 if any(abs(x.Volume - y.Volume) < 1e-6 for y in chunks):

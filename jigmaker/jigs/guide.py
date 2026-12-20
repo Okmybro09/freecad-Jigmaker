@@ -776,7 +776,8 @@ def build_one(stock_shape, ops, direction, p):
                 ex = p["ExplodeDistance"]
                 t.translate(App.Vector(0, 0, ex if i == 0 else -ex))
             if len(tiles) > 1:
-                t.translate(App.Vector(ti * 6.0, 0, 0))      # show the joints
+                # tiles stay where they go on the part (shifting them apart to show the joints put a lip
+                # inside the stock on screen); the seams and the 1/3, 2/3 labels show the joints
                 if p.get("Engrave", True) and font_ok():
                     t = tile_label(t, "%d/%d" % (ti + 1, len(tiles)), p, warnings)
             out.append(xform(t, back))

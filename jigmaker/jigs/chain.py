@@ -107,6 +107,18 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
                     y += step
                     row += 1
 
+    def part_top_near(x, y, rad):
+        """Highest point of the part under a ring round (x, y) - an island or a wall the drill would clip."""
+        best = None
+        for k in range(8):
+            a = k * math.pi / 4
+            segs = ray_segments(M, App.Vector(x + rad * math.cos(a), y + rad * math.sin(a), sbb.ZMax + 1.0), -Z)
+            if segs:
+                zt = sbb.ZMax + 1.0 - segs[0][0]
+                best = zt if best is None else max(best, zt)
+        return best
+
+    tip = 0.5 * d / math.tan(math.radians(59.0))
     ops = []
     for x, y, kind, ps in pts:
         res = probe(x, y)
@@ -116,6 +128,14 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
         through = ze - depth <= sbb.ZMin + 1e-3
         if kind == "CLEAR" and through:
             continue                      # windows: the chain frees the slug
+        if not through:
+            floor = ze - depth
+            pt = part_top_near(x, y, r + 0.4 * allow) if kind == "CLEAR" else None
+            if pt is not None and pt > floor + 0.05:
+                continue                  # the drill would clip an island / wall of the part beside it
+            depth -= tip                  # a blind pocket: the drill's point stops at the floor
+            if depth < 0.5:
+                continue
         op = DrillOp(Feature(kind, d), back.multVec(App.Vector(x, y, ze)), gdir, depth, through, d)
         op.kind, op.pass_ = kind, ps
         pick_drill(op, d, p, kind)
