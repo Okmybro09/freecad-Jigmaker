@@ -309,8 +309,13 @@ def html_sheet(info, rows, missing, extras=None):
         out.append("</table><div class='tip'>End mills in a drill press <b>only plunge</b>: straight down, a little "
                    "at a time, at about half drill speed, with cutting fluid. Never push sideways - a drill chuck "
                    "isn't made for side loads, the taper can let go.</div>")
-    if sh is not None and (sh.hand or sh.hardware or sh.cutters or sh.reamers):
+    if sh is not None and (sh.hand or sh.hardware or sh.cutters or sh.reamers or sh.tools or sh.strips):
         bits = []
+        if sh.tools:
+            bits.append("<b>Tools for the templates:</b> %s" % e(", ".join(sh.tools)))
+        if sh.strips:
+            bits.append("<b>Hardened strips for the filing guide</b> (ground O1 flat stock, hardened - or pieces of "
+                        "an old file; mild steel would just get filed away): %s" % e("; ".join(sh.strips)))
         if sh.cutters:
             bits.append("<b>Cutters:</b> %s" % e(", ".join(sorted(sh.cutters))))
         if sh.reamers:
@@ -491,19 +496,21 @@ def html_sheet(info, rows, missing, extras=None):
         if bush:
             if any(not x.get("mill") for x in bush):
                 out.append("<p><b>Drill and tap without unclamping</b> (threads come out square and centred on the "
-                           "hole): drop the printed bushing into the guide hole%s, drill the tap drill through it, lift "
-                           "the bushing out, then turn the tap through the same guide hole by hand. Keep the jig and "
-                           "the stock clamped the whole time.</p>"
-                           % (" (it sits inside the steel bushing)" if any(x.get("steel") for x in bush) else ""))
+                           "hole): drop the printed <b>drill sleeve</b> into the guide hole%s, drill the tap drill "
+                           "through it, lift it out, drop in the <b>tap sleeve</b> and turn the tap through it by "
+                           "hand. Keep the jig and the stock clamped the whole time.</p>"
+                           % (" (they sit inside the steel bushing)" if any(x.get("steel") for x in bush) else ""))
             if any(x.get("mill") for x in bush):
                 out.append("<p><b>Drill out, then mill, without unclamping:</b> drop the printed sleeve into the steel "
                            "bushing, drill through it (the drill stops just short of the floor), lift the sleeve out, "
                            "then plunge the end mill through the bushing to the depth collar.</p>")
-            out.append("<table><tr><th>N</th><th class='l'>Drill</th><th class='l'>For</th>"
+            out.append("<table><tr><th>N</th><th class='l'>Sleeve</th><th class='l'>Tool</th><th class='l'>For</th>"
                        "<th class='l'>Print</th></tr>")
             for x in bush:
-                out.append("<tr><td>N%02d</td><td class='l'>%s</td><td class='l'>%s</td><td class='l'><code>%s</code>"
-                           "</td></tr>" % (x["number"], e(x["drill"]), e(x.get("guide", "")), e(x["file"])))
+                out.append("<tr><td>N%02d</td><td class='l'>%s</td><td class='l'>%s</td><td class='l'>%s</td>"
+                           "<td class='l'><code>%s</code></td></tr>" % (x["number"], e(x.get("what", "drill")),
+                                                                    e(x["drill"]), e(x.get("guide", "")),
+                                                                    e(x["file"])))
             out.append("</table>")
         spacers = [x for x in extras.get("spacers", []) if x["setup"] == s.Label]
         if spacers:

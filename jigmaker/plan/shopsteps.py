@@ -19,7 +19,9 @@ JIG_STEP = {
               "outer wall, then file each end down to its line and check it with the square. Both ends come from "
               "this one jig, so the length is right - and every later jig stops on these finished ends.",
     "drill": "%(j)s: %(fit)s, clamp, spot each hole, then drill %(what)s.",
-    "punch": "%(j)s: centre-punch through the template holes.",
+    "punch": "%(j)s: centre-punch through the template holes, take the template off, then drill each hole on the "
+             "drill press - part clamped in the vise with that face up, sizes and depths in the table below. "
+             "(About 0.3 mm accurate: use a drill guide where it matters.)",
     "tap": "%(j)s: tap %(what)s with the tap guide (tap drill first if the sheet says so).",
     "ream": "%(j)s: ream %(what)s through the reamer guide.",
     "countersink": "%(j)s: countersink %(what)s - stop at the depth on the sheet.",
@@ -28,13 +30,16 @@ JIG_STEP = {
             "it lines up with the spindle. %(mill)s",
     "dremel-pocket": "%(j)s: clamp the template on and route the pocket(s) with the bushing against the opening, "
                      "in shallow passes%(start)s.",
-    "dremel-profile": "%(j)s: route round the outline with the bushing against the template. The part comes free "
-                      "on the last pass - clamp the part itself (not only the waste), or leave a thin skin and file "
-                      "it off afterwards.",
+    "dremel-profile": "%(j)s: route round the outline with the bushing (or the bit's bearing) against the template, "
+                      "in light passes. Where the part can come free on the last pass, clamp the part itself (not "
+                      "only the waste), or leave a thin skin and file it off afterwards.",
     "straightedge": "%(j)s: set the straightedge against each template edge and cut with the grinder / jigsaw.",
     "file": "%(j)s: file down to the hardened guide - stop when the file skids on it.",
     "sander": "%(j)s: swing the part on the pivot against the sander to round the corners.",
 }
+BLANK_ON_BAR = ("%(j)s: hook it over the end and a factory edge of the long bar, clamp it and scribe along its far "
+                "edge, then saw the blank off just outside the line. It only has to be a little long - the length "
+                "jig sets the real length.")
 LEAVES_ALLOWANCE = ("saw", "straightedge")
 MILL_HOW = ("For each hole: %sput the end mill in the chuck, lower it through the bushing onto the part and lock "
             "the quill; lay the printed depth spacer on the bushing, slide the shaft collar down the shank onto it "
@@ -48,6 +53,13 @@ def stage_of(jig):
     fam = jig.Family or "drill"
     if fam == "cutoff":
         return "Cut to length"
+    if fam == "blank":
+        try:
+            st = tree.find_job(jig).Stock
+            if STK.is_cut_from_bar(st) and getattr(st, "Profile", "") != "Plate / sheet":
+                return "Cut to length"          # on a bar it only marks where to saw the blank off
+        except Exception:
+            pass
     if fam == "blank" or any("to size" in o.Label for o in jig.Operations):
         return "Cut to size"
     if fam == "mill":
@@ -223,8 +235,8 @@ def stages(job):
         sizes = [d for d in j.DrillNames if d not in taps]
         what = ("%d hole%s (%s)" % (n, "" if n == 1 else "s", ", ".join(sizes))) if n else "the holes"
         if taps:
-            what += ("; for the threaded hole%s: drop the printed bushing into the guide hole, drill the tap drill "
-                     "through it, lift the bushing out and tap %s through the same guide hole by hand - keep "
+            what += ("; for the threaded hole%s: drop the printed drill sleeve into the guide hole, drill the tap "
+                     "drill through it, swap it for the tap sleeve and tap %s through it by hand - keep "
                      "everything clamped, so the thread is square and centred on the hole"
                      % ("s" if len(taps) > 1 else "", " / ".join(dict.fromkeys(taps))))
         start = ("; drill a start hole in the middle of each through window first"
@@ -232,7 +244,10 @@ def stages(job):
         pre = any(len(x) > 2 and x[1] == "DRILL" for x in lines)
         mill = MILL_HOW % ("drill it out through the printed sleeve in the bushing and lift the sleeve out; "
                            if pre else "")
-        line = JIG_STEP.get(fam, "%(j)s: see its section below.") % dict(
+        tpl = JIG_STEP.get(fam, "%(j)s: see its section below.")
+        if fam == "blank" and STK.is_cut_from_bar(st) and getattr(st, "Profile", "") != "Plate / sheet":
+            tpl = BLANK_ON_BAR
+        line = tpl % dict(
             j="J%d %s" % (i + 1, OPS.FAMILY_NAMES.get(fam, fam).lower()), what=what, start=start, mill=mill,
             fit=_fit(j, blank) if OPS.is_guide_family(fam) else "")
         to_size = [o for o in j.Operations if "to size" in o.Label]

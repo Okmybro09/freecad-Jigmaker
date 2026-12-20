@@ -256,6 +256,15 @@ class Operation(P.Proxy):
                     bodies.append(STEP.step_body(st))
                 except Exception:
                     pass
+        if len(bodies) > 1:
+            # fuse them: two tools in the same hole (a pre-drill and the end mill, a drill and a counterbore)
+            # overlap, and cutting with overlapping solids in one compound can silently leave the metal in place
+            try:
+                fused = bodies[0].fuse(bodies[1:])
+                if fused.isValid() and fused.Volume > 1e-6:
+                    return fused
+            except Exception:
+                pass
         return Part.makeCompound(bodies) if bodies else Part.Shape()
 
     def template(self, obj, stock, p):
@@ -423,12 +432,12 @@ class Drill(Operation):
             else:
                 STEP.pick_drill(st, h.diameter, p)
             st.tip_extra = 0.3 * st.drill_d
-            if not through and getattr(h, "flat_bottom", False):
+            if not through and not getattr(h, "point_bottom", False):
                 # a flat floor: the drill's point must stop AT the floor, not go past it into the part
                 tip = 0.5 * st.drill_d / math.tan(math.radians(59.0))
                 st.depth, st.tip_extra = max(depth - tip, 0.5), tip
-                st.notes.append("flat-bottom hole: stops with the point on the floor - flatten the floor with an "
-                                "end mill (Mill) or a flat-bottom drill")
+                st.notes.append("flat floor: stops with the point on the floor - flatten it with an end mill "
+                                "(Mill), a flat-bottom drill or a file if it has to be flat")
             out.append(st)
         return out
 
@@ -523,8 +532,8 @@ class ChainDrill(Operation):
 
 
 def bushing_name(t):
-    """File / label name of the drop-in bushing for a tap: e.g. 'bushing M20x1.5'."""
-    return "bushing %s" % t["thread"]
+    """Label of the drop-in sleeves for a tap: e.g. 'sleeves for M20x1.5'."""
+    return "sleeves for %s" % t["thread"]
 
 
 class Tap(Operation):
@@ -535,13 +544,15 @@ class Tap(Operation):
     ALLOW_EXISTING = True
     ICON = "OpTap.svg"
     HELP = ("Tap threaded holes, square and centred on the drilled hole: drill the tap drill through a printed "
-            "drop-in bushing, lift the bushing out and tap through the same guide hole - without unclamping. "
+            "drop-in drill sleeve, swap it for the tap sleeve and tap through the same guide hole - without "
+            "unclamping. "
             "Auto picks the holes modelled as this thread (tap drill, minor or major size). One Tap operation per "
             "thread size, like one tool per operation in CAM.")
     FIELDS = [("App::PropertyBool", "DrillFirst", "Tap", "Also drill the tap-drill holes (in the drill guide)", True),
               ("App::PropertyBool", "SameSetup", "Tap",
-               "Drill and tap in one setup (recommended): the guide hole fits the tap, a printed drop-in bushing "
-               "guides the drill - the thread can't end up off-centre or crooked. Off: a separate tap guide jig.",
+               "Drill and tap in one setup (recommended): one guide hole, two printed drop-in sleeves - one for the "
+               "tap drill, one for the tap - so the thread can't end up off-centre or crooked. Off: a separate tap "
+               "guide jig.",
                True)]
 
     def auto_match(self, v, h, tool):
@@ -572,25 +583,33 @@ class Tap(Operation):
                 st = STEP.make(h, entry, d, depth, through, t["tap_drill"], "", "DRILL", family, v.label,
                                ["tap drill for %s" % t["thread"]])
                 if same:
-                    st.bush_od, st.guide_name = t["diameter"], t["thread"]
-                    st.notes.append("through the printed drop-in bushing (%s) - then lift the bushing out, don't "
+                    st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["thread"]
+                    st.notes.append("through the printed drill sleeve (%s) - then swap it for the tap sleeve, don't "
                                     "unclamp" % bushing_name(t))
                 name, dd, _ = DR.snap(t["tap_drill"], p["DrillSet"], "Nearest", p["MyDrills"])
                 if abs(dd - t["tap_drill"]) > 0.05:     # a smaller drill breaks taps, a bigger one strips threads
                     name, dd = "%.2f mm" % t["tap_drill"], t["tap_drill"]
                     st.notes.append("%s is not in your drill set - get one (the %s tap drill)" % (name, t["thread"]))
                 st.drill_name, st.drill_d, st.tip_extra = name, dd, 0.3 * dd
+                if not through and not getattr(h, "point_bottom", False):
+                    tip = 0.5 * dd / math.tan(math.radians(59.0))
+                    st.depth, st.tip_extra = max(depth - tip, 0.5), tip
+                    st.notes.append("modelled flat-bottomed: the drill point stops at the floor (model the hole "
+                                    "deeper if you need more thread)")
                 out.append(st)
             else:
-                tdepth = depth if through else max(depth - 2 * (t["pitch"] or 0.0), 1.0)
+                full = depth
+                if not through and not getattr(h, "point_bottom", False):
+                    full = depth - 0.5 * t["tap_drill"] / math.tan(math.radians(59.0))
+                tdepth = depth if through else max(full - 2 * (t["pitch"] or 0.0), 1.0)
                 st = STEP.make(h, entry, d, tdepth, through, t["diameter"], t["thread"], "TAP",
                                family if not same else "drill", v.label,
                                ["thread %s - back off every half turn" % ("through" if through else
                                                                           "%.1f deep" % tdepth)], tip=0.0)
                 if same:
-                    st.bush_od, st.guide_name = t["diameter"], t["thread"]
-                    st.notes.append("through the same guide hole, still clamped - it keeps the tap square and "
-                                    "centred")
+                    st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["thread"]
+                    st.notes.append("through the tap sleeve in the same guide hole, still clamped - it keeps the "
+                                    "tap square and centred")
                 out.append(st)
         return out
 
@@ -730,8 +749,11 @@ class MillBushing(Operation):
         for h, entry, dirn, depth, through, exists in self.select(v):
             if h.flat_bottom and abs(h.diameter - d) <= 0.05:
                 floor = depth
-                if v.obj.DrillFirst and not exists:
-                    name, dd, _ = DR.snap(max(d - 0.3, 0.5), p["DrillSet"], "Next smaller", p["MyDrills"])
+                # the pre-drill runs in a printed sleeve inside the shank's bushing: leave the sleeve a wall the
+                # printer can make (the end mill takes out the rest)
+                biggest = min(d - 0.3, shank - 2 * STEP.SLEEVE_WALL - 0.35)
+                if v.obj.DrillFirst and not exists and biggest >= 1.0:
+                    name, dd, _ = DR.snap(biggest, p["DrillSet"], "Next smaller", p["MyDrills"])
                     tip = 0.5 * dd / math.tan(math.radians(59.0))
                     st = STEP.make(h, entry, dirn, max(floor - tip, 0.5), False, dd, name, "DRILL", family, v.label,
                                    ["drill out first, through the printed sleeve in the bushing - then lift the "
@@ -782,8 +804,23 @@ class Punch(Operation):
             return []
         dia = v.tool["diameter"] if v.tool else 6.35
         return [STEP.make(h, entry, d, 0.0, True, dia, "punch", "PUNCH", family, v.label,
-                          ["then drill %.2f" % h.diameter], tip=0.0)
+                          ["then drill %.2f %s on the drill press, no guide" % (
+                              h.diameter, "through" if through else "x %.1f deep" % depth)], tip=0.0)
                 for h, entry, d, depth, through, exists in self.select(v)]
+
+    def removed(self, v):
+        """The holes, as drilled freehand from the punch marks (what the sheet tells you to do next)."""
+        bodies = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            try:
+                st = STEP.make(h, entry, d, depth, through, h.diameter, "", "DRILL", "punch", v.label)
+                st.tip_extra = 0.3 * h.diameter
+                bodies.append(STEP.step_body(st))
+            except Exception:
+                pass
+        if not bodies:
+            return Part.Shape()
+        return bodies[0].fuse(bodies[1:]) if len(bodies) > 1 else bodies[0]
 
 
 # ====================================================================== templates (hand tools)

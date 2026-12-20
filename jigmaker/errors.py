@@ -208,6 +208,9 @@ CATALOG = [
     E("JM-W411", "A template sits on metal its own cut removes - it will shift",
       "Drill or ream two holes earlier in the program so the template pins into them, or reorder the cuts so its "
       "seat goes last.", r"sits on metal its own cut removes"),
+    E("JM-W412", "A drop-in sleeve would be too thin to print",
+      "Give the guide a bigger hole (steel bushing, or BushingOD) or use a smaller drill for that step.",
+      r"sleeve for .* would have a .* wall - too thin"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

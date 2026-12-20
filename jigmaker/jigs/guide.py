@@ -47,7 +47,7 @@ PASSES = "ABCDEFGH"
 
 
 STEEL_KINDS = ("DRILL", "TAP", "REAM", "MILL")       # steps a steel bushing can guide
-LEDGE = 1.5                 # printed ledge under a steel bushing: drilling can't push it through
+LEDGE = 3.0                 # printed seat under a steel bushing (a 45-deg cone): drilling cannot push it through
 
 
 def wants_steel(op, p):
@@ -521,6 +521,11 @@ def build_one(stock_shape, ops, direction, p):
             r_seat = 0.5 * steel.bore + p["HoleCompensation"] + 0.3
             bores.append(Part.makeCylinder(r_seat, seat + 2.01, e - d * 2.0, d))
             bores.append(Part.makeCylinder(r_bore, steel.length + 3.0, e + d * seat, d))
+            # the ledge is a cone, not a flat ring: the jig prints top-down, so a flat ledge would hang in mid-air
+            # over the bushing hole; a cone steeper than 45 deg prints without support and still stops the bushing
+            h = 1.15 * (r_bore - r_seat)
+            if h > 0.05:
+                bores.append(Part.makeCone(r_seat, r_bore, h + 0.01, e + d * (seat - h), d))
         else:
             bores.append(Part.makeCylinder(r_bore, hi + stick + 3.0, e - d * 2.0, d))
         bore_info.append((op, e, d, r_bore))

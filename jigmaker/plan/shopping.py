@@ -19,6 +19,8 @@ class Shopping(object):
         self.collars = []       # shaft collars: [shank mm]
         self.hardware = []      # from the jigs' notes
         self.hand = []          # hand tools the job's jigs call for
+        self.tools = []         # the tools the template operations name (router bit, grinder, sander...)
+        self.strips = []        # hardened strips for filing guides
 
     def empty(self):
         return not (self.bar or self.drills or self.taps or self.bushings or self.end_mills or self.hardware)
@@ -69,6 +71,18 @@ def shopping(job, stock_text=""):
             if k >= 0:
                 what = n[k + 10:].split(" - ")[0].split(" (")[0].strip()
                 s.hardware.append("J%d: %s" % (i + 1, what))
+    for o in tree.active_operations(job):
+        if OPS.is_guide_family((o.Proxy.FAMILIES or ("drill",))[0]) and not isinstance(o.Proxy, OPS.Punch):
+            continue
+        t = getattr(o, "ToolName", "") or ""
+        if t and t not in s.tools:
+            s.tools.append(t)
+        if isinstance(o.Proxy, OPS.Straightedge) and "steel straightedge (a level or rule, clamped)" not in s.tools:
+            s.tools.append("steel straightedge (a level or rule, clamped)")
+    for i, j in enumerate(tree.jigs(job)):
+        for n in getattr(j, "Notes", []) or []:
+            if "steel strip" in n and "slot" in n:
+                s.strips.append("J%d: %s" % (i + 1, n.split(" - ")[0].replace("glue or clamp a ", "")))
     fams = {j.Family for j in tree.jigs(job) if getattr(j, "Active", True)}
     if fams & {"cutoff", "saw"}:
         s.hand.append("hacksaw (24 tpi blade for steel, 18 for aluminium)")
@@ -111,6 +125,11 @@ def lines(s, units="mm"):
     if s.collars:
         out.append("Shaft collars (set-screw) to fit the end mill shank%s: %s"
                    % ("s" if len(s.collars) > 1 else "", ", ".join(f(c) for c in s.collars)))
+    if s.tools:
+        out.append("Tools for the templates: %s" % ", ".join(s.tools))
+    if s.strips:
+        out.append("Hardened strips for the filing guide (ground O1 flat stock, hardened - or pieces of an old "
+                   "file; mild steel would just get filed away): %s" % "; ".join(s.strips))
     if s.hardware:
         out.append("Hardware: %s" % "; ".join(s.hardware))
     if s.hand:

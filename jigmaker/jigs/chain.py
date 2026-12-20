@@ -185,12 +185,13 @@ def chain_region(model_shape, stock_shape, direction, p, region):
                     return None
             except Exception:
                 pass
-        bottom = top - w[1] + allow                  # stop short of the floor
+        tip = 0.5 * dd / math.tan(math.radians(59.0))
+        bottom = top - w[1] + allow + tip            # stop short of the floor - the drill's point too
         rg = [App.Vector(rr * math.cos(k * math.pi / 4), rr * math.sin(k * math.pi / 4), 0) for k in range(8)]
         for q in rg + [App.Vector()]:                # and of any part beside the hole
             m = first_hit(M, x + q.x, y + q.y)
             if m:
-                bottom = max(bottom, top - m[0] + allow)
+                bottom = max(bottom, top - m[0] + allow + tip)
         depth = ze - bottom
         if depth <= 1.0 or ze - depth >= top - w[0] - 0.5:
             return None

@@ -10,6 +10,7 @@ from ..doc import operations as OPS
 from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
+from ..jigs import steps as STEP
 from . import printing
 from ..doc.props import part_shape
 
@@ -94,6 +95,7 @@ def post_process(job, folder):
     info["problems"] = [errors.tag("%s: %s" % (o.Label, w), "warn")
                         for o in list(TREE.active_operations(job)) + list(TREE.jigs(job))
                         for w in (getattr(o, "Warnings", None) or []) if not str(w).startswith("INFO:")]
+    info["problems"] += [errors.tag(w, "warn") for w in (extras or {}).get("problems", [])]
     try:
         from . import picture
         info["picture"] = picture.svg([(part_shape(job.Model), picture.PART)], 360, 260, title=job.Model.Label)
@@ -267,30 +269,39 @@ def make_extras(job, rows, folder, base):
                 out["stops"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name,
                                          set_len=set_len, depth=op.depth, file=done[key]))
     out["bushings"] = []
+    out.setdefault("problems", [])
     made = {}
-    for r in rows:                      # drop-in bushings: drill the tap drill through it, lift it out, tap
+    for r in rows:      # drop-in sleeves: a drill (and a tap) through the same guide hole without unclamping
         s = r["setup"]
         for op in r["ops"]:
-            if op.kind != "DRILL" or getattr(op, "bush_od", 0) <= 0:
+            if op.kind not in ("DRILL", "TAP") or getattr(op, "bush_od", 0) <= 0:
                 continue
             comp = s.HoleCompensation.Value
             g = guide_length(s, op) or max(12.0, s.GuideLength.Value)
             steel = getattr(op, "steel", None)
             # in a steel bushing the sleeve slides into the bushing's ground bore; otherwise into the printed hole
             od = steel.bore - 0.15 if steel is not None else op.bush_od + 2 * comp - 0.25
-            key = (round(od, 2), round(op.drill_d, 2), round(g, 1))
+            idia = op.drill_d + 2 * comp + (0.1 if op.kind == "TAP" else 0.0)
+            if od - idia < 0.3:
+                continue                # the tool fills the guide itself (an end mill's shank): no sleeve
+            what = "tap" if op.kind == "TAP" else "drill"
+            key = (round(od, 2), round(idia, 2), round(g, 1))
             if key not in made:
-                fn = "%s_%s_%s_for_%s.stl" % (base, "sleeve" if steel is not None else "bushing",
-                                              _safe("%.2f" % op.bush_od), _safe(op.drill_name))
+                fn = "%s_sleeve_%s_%s_for_%s.stl" % (base, what, _safe("%.2f" % op.bush_od), _safe(op.drill_name))
+                wall = 0.5 * (od - idia)
+                if wall < STEP.SLEEVE_WALL - 0.45:
+                    out["problems"].append("The %s sleeve for %s would have a %.2f mm wall - too thin to print "
+                                           "solid. Use a bigger guide (steel bushing / BushingOD) or a smaller tool."
+                                           % (what, op.drill_name, wall))
                 try:
-                    export_stl(bushing_shape(od, op.drill_d + 2 * comp, g - 0.3), os.path.join(folder, fn))
+                    export_stl(bushing_shape(od, idia, g - 0.3), os.path.join(folder, fn))
                     out["files"].append(fn)
                 except Exception:
                     fn = "(could not make)"
                 made[key] = fn
             out["bushings"].append(dict(setup=s.Label, number=op.number, drill=op.drill_name, file=made[key],
                                         guide=getattr(op, "guide_name", "") or "", steel=steel is not None,
-                                        mill=getattr(op, "family", "") == "mill"))
+                                        mill=getattr(op, "family", "") == "mill", what=what))
     out["spacers"] = []
     made = {}
     for r in rows:                      # depth spacers for the end mill's shaft collar

@@ -172,6 +172,39 @@ def find_holes(shape, min_d=0.0, max_d=1e9):
     return list(got)
 
 
+def _split_by_metal(shape, g):
+    """Coaxial faces of one radius are one hole - unless solid metal separates them along the axis (a hole
+    drilled from each end of a spacer that don't meet): then each run is its own hole. A gap that is air (the
+    hole crossing a slot or a window) keeps them together."""
+    c, a = g["c"], g["a"]
+    runs = []
+    for name, pts, span in g["members"]:
+        ts = [(q - c).dot(a) for q in pts] or [0.0]
+        runs.append([min(ts), max(ts), [name], list(pts), span])
+    runs.sort(key=lambda x: x[0])
+    out = [runs[0]]
+    for r in runs[1:]:
+        cur = out[-1]
+        gap = r[0] - cur[1]
+        solid_between = False
+        if gap > 0.05:
+            try:
+                for k in (0.25, 0.5, 0.75):
+                    if shape.isInside(c + a * (cur[1] + k * gap), 1e-4, False):
+                        solid_between = True
+                        break
+            except Exception:
+                pass
+        if solid_between:
+            out.append(r)
+        else:
+            cur[1] = max(cur[1], r[1])
+            cur[2] += r[2]
+            cur[3] += r[3]
+            cur[4] += r[4]
+    return [dict(r=g["r"], c=c, a=a, faces=x[2], pts=x[3], span=x[4]) for x in out]
+
+
 def _find_holes(shape, min_d=0.0, max_d=1e9):
     groups = []
     for i, f in enumerate(shape.Faces):
@@ -194,14 +227,14 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             except Exception:
                 pass
         name = "Face%d" % (i + 1)
+        member = (name, pts, abs(u1 - u0))
         for g in groups:
             if abs(g["r"] - r) < LIN_TOL and coaxial(g["c"], g["a"], c, a):
-                g["faces"].append(name)
-                g["pts"].extend(pts)
-                g["span"] += abs(u1 - u0)
+                g["members"].append(member)
                 break
         else:
-            groups.append(dict(r=r, c=c, a=a, faces=[name], pts=pts, span=abs(u1 - u0)))
+            groups.append(dict(r=r, c=c, a=a, members=[member]))
+    groups = [x for g in groups for x in _split_by_metal(shape, g)]
 
     # fillets are partial cylinders -> not holes. But a half-round slot end whose whole circle is
     # empty (a U-slot / keyhole open to the side) is drilled like a hole that breaks out sideways
@@ -257,10 +290,30 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             continue
 
     # merge coaxial stacks (counterbores) -> drill the smallest diameter
+    def _range(x, c, a):
+        ts = [(q - c).dot(a) for q in x["pts"]] or [0.0]
+        return min(ts), max(ts)
+
+    def _joined(st, g):
+        """g belongs to this stack: coaxial and not separated from it by solid metal along the axis."""
+        c, a = st[0]["c"], st[0]["a"]
+        if not coaxial(c, a, g["c"], g["a"]):
+            return False
+        lo = min(_range(x, c, a)[0] for x in st)
+        hi = max(_range(x, c, a)[1] for x in st)
+        g0, g1 = _range(g, c, a)
+        gap0, gap1 = (hi, g0) if g0 > hi else ((g1, lo) if g1 < lo else (None, None))
+        if gap0 is None or gap1 - gap0 <= 0.05:
+            return True
+        try:
+            return not any(shape.isInside(c + a * (gap0 + k * (gap1 - gap0)), 1e-4, False) for k in (0.25, 0.5, 0.75))
+        except Exception:
+            return True
+
     stacks = []
     for g in sorted(groups, key=lambda g: g["r"]):
         for st in stacks:
-            if coaxial(st[0]["c"], st[0]["a"], g["c"], g["a"]):
+            if _joined(st, g):
                 st.append(g)
                 break
         else:

@@ -6,6 +6,15 @@ import Part
 from ..geom.base import unit
 from ..shop import drills as DR
 
+SLEEVE_WALL = 1.6        # thinnest printed drop-in sleeve wall that prints solid (4 lines of a 0.4 mm nozzle)
+
+
+def shared_guide(tool_d):
+    """Guide hole for drill + tap in one setup: big enough that BOTH printed sleeves - one for the tap drill, one
+    for the tap - have walls a printer can make."""
+    return tool_d + 2 * SLEEVE_WALL
+
+
 GUIDE_KINDS = ("DRILL", "TAP", "REAM", "CSINK", "CBORE", "PUNCH", "MILL")      # steps that make a model hole
 
 
@@ -25,7 +34,7 @@ class DrillOp(object):
         self.drill_name = "%.2f mm" % drill_d
         self.notes = []
         self.pass_ = "A"            # jig A / jig B (chain points alternate)
-        self.bush_od = 0.0          # > 0: guide hole this big (the tap), the drill goes through a drop-in bushing
+        self.bush_od = 0.0          # > 0: shared guide hole this big; smaller tools go through printed sleeves
 
 
 class Feature(object):

@@ -97,7 +97,7 @@ def wf_plate_drill_tap(doc):
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Plate / sheet")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Tap, tool=tool("Tap M5x0.8"))
-    return job, dict(min_jigs=1, sheet_has=("TAP", "Drill and tap without unclamping", "bushing"))
+    return job, dict(min_jigs=1, sheet_has=("TAP", "Drill and tap without unclamping", "tap sleeve"))
 
 
 def wf_csink_cbore_block(doc):
@@ -387,7 +387,7 @@ def wf_spacer_tapped_ends(doc):
     jm.add(job, OPS.Tap, direction="+X (Right)", tool=tool("Tap M6x1"))
     left = jm.add(job, OPS.Tap, direction="-X (Left)", tool=tool("Tap M6x1"))
     left.SameSetup = False
-    return job, dict(min_jigs=3, sheet_has=("TAP", "bushing"))
+    return job, dict(min_jigs=3, sheet_has=("TAP", "sleeve"))
 
 
 def wf_plate_from_below(doc):
@@ -711,7 +711,7 @@ def wf_plate_steel_bushings(doc):
                  [(s.drill_name, s.steel) for s in st]),
                 ("taps share the bushing", all(s.steel.bore >= 5.0 for s in st if s.kind == "TAP"), "")]
     exp["checks"] = checks
-    exp["sheet_has"] = ("DIN 179", "Steel drill bushings", "sits inside the steel bushing")
+    exp["sheet_has"] = ("DIN 179", "Steel drill bushings", "sit inside the steel bushing", "tap sleeve")
     return job, exp
 
 
@@ -772,7 +772,7 @@ def wf_every_operation(doc):
                 ("later guides pin into the reamed holes",
                  all(any("6.00 mm hole" in pg for pg in x.PegInfo) for x in late), [list(x.PegInfo) for x in late]),
                 ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")]
-    return j, dict(min_jigs=14, checks=checks, expect_warn="measure your angle grinder",
+    return j, dict(min_jigs=14, checks=checks, expect_warn="measure your angle grinder", exact=True,
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
 
@@ -858,9 +858,22 @@ def run_one(name, fn):
             check(what, ok, detail)
         steps = jm.shop_steps(job)
         check("shop steps", len(steps) >= 4, steps)
+        # the program must never cut into the finished part (simulated stock vs the model)
+        try:
+            from jigmaker.doc import simulation as SIMU
+            from jigmaker.doc.props import part_shape as _ps
+            sim = SIMU.simulate(job)
+            over = _ps(job.Model).cut(sim["shape"]).Volume
+            check("nothing cut into the part", over < 1.0, "%.1f mm3 of the part cut away" % over)
+            if exp.get("exact"):
+                left = sim["shape"].cut(_ps(job.Model)).Volume
+                check("the program makes the whole part", left < 1.0, "%.1f mm3 left" % left)
+        except Exception as ex:
+            check("simulation runs", False, repr(ex))
         path, files = post.post_process(job, os.path.join(OUT, name))
         html = open(path).read()
         check("sheet has shop steps", "Shop steps" in html)
+        check("no sleeve too thin to print", "too thin to print" not in html, "")
         for w in exp.get("sheet_has", ()):
             check("sheet mentions %s" % w, w in html)
         stls = [f for f in files if f.lower().endswith(".stl")]

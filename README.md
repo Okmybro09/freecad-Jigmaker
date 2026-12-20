@@ -12,6 +12,31 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.6.1: checked against the real files
+
+The every-operation part was re-checked with an independent mesh checker (not the workbench's own code) on the
+exported STLs, and with a new rule in every test: the program must never cut into the finished part. That found
+real problems, now fixed:
+
+* **Drop-in sleeves were too thin to print.** Drilling and tapping (or drilling out and milling) in one setup used a
+  guide hole the size of the tap, so the sleeve for the tap drill had a 0.3-0.4 mm wall - and the pre-drill for
+  a milled hole was nearly the end mill's size, leaving no wall at all. Now the shared guide hole is the tap
+  size + 3.2 mm and there are **two sleeves, one for the drill and one for the tap**, both with 1.6 mm walls; the
+  milling pre-drill is sized to leave the sleeve a 1.6 mm wall. A sleeve that would still be too thin is reported
+  (`JM-W412`).
+* **Steel bushing seat printed in mid-air.** The flat ledge under a steel bushing hung over the hole when the jig
+  printed top-down; it is now a cone steeper than 45 deg (prints without supports, still stops the bushing).
+* **Milled holes, punched holes and overlapping tools weren't removed in the simulation**, so "nothing missed"
+  could hide metal left in the part. Each operation's tools are now fused before cutting, and a punch template
+  counts the holes you drill from its marks.
+* **Two blind holes on one axis** (tapped from each end of a spacer) were read as one through hole and drilled
+  straight through the solid middle. They are now separate holes.
+* **Drill points past flat floors:** blind holes, tapped holes and chain-drill clearing holes now stop the drill's
+  point at a modelled flat floor instead of cutting past it.
+* The Buy list now includes the tools the templates need (router bit, grinder and straightedge, sander, punch) and
+  the hardened strips for filing guides; the punch step says to drill the holes; on bar stock the blank template
+  step says what it really does (marks where to saw the blank off).
+
 ## What's new in 1.6: jigs that can't shift
 
 Built and checked against one part that needs all 16 operations (*Samples → every operation*: a 200 x 60 x 12 mm
@@ -438,6 +463,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W409` | A clamp tab was skipped | Clamp the jig directly instead. |
 | `JM-W410` | A template sits on only one pin - it can turn | Drill or ream a second hole before this step, far from the first (a dowel hole is ideal), or set the jig's pegs to Manual and pick two. |
 | `JM-W411` | A template sits on metal its own cut removes - it will shift | Drill or ream two holes earlier in the program so the template pins into them, or reorder the cuts so its seat goes last. |
+| `JM-W412` | A drop-in sleeve would be too thin to print | Give the guide a bigger hole (steel bushing, or BushingOD) or use a smaller drill for that step. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
