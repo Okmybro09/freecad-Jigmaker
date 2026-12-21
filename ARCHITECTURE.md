@@ -103,3 +103,11 @@ JM-W418) used by DremelProfile / DremelPocket; Ream pilot point + reamer lead bo
 `Operation.nothing_reason` (JM-W413; ChainDrill / MillBushing override); tiles no longer translated 6 mm
 (`guide.build_one`); `pocket.pocket_regions` names the side to set (`geom.base.side_name`, JM-W419); Punch removal
 point stops at floors; codes JM-W414..W417.
+
+1.6.3 (push-home): `guide.datum_shift()` moves a Sleeve / Cap cavity so the stock, pushed into the end stop /
+notched corner (and down on a sleeve's floor) as the sheet says, sits at its modelled position: the datum walls
+touch it and all the clearance is on the far sides. Only rectangular stock moves sideways (a round or angle stock
+has no corner to push into; a sleeve still moves to its end stop); clamshells and pinned jigs don't move, and a Cap
+doesn't move up or down (its bores start at the clearance gap above the stock). `workflows.pushed_home()` checks it
+by nudging the stock 0.1 mm each way. `cutoff.how_to()` gives the per-end saw / file plan from `end_slots()`, used
+by the program line, the jig note and the shop step, so they match the slots.

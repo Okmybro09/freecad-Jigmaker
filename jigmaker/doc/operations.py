@@ -1172,9 +1172,24 @@ class Cutoff(TemplateOp):
         kerf = v.tool["kerf"] if v.tool else 1.0
         return JigResult.of(JCO.cutoff_sleeve(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
 
+    def ends(self, v):
+        """(slots, short ends) along the bar - what the length jig does at each end."""
+        kerf = v.tool["kerf"] if v.tool else 1.0
+        return JCO.ends_of(v.stock, v.model, v.direction, kerf, v.num("EndAllowance"))
+
+    def how_to(self, v):
+        """What to do at each end, in words that match the jig's slots."""
+        try:
+            found, short = self.ends(v)
+        except Exception:
+            found, short = [], []
+        if not found and not short:
+            return ("saw with the blade pressed on the slot's outer wall, then file each end down to its line (%.1f mm)"
+                    % v.num("EndAllowance"))
+        return JCO.how_to(found, short, v.num("EndAllowance"))
+
     def describe(self, v):
-        return ["SCRIBE both ends in the length jig, SAW against the slots' outer walls, FILE %.1f mm to the lines"
-                % v.num("EndAllowance")]
+        return ["SCRIBE both ends in the length jig, then " + self.how_to(v)]
 
 
 def outer_slab(v):

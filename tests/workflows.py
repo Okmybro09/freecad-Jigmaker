@@ -97,7 +97,7 @@ def wf_plate_drill_tap(doc):
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Plate / sheet")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Tap, tool=tool("Tap M5x0.8"))
-    return job, dict(min_jigs=1, sheet_has=("TAP", "Drill and tap without unclamping", "tap sleeve"))
+    return job, dict(min_jigs=1, checks=pushed_home, sheet_has=("TAP", "Drill and tap without unclamping", "tap sleeve"))
 
 
 def wf_csink_cbore_block(doc):
@@ -774,6 +774,60 @@ def wf_every_operation(doc):
                 ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")]
     return j, dict(min_jigs=14, checks=checks, expect_warn="measure your angle grinder", exact=True,
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
+
+
+def pushed_home(job_):
+    """Drill guides on rectangular stock: pushed home as the sheet says (end stop / notched corner, and a
+    sleeve's floor), the stock must sit where the model has it - touching those walls, with all the
+    clearance on the far sides. Otherwise every guide hole is off by the clearance."""
+    out = []
+    for j in jm.jigs(job_):
+        if getattr(j, "Family", "") != "drill" or j.PegInfo or j.JigType not in ("Sleeve", "Cap"):
+            continue
+        st = JIG.jig_stock(j)
+        touch = [V(-1, 0, 0), V(0, -1, 0)] + ([V(0, 0, -1)] if j.JigType == "Sleeve" else [])
+        for d in touch:
+            m = st.copy()
+            m.translate(d * 0.1)
+            ov = j.Shape.common(m).Volume
+            out.append(("%s: pushed home, the stock already touches the wall at %s" % (j.Label, d), ov > 0.5,
+                        "%.2f mm3 - there's a gap, so the guide holes are off by it" % ov))
+        for d in (V(0, 1, 0), V(0, 0, 1) if j.JigType == "Sleeve" else V(1, 0, 0)):
+            m = st.copy()
+            m.translate(d * 0.1)
+            ov = j.Shape.common(m).Volume
+            out.append(("%s: the clearance is on the far side %s" % (j.Label, d), ov < 0.05, "%.2f mm3" % ov))
+    out.append(("a drill guide was checked", any("pushed home" in x[0] for x in out), ""))
+    return out
+
+
+def wf_small_body_pushed_home(doc):
+    """A user's 30 x 15 x 10 'Body' from 15 x 10 flat bar: one 5.7 mm hole near the end and a step sawn out.
+    The sheet says push the blank into the end stop and the notched side before drilling - so pushed home, the
+    blank must sit exactly where the model has it (touching the stop, the notched wall and the floor, with all
+    the clearance on the far sides). Before 1.6.3 the cavity was grown evenly, which put the hole 0.25 mm off
+    in X and Y once the blank was pushed as told."""
+    s = Part.makeBox(30, 15, 10).cut(Part.makeBox(18.3, 17, 3, V(11.7, -1, 7)))
+    s = holes(s, (4.3, 9.52, 2.85))
+    p = feature(doc, "Body", s)
+    job = jm.new_job(p, doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar")
+    jm.add(job, OPS.Cutoff, tool=tool("Hacksaw"))
+    jm.add(job, OPS.Drill)
+    saw = jm.add(job, OPS.SawCut, tool=tool("Hacksaw"))
+    saw.Faces = [face(p.Shape, facing("x", 1, 11.7)), face(p.Shape, up(7))]
+
+    def checks(job_):
+        out = pushed_home(job_)
+        # 1.5 mm extra each end is too little to saw: every text must say file, none may say saw
+        steps = " ".join(jm.shop_steps(job_))
+        prog = " ".join(l for o in jm.operations(job_) if o.Label.startswith("01") or "length" in o.Label.lower()
+                        for l in o.Program)
+        for where, txt in (("shop steps", steps), ("program", prog)):
+            out.append(("%s: the ends are filed, not sawn" % where,
+                        "not worth sawing" in txt and "outer wall" not in txt, txt[:400]))
+        return out
+    return job, dict(min_jigs=3, exact=True, checks=checks)
 
 
 WORKFLOWS = [(n[3:], f) for n, f in sorted(globals().items()) if n.startswith("wf_") and callable(f)]

@@ -276,6 +276,29 @@ def datum_high(p, frame, bb):
     return q.x > 0.5 * (bb.XMin + bb.XMax) + 1e-6, q.y > 0.5 * (bb.YMin + bb.YMax) + 1e-6
 
 
+def datum_shift(p, frame, bb, style, clr, boxlike):
+    """How far to move a guide's cavity so the stock, pushed home as the setup sheet says, sits where the
+    model has it: all the clearance then ends up on the far sides.
+    Sleeve: against the end stop (or the datum end); a rectangular bar also against the notched side and
+    down on the floor. Cap on a rectangular stock: into the notched corner (its plate still rests on the
+    stock's top through the clearance gap the bores start from, so no move up or down).
+    Round / angle / channel stock has no corner to push into - only a sleeve's end stop moves. Clamshell
+    halves centre the stock, and locating pins set it themselves: no shift."""
+    zero = App.Vector(0, 0, 0)
+    if clr <= 1e-9 or style not in ("Sleeve", "Cap") or p.get("Pegs"):
+        return zero
+    dhx, dhy = datum_high(p, frame, bb)
+    if style == "Sleeve":
+        stop = p.get("EndStop", True)
+        sx = clr if (stop or not dhx) else -clr      # the end stop is on the low-X end of the tunnel
+        if not boxlike:
+            return App.Vector(sx, 0, 0)
+        return App.Vector(sx, -clr if dhy else clr, clr)
+    if not boxlike:
+        return zero
+    return App.Vector(-clr if dhx else clr, -clr if dhy else clr, 0)
+
+
 def build_one(stock_shape, ops, direction, p):
     warnings = []
     frame = setup_frame(direction, stock_shape)
@@ -488,6 +511,17 @@ def build_one(stock_shape, ops, direction, p):
             cav_dn = safe_fuse([cav3d, s_dn])
         pieces.append([body.common(r_up), cav_up, r_up])
         pieces.append([body.common(r_dn), cav_dn, r_dn])
+
+    # The sheet says to push the stock into the end stop / notched corner before clamping. A cavity
+    # grown evenly round the stock would then leave every guide bore off by the clearance (it is
+    # only right for a stock floating dead centre), so move the cavity: the datum walls touch the
+    # stock where the model has it and all the clearance ends up on the far sides.
+    shift = datum_shift(p, frame, bb, style, clr, boxlike)
+    if shift.Length > 1e-9:
+        for pc_ in pieces:
+            c_ = pc_[1].copy()
+            c_.translate(shift)
+            pc_[1] = c_
 
     shell = pieces[0][0].cut(tools_of(pieces[0][1]))
     for b_, c_, _ in pieces[1:]:

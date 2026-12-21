@@ -12,6 +12,20 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.6.3: guide holes right where the part is pushed
+
+Checked against a real job (a 30 x 15 x 10 mm body from flat bar, measured from its exported STLs):
+
+* **Drill guides were off by the clearance.** The sheet tells you to push the part into the end stop and the
+  notched side before you clamp - but the pocket was grown evenly round the part, so pushed home the guide holes
+  ended up 0.25 mm (the Clearance) off in both directions. A Sleeve or Cap on rectangular stock now touches the
+  part on the end stop, the notched side (and a sleeve's floor), with all the clearance on the far sides, so the
+  holes land where the model has them. Round, angle and channel stock only moves to the end stop; clamshells
+  centre the part and pinned jigs locate on their pins, as before.
+* **The length jig said "saw" when it meant "file".** With only 1.5 mm of extra bar at an end the jig gives a
+  scribe line and no saw slot, but the program line and shop step still said to saw on the slot's outer wall. Both
+  now say what the jig does at each end: saw-then-file, file to the line, or just file flat.
+
 ## What's new in 1.6.2: every operation, attacked
 
 A new test, `tests/break_ops.py`, throws 69 awkward cases at all 16 operations - a 0.5 mm and a 30 mm hole,

@@ -38,6 +38,40 @@ def end_slots(part_lo, part_hi, stock_lo, stock_hi, kerf, allowance):
     return slots, short
 
 
+def ends_of(stock_shape, model_shape, direction, kerf, allowance):
+    """end_slots() for a part in its stock, along the bar (the cut-to-length jig's own frame)."""
+    frame = G.setup_frame(direction, stock_shape)
+    sb, mb = G.xform(stock_shape, frame).BoundBox, G.xform(model_shape, frame).BoundBox
+    return end_slots(mb.XMin, mb.XMax, sb.XMin, sb.XMax, kerf, allowance)
+
+
+def how_to(found, short, allowance):
+    """What to do at each end, matching the slots the jig really has: saw-then-file where there's enough
+    extra to saw, file straight to the scribed line where there isn't. (program line, shop step)"""
+    by = {"near": None, "far": None}
+    for _a, _b, name, extra, sawn in found:
+        by[name] = ("saw" if sawn else "file", extra)
+    for name, extra in short:
+        by[name] = ("flat", extra)
+    kinds = {v[0] for v in by.values() if v}
+    if kinds == {"saw"}:
+        return ("saw with the blade pressed on the slot's outer wall, then file each end down to its line (%.1f mm)"
+                % allowance)
+    parts = []
+    for name in ("near", "far"):
+        if not by[name]:
+            continue
+        k, extra = by[name]
+        if k == "saw":
+            parts.append("saw the %s end with the blade pressed on its slot's outer wall and file it to the line" % name)
+        elif k == "file":
+            parts.append("file the %s end straight down to its line (only %.1f mm extra - not worth sawing)"
+                         % (name, extra))
+        else:
+            parts.append("file the %s end flat and square (only %.2f mm extra)" % (name, extra))
+    return "; ".join(parts) if parts else "nothing to cut - the stock is already the part's length"
+
+
 def cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance):
     """Sleeve the bar slides into (end stop = where the bar goes in) with a scribe / saw slot at each end of the
     part. Returns (shape, warnings, notes)."""
@@ -73,10 +107,10 @@ def cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance):
             warnings.append("The stock is already the part's length - nothing to cut off. Delete this operation, "
                             "or give the stock some Length allowance if you're cutting it from a longer bar.")
         return shape, warnings, notes
-    if any(s[4] for s in found):
+    if found:
         notes.insert(0, "Slide the bar in to the end stop and clamp the sleeve and bar together. Scribe round the bar "
-                        "along each slot's inner wall (top and both sides; carry the line under with a square). Saw "
-                        "each end with the blade pressed on the slot's outer wall, then file to the lines - both ends "
-                        "come from this one jig, so the length is right")
+                        "along each slot's inner wall (top and both sides; carry the line under with a square). Then "
+                        "%s - both ends come from this one jig, so the length is right"
+                        % how_to(found, short, allowance))
     slot = boxes[0].fuse(boxes[1:]) if len(boxes) > 1 else boxes[0]
     return shape.cut(G.xform(slot, frame.inverse())), warnings, notes
