@@ -1,4 +1,6 @@
-"""Length jig (cut to length): a sleeve the bar slides into, with a slot at each end of the part.
+"""Cut to length. Normally the length block (bottom of this file, see flushblock): two sockets, every end cut
+flush with one top face. Parts too long for a socket get the slotted sleeve described here:
+a sleeve the bar slides into, with a slot at each end of the part.
 
 How it's used - both ends come from ONE rigid jig, so the length is right however the raw bar ends look:
   1. slide the bar in to the end stop and clamp sleeve + bar together;
@@ -13,6 +15,7 @@ import FreeCAD as App
 import Part
 
 from ..geom import base as G
+from . import flushblock as FB
 from . import guide as GD
 
 MIN_SCRIBE = 0.3        # less extra than this: no slot, just file the end flat
@@ -114,3 +117,93 @@ def cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance):
                         % how_to(found, short, allowance))
     slot = boxes[0].fuse(boxes[1:]) if len(boxes) > 1 else boxes[0]
     return shape.cut(G.xform(slot, frame.inverse())), warnings, notes
+
+
+# ====================================================================== the length block (1.7)
+
+MAX_BLOCK = 240.0       # taller than this (part + plug + floor) - fall back to the slotted sleeve
+
+
+def block_plan(stock_shape, model_shape, direction):
+    """Where the length block's sockets go: (frame, L, extra, plug, stick) or None if the stock isn't longer than
+    the part. frame stands the bar on end (bar axis up); the plug is how much deeper socket 1 is than socket 2
+    (half the extra, so each end loses the same); stick = how much stands above the top face at each end."""
+    fr = G.setup_frame(direction, stock_shape)
+    inv = fr.inverse()
+    axis = G.unit(inv.Rotation.multVec(App.Vector(1, 0, 0)))
+    F = FB.frame_for(axis, G.unit(direction))
+    sb, mb = G.xform(stock_shape, F).BoundBox, G.xform(model_shape, F).BoundBox
+    L = mb.ZLength
+    extra = sb.ZLength - L
+    if extra < 0.05:
+        return None
+    plug = extra / 2.0
+    return F, L, extra, plug, plug - FB.SPACER
+
+
+def end_text(stick, which):
+    """One end in its socket: saw then file, or just file."""
+    SPACER = FB.SPACER
+    if stick >= FB.SAW_MIN:
+        return ("saw off what sticks up (%.1f mm) with the blade flat on the top face, then lift the part, drop the "
+                "spacer in under it and file the %s end flush with the top" % (stick, which))
+    return ("drop the spacer in, stand the part on it and file the %s end flush with the top (only %.1f mm to take "
+            "off - not worth sawing)" % (which, max(stick, 0.0) + SPACER))
+
+
+def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
+    """Cut to length with one block and two sockets, every cut flush along the same top face (see flushblock).
+    Returns (shape, warnings, notes, names, bench) - or the slotted sleeve if the part is too long for a block."""
+    plan = block_plan(stock_shape, model_shape, direction)
+    if plan is None:
+        return (Part.Shape(), ["The stock is already the part's length - nothing to cut off. Delete this operation, "
+                               "or give the stock some Length allowance if you're cutting it from a longer bar."], [])
+    F, L, extra, plug, stick = plan
+    clr = p.get("Clearance", 0.25)
+    S = G.xform(stock_shape, F)
+    sb = S.BoundBox
+    if L + FB.SPACER + plug + FB.FLOOR > MAX_BLOCK:
+        shape, w, notes = cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance)
+        return shape, w + ["The part is %.0f mm long - too long for a length block (the socket would be taller than "
+                           "a printer can make well), so this is the slotted sleeve instead." % L], notes
+    foot = FB.footprint(S, sb.ZMin, sb.ZMax)
+    if foot is None:
+        return Part.Shape(), ["Could not get the bar's cross-section for the length block."], []
+    warnings, notes = [], []
+    fb = foot.BoundBox
+    two = plug >= FB.SPACER + 0.3
+    floor1 = sb.ZMin
+    if two:
+        top = floor1 + L + FB.SPACER + plug
+        floor2 = top - (L + FB.SPACER)
+        shift = App.Vector(0, fb.YLength + 2 * clr + FB.WALL, 0)
+        sockets = [FB.Socket(foot, floor1, dots=1), FB.Socket(foot, floor2, shift, dots=2)]
+    else:
+        top = floor1 + L + FB.SPACER
+        sockets = [FB.Socket(foot, floor1)]
+        warnings.append("Only %.1f mm of extra bar in all - too little to square the first end in the block. File one "
+                        "end square (check it with a square), then stand that end in the socket for the other."
+                        % extra)
+    block, plate, bnotes = FB.build(sockets, top, clr)
+    inv = F.inverse()
+    pieces = [G.xform(block, inv)]
+    names = ["block"]
+    if plate is not None:
+        pieces.append(G.xform(plate, inv))
+        names.append("spacer")
+    shape = Part.makeCompound(pieces)
+    if two:
+        notes.append("Length block: two sockets share one top face - socket 1 (one dot) is %.1f mm deeper. Every "
+                     "end is cut flush along that top face, so you never measure. Clamp the block in the vise by its "
+                     "sides with the jaws below the top face; push the bar toward the notched corner." % plug)
+        notes.append("1st end - socket 1 (one dot): rough end down, push it to the bottom, then %s."
+                     % end_text(stick, "first"))
+        notes.append("2nd end - socket 2 (two dots): turn the part over, filed end down to the bottom, then %s. "
+                     "That's the finished length." % end_text(stick, "second"))
+    else:
+        notes.append("Length block: stand the squared end on the bottom of the socket, then %s."
+                     % end_text(extra - FB.SPACER, "other"))
+    if "windows" in bnotes:
+        notes.append("The long walls have windows to save filament - it still prints standing up, no supports (use a "
+                     "brim). Grip it in the vise by the solid band under the top face.")
+    return shape, warnings, notes, names, [F] * len(pieces)

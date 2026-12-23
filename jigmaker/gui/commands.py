@@ -328,7 +328,7 @@ class GenerateJigs(Cmd):
             msg("No operations yet - press Add suggested operations or use the operation toolbars.", code="JM-W202")
             return
         jigs = _in_transaction("Generate jigs", lambda: jigsets.generate(job))
-        msg("%d jig(s):\n%s\n\nShow next jig steps through them; Check job looks everything over."
+        msg("%d jig(s):\n%s\n\nHow to use the jigs shows them numbered, step by step; Check job looks everything over."
             % (len(jigs), "\n".join("%s - %s" % (j.Label, j.Summary) for j in jigs)), "Jigs")
         status("Next: Check job, then Post process (STLs + setup sheet).")
 
@@ -357,6 +357,19 @@ class NextJig(_StepJig):
 class PrevJig(_StepJig):
     ICON, MENU, STEP = "PrevJig.svg", "Show previous jig", -1
     TIP = "Show the previous jig on its own"
+
+
+class JigSteps(Cmd):
+    ICON, MENU, NEEDS_JOB = "Steps.svg", "How to use the jigs (step by step)", True
+    TIP = ("Every jig - and every saw block - numbered 1, 2, 3... in the order you use them, standing the way you "
+           "clamp it with the part in it and what comes off in red. Back / Next steps through them.")
+
+    def run(self, job):
+        if not tree.jigs(job):
+            msg("No jigs yet - add operations and click Generate jigs.", code="JM-U506")
+            return
+        from . import stepsview
+        stepsview.open_panel(job)
 
 
 class ShowAll(Cmd):
@@ -624,7 +637,7 @@ COMMANDS = [
     ("JM_EditStock", EditStock()), ("JM_ToolLibrary", ToolLibrary()),
     ("JM_AddSuggested", AddSuggested()), ("JM_AutoPlan", AutoProgram()), ("JM_MoveOpUp", MoveUp()),
     ("JM_MoveOpDown", MoveDown()), ("JM_GenerateJigs", GenerateJigs()), ("JM_PrevJig", PrevJig()),
-    ("JM_NextJig", NextJig()), ("JM_Simulate", Simulate()), ("JM_ShowJigs", ShowAll()), ("JM_CheckJob", CheckJob()),
+    ("JM_NextJig", NextJig()), ("JM_JigSteps", JigSteps()), ("JM_Simulate", Simulate()), ("JM_ShowJigs", ShowAll()), ("JM_CheckJob", CheckJob()),
     ("JM_PostProcess", PostProcess()), ("JM_Settings", Settings()), ("JM_GettingStarted", GettingStarted()),
     ("JM_ProblemReport", ProblemReport()), ("JM_ErrorCodes", ErrorCodes()), ("JM_FitCoupon", FitCoupon()),
     ("JM_SimNext", SimulateStep()), ("JM_SimBack", SimulateBack()), ("JM_WorkflowTest", RunTests()),
@@ -665,8 +678,8 @@ OPS_TOOLBAR = ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
 MORE_OPS = ["JM_OpMillBushing", "JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore",
             "JM_OpPunch", "Separator", "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",
             "JM_OpSanderRadius", "JM_OpBlankTemplate"]
-PROGRAM_TOOLBAR = ["JM_AutoPlan", "JM_AddSuggested", "JM_GenerateJigs", "JM_Simulate", "JM_CheckJob",
-                   "JM_PostProcess"]
+PROGRAM_TOOLBAR = ["JM_AutoPlan", "JM_AddSuggested", "JM_GenerateJigs", "JM_JigSteps", "JM_Simulate",
+                   "JM_CheckJob", "JM_PostProcess"]
 PROGRAM_MORE = ["JM_MoveOpUp", "JM_MoveOpDown", "Separator", "JM_PrevJig", "JM_NextJig", "JM_ShowJigs",
                 "Separator", "JM_SimBack", "JM_SimNext"]
 # old names, kept for anything that still refers to them

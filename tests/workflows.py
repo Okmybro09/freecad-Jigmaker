@@ -27,7 +27,7 @@ import Part  # noqa: E402
 
 import jigmaker.api as jm  # noqa: E402
 from jigmaker.doc import jig as JIG, operations as OPS  # noqa: E402
-from jigmaker.geom import faces as FACES  # noqa: E402
+from jigmaker.geom import base as G, faces as FACES  # noqa: E402
 from jigmaker.gui import samples  # noqa: E402
 from jigmaker.output import post, printing as PRN  # noqa: E402
 from jigmaker.plan import advisor as AD  # noqa: E402
@@ -776,6 +776,42 @@ def wf_every_operation(doc):
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
 
+def blocks_ok(job_):
+    """Saw / length blocks, checked in the block's own frame: the part sits on the socket floor and in the notched
+    corner (nudging it down / toward -X / -Y hits plastic, nudging it up doesn't), and for a saw block the top face is
+    exactly one spacer thickness above the face being cut."""
+    from jigmaker.output import steps as ST
+    from jigmaker.jigs import saw as JSAW
+    out = []
+    for st in ST.steps(job_):
+        if st.block is None:
+            continue
+        j = st.jig
+        sols = j.Shape.Solids
+        blk = G.xform(sols[st.block], st.frame)
+        stock = G.xform(JIG.jig_stock(j), st.frame)
+        for d, want in ((V(0, 0, -1), True), (V(-1, 0, 0), True), (V(0, -1, 0), True), (V(0, 0, 1), False)):
+            m = stock.copy()
+            m.translate(d * 0.1)
+            ov = blk.common(m).Volume
+            out.append(("step %d: part %s %s" % (st.number, "touches" if want else "is free toward", d),
+                        (ov > 0.3) == want, "%.2f mm3" % ov))
+        if j.Family == "saw" and len(st.pieces) > 1:
+            sp = sols[st.pieces[1]].BoundBox
+            thick = min(sp.XLength, sp.YLength, sp.ZLength)
+            op = j.Operations[0]
+            v = op.Proxy.view(op)
+            plan, _ = JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+            k = [n for n in j.PieceNames if not n.endswith("spacer")].index(j.PieceNames[st.block])
+            c = FACES.face_frame(plan[k][1])[0]
+            plane = st.frame.multVec(c).z
+            top = ST._top_z(blk)
+            out.append(("step %d: top face one spacer (%.2f) above the cut face" % (st.number, thick),
+                        abs(top - plane - thick) < 0.02, "top %.3f plane %.3f" % (top, plane)))
+    out.append(("a block was checked", any(x[0].startswith("step") for x in out), ""))
+    return out
+
+
 def pushed_home(job_):
     """Drill guides on rectangular stock: pushed home as the sheet says (end stop / notched corner, and a
     sleeve's floor), the stock must sit where the model has it - touching those walls, with all the
@@ -818,14 +854,15 @@ def wf_small_body_pushed_home(doc):
     saw.Faces = [face(p.Shape, facing("x", 1, 11.7)), face(p.Shape, up(7))]
 
     def checks(job_):
-        out = pushed_home(job_)
+        out = pushed_home(job_) + blocks_ok(job_)
         # 1.5 mm extra each end is too little to saw: every text must say file, none may say saw
         steps = " ".join(jm.shop_steps(job_))
         prog = " ".join(l for o in jm.operations(job_) if o.Label.startswith("01") or "length" in o.Label.lower()
                         for l in o.Program)
-        for where, txt in (("shop steps", steps), ("program", prog)):
-            out.append(("%s: the ends are filed, not sawn" % where,
-                        "not worth sawing" in txt and "outer wall" not in txt, txt[:400]))
+        out.append(("shop steps: the ends are filed, not sawn", "not worth sawing" in steps and "outer wall" not in
+                    steps, steps[:400]))
+        out.append(("program: the length block's two sockets", "socket 1" in prog and "outer wall" not in prog,
+                    prog[:300]))
         return out
     return job, dict(min_jigs=3, exact=True, checks=checks)
 

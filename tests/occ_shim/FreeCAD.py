@@ -95,11 +95,19 @@ def _axis_angle(a, ang):
 
 
 class Rotation(object):
-    """Rotation(), Rotation(axis, angle_deg), Rotation(from_vec, to_vec)."""
+    """Rotation(), Rotation(axis, angle_deg), Rotation(from_vec, to_vec), Rotation(q0, q1, q2, q3) (x, y, z, w)."""
 
     def __init__(self, a=None, b=None, *rest):
         self.m = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
         if a is None:
+            return
+        if len(rest) == 2 and not isinstance(a, Vector):
+            x, y, z, w = float(a), float(b), float(rest[0]), float(rest[1])
+            n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+            x, y, z, w = x / n, y / n, z / n, w / n
+            self.m = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
             return
         if isinstance(a, Vector) and isinstance(b, Vector):
             f, t = Vector(a), Vector(b)
@@ -131,6 +139,25 @@ class Rotation(object):
         r = Rotation()
         r.m = [[self.m[j][i] for j in range(3)] for i in range(3)]
         return r
+
+    @property
+    def Q(self):
+        """(x, y, z, w), like FreeCAD."""
+        m = self.m
+        tr = m[0][0] + m[1][1] + m[2][2]
+        if tr > 0:
+            s_ = math.sqrt(tr + 1.0) * 2
+            w, x, y, z = 0.25 * s_, (m[2][1] - m[1][2]) / s_, (m[0][2] - m[2][0]) / s_, (m[1][0] - m[0][1]) / s_
+        elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+            s_ = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2
+            w, x, y, z = (m[2][1] - m[1][2]) / s_, 0.25 * s_, (m[0][1] + m[1][0]) / s_, (m[0][2] + m[2][0]) / s_
+        elif m[1][1] > m[2][2]:
+            s_ = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2
+            w, x, y, z = (m[0][2] - m[2][0]) / s_, (m[0][1] + m[1][0]) / s_, 0.25 * s_, (m[1][2] + m[2][1]) / s_
+        else:
+            s_ = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2
+            w, x, y, z = (m[1][0] - m[0][1]) / s_, (m[0][2] + m[2][0]) / s_, (m[1][2] + m[2][1]) / s_, 0.25 * s_
+        return (x, y, z, w)
 
     @property
     def Angle(self):

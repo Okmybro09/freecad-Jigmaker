@@ -35,7 +35,7 @@ def _triangles(shape):
     return out
 
 
-def svg(items, width=420, height=300, view=VIEW, title=""):
+def svg(items, width=420, height=300, view=VIEW, title="", badge=None):
     """items: [(shape, (r, g, b) 0..1)] or [(shape, rgb, opacity)]. Returns an <svg> string ('' if there's
     nothing to draw)."""
     r, u, d = _camera(*view)
@@ -84,6 +84,10 @@ def svg(items, width=420, height=300, view=VIEW, title=""):
                        % (pts, c, c))
         else:          # see-through: no stroke (it would double up on shared edges)
             out.append("<polygon points='%s' fill='%s' fill-opacity='%.2f'/>" % (pts, c, alpha))
+    if badge is not None:       # the step number, big, top left
+        out.append("<circle cx='24' cy='24' r='18' fill='#1f2933'/><text x='24' y='31' font-family='sans-serif' "
+                   "font-size='20' font-weight='bold' fill='white' text-anchor='middle'>%s</text>"
+                   % str(badge).replace("<", "&lt;"))
     out.append("</svg>")
     return "".join(out)
 
@@ -93,3 +97,11 @@ def jig_picture(jig, stock_shape, width=420, height=300):
     if getattr(jig, "Family", "") == "saw" or stock_shape is None:
         return svg([(jig.Shape, JIG)], width, height, title=jig.Label)
     return svg([(stock_shape, STOCK), (jig.Shape, JIG, 0.55)], width, height, title=jig.Label)
+
+
+def step_picture(step, width=420, height=300):
+    """One numbered step as it's used on the bench: the jig standing as you clamp it, the part in it, what comes off
+    in red, a saw block's blade lying on its top face."""
+    from . import steps as ST
+    items = [(sh, rgb, a) for sh, rgb, a, role in ST.scene(step)]
+    return svg(items, width, height, title="%d. %s" % (step.number, step.title), badge=step.number)

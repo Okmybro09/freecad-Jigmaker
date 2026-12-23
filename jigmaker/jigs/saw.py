@@ -4,6 +4,7 @@ import Part
 
 from ..geom import base as G
 from ..geom import holes as H
+from . import flushblock as FB
 from . import guide as GD
 from ..geom.faces import face_frame, face_points, span, slab_hits, halfspace, side_name, describe_face, face_by_name, AXIS_DIRS
 
@@ -328,3 +329,79 @@ def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=No
         notes.insert(0, "%d saw fences (one per cut), shown side by side - make the cuts in this order"
                      % len(solids))
     return Part.makeCompound(solids), warnings, notes, names
+
+
+# ====================================================================== saw blocks (1.7)
+
+def cut_stop(stock_shape, D, depth):
+    """Where a cut stops along D (the side the saw comes from), or None if it goes right through."""
+    s_lo, s_hi = span(stock_shape, D)
+    stop = s_hi - depth
+    return None if stop <= s_lo + 0.3 else stop
+
+
+def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
+    """One flush-cut block per saw cut (see flushblock): the part bottoms out in the socket with the cut plane a
+    spacer-thickness below the top face, the saw rides flat on the top face, a cut that stops part way stops at two
+    posts. Returns (shape, warnings, notes, names, bench) - or None when a block can't do it (no faces picked, or a
+    socket too deep to print), so the caller falls back to fences."""
+    if not faces:
+        return None
+    plan, warnings = saw_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
+    if not plan:
+        return None
+    clr = p.get("Clearance", 0.25)
+    sp = FB.spacer_for(allowance)
+    pieces, names, bench, notes = [], [], [], []
+    partial = []
+    for k, (nm, f, n, D, depth) in enumerate(plan):
+        c, _ = face_frame(f)
+        F = FB.frame_for(n, D)
+        S = G.xform(stock_shape, F)
+        sb = S.BoundBox
+        plane = F.multVec(c).z
+        if plane - sb.ZMin + sp + FB.FLOOR > FB.MAX_DEPTH:
+            return None
+        foot = FB.footprint(S, sb.ZMin, plane)
+        if foot is None:
+            return None
+        stop = cut_stop(stock_shape, D, depth)
+        posts = None
+        if stop is not None:
+            # the stop line in block coordinates (+X = the side the saw comes from), a spacer short of the line
+            posts = F.multVec(c + D * (stop - c.dot(D))).x + sp
+            partial.append(k + 1)
+        try:
+            block, plate, bn = FB.build([FB.Socket(foot, sb.ZMin)], plane + sp, clr, posts=posts, spacer=sp)
+        except Exception as ex:
+            warnings.append("Saw block %d could not be made: %s" % (k + 1, ex))
+            return None
+        inv = F.inverse()
+        pieces.append(G.xform(block, inv))
+        names.append("cut%d" % (k + 1))
+        bench.append(F)
+        if plate is not None:
+            pieces.append(G.xform(plate, inv))
+            names.append("cut%d spacer" % (k + 1))
+            bench.append(F)
+        if "windows" in bn and not any("windows" in x for x in notes):
+            notes.append("Deep sockets have windows in their long walls to save filament - they still print standing "
+                         "up with no supports (use a brim); grip them by the solid band under the top face")
+        side = side_name(D)
+        what = describe_face(model_shape, nm) if nm else "the cut"
+        end_txt = ("until the blade touches the two posts (%.1f mm deep)" % depth) if posts is not None else \
+            "right through - the waste falls off"
+        notes.append("block %d - %s: part in, the end that stays down to the bottom, push it toward the notched "
+                     "corner and clamp the block in the vise. Saw in from the part's %s side with the blade flat on the top face, %s"
+                     % (k + 1, what, side, end_txt))
+    notes.insert(0, "%d saw block%s - one cut each, always flush along the block's top face. Each block's top sits "
+                    "%.1f mm above the finished face (the saw can't touch the part); its spacer then lifts the part "
+                    "that much so you file flush with the top and land on the line."
+                    % (len(plan), "" if len(plan) == 1 else "s", sp))
+    if partial:
+        notes.append("When the waste is off: back into %s with the spacer under the part, and file each cut face "
+                     "flush with the top (a safe-edge file - its smooth edge toward the face that stays)."
+                     % ("each block" if len(plan) > 1 else "the block"))
+    else:
+        notes.append("After each cut: spacer in under the part, file flush with the top.")
+    return Part.makeCompound(pieces), warnings, notes, names, bench

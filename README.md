@@ -12,6 +12,42 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.7: one cut per block, and the jigs shown step by step
+
+**Saw blocks and the length block.** Cutting to length and sawing a step no longer use fences and slots. Every
+cut has its own block: slide the part into the socket until it bottoms out, push it toward the notched corner,
+clamp the block in the vise, and saw off what sticks up with the blade lying flat on the top face. Nothing to
+scribe, nothing to measure, and one saw cut per block.
+
+* The top face sits one **spacer** thickness (0.6 mm, three layers) above the finished face, so the saw can't
+  reach the part however much its teeth are set. The spacer prints with the block. Drop it into the socket under
+  the part and file the stub flush with the top face: that lands exactly on the line.
+* A cut that stops part way (the wall of a step) stops at **two posts** on the top face.
+* The socket only holds the part below the cut, by its ends and factory faces. It never touches anything the cut
+  removes, so the part can't shift as the cut goes through.
+* **Cut to length:** one block with two sockets under the same top face. Socket 1 (one dot) is deeper: the
+  rough end goes down and the first end is cut square. Turn the part over into socket 2 (two dots) and cut the
+  second end. That's the finished length. With 1.5 mm or less to take off, the sheet says to file it, not saw.
+* Deep sockets (a long part standing on end) get windows in their long walls to save filament. They still print
+  standing up with no supports.
+* Parts too long for a socket (over about 240 mm) fall back to the old slotted sleeve and fences.
+
+**How to use the jigs (step by step)** is a new button on the Program toolbar. Every jig, and every saw block,
+is numbered 1, 2, 3... in the order you use it. Each one stands the way you clamp it on the bench, with the part
+in it as it is at that step:
+
+* the jig is orange and see-through;
+* the part is grey;
+* what comes off is red;
+* a block's saw blade, lying on the top face, is blue;
+* its spacer is yellow.
+
+**Back** and **Next** show one step at a time, with what it locates on, which way to push, how to hold it and what
+to do. **All steps** lays them out in a row, left to right. Close the panel and the normal view comes back.
+
+The setup sheet has the same numbered pictures: a row of every step at a glance near the top, and each jig's own
+step pictures in its section.
+
 ## What's new in 1.6.3: guide holes right where the part is pushed
 
 Checked against a real job (a 30 x 15 x 10 mm body from flat bar, measured from its exported STLs):
@@ -297,11 +333,13 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
    you can: the bar's factory faces are straighter than any hand cut.
 2. **Print.** The fit-test coupon first (it sets the guide hole size for your printer), the press-fit coupon if
    you use steel bushings, then the jigs. Press the steel bushings in flush; sand the depth spacers to size.
-3. **Cut to length.** Saw a blank off the bar with a tape measure, put it in the **length jig**, scribe both ends
-   through the slots, saw outside the lines, file to them. Now both ends are finished faces.
-4. **Cut to size.** Only if the bar is bigger than the part across its section: saw fences and filing guides, each
-   sitting on a face the one before finished (the sheet says which).
-5. **Shape.** Steps, pockets, outlines: saw fences, chain drilling, Dremel templates, filing guides.
+3. **Cut to length.** Saw a blank off the bar with a tape measure. Then use the **length block**: socket 1 for
+   the first end, socket 2 for the second. Saw each flush with the top face, then file flush on the spacer. Now
+   both ends are finished faces.
+4. **Cut to size.** Only if the bar is bigger than the part across its section: saw blocks and filing guides,
+   each sitting on a face the one before finished (the sheet says which).
+5. **Shape.** Steps, pockets, outlines: saw blocks (one per cut), chain drilling, Dremel templates, filing
+   guides.
 6. **Drill and tap.** Drill guides locate on the finished end and the bar's sides (or the datum corner). Threads
    are drilled and tapped in one setup without unclamping, so they come out square and on the hole.
 7. **Mill.** Flat-bottom holes and counterbores: an end mill in a steel bushing, plunging to a depth collar.
@@ -319,7 +357,9 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
    * *Existing solid*, *Part (holes filled)*, or an oversize *Bounding box*
 5. **Program it:** **Add suggested operations** reads the part and offers each stage as a group you tick (cut to length, cut to size, holes, threads, milling...). Or add operations yourself: **Cut**, **Drill**, **Tap** on the toolbar, everything else under **More operations...**. Order matters: each operation works on the stock the ones before it leave, and holes drilled earlier become **locating pegs** for later jigs.
 6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, printed holes or steel bushings, pegs, labels, clamp tabs, jig style.
-7. **Simulate**, **Check job**, then **Post process**. Print, follow the sheet, and tick off each step.
+7. **How to use the jigs (step by step):** every jig and saw block numbered in order, standing as you clamp it,
+   with the part in it and what comes off in red. Back / Next walk through them.
+8. **Simulate**, **Check job**, then **Post process**. Print, follow the sheet, and tick off each step.
 
 ## Operations
 
@@ -347,9 +387,9 @@ Tap and Ream need a tool chosen. Hole size alone can't tell an M6 tap-drill hole
 Example: an L-shaped block made from flat bar, with holes on the step.
 
 1. **New jig job**, then **Choose stock**: *Standard stock → Flat bar* (it picks the smallest size that fits), plus some extra length to cut off.
-2. In the 3D view, **Ctrl+click the step's wall and its floor**, then click **Saw cut**. Each chosen face gets its own printed fence, and each cut comes from the side with the shortest cut: down the wall from the top, then in along the floor from the end. You can change the faces later in the operation panel: *Use faces selected in 3D*, *Clear*, *Show*.
+2. In the 3D view, **Ctrl+click the step's wall and its floor**, then click **Saw cut**. Each chosen face gets its own **saw block**: the part drops into it with that face a spacer-thickness below the top, and you saw flush along the top. Each cut comes from the side with the shortest cut: down the wall from the top, then in along the floor from the end. A cut that stops part way stops at the block's two posts. When the waste is off, put the part back into each block on its spacer and file flush. You can change the faces later in the operation panel: *Use faces selected in 3D*, *Clear*, *Show*.
 3. **Drill**: the drill jig is made for the bar **with the step already sawn off**. It's a cap that sits down on the step, so the guides start at the step's floor.
-4. **Cut-off**: a sleeve with saw slots at each end of the part.
+4. **Cut-off**: the length block - two sockets, each end cut flush with the top face.
 5. **Generate jigs** → **Post process**. The setup sheet lists the jigs in the order you use them.
 
 **Order matters.** Every operation works on the stock as the operations before it left it (CAM calls this *in-process stock*). Use **Move operation up / down** on the Program toolbar to change the order, and the jigs are remade to match.
@@ -379,7 +419,9 @@ Jig style (Auto / Cap / Sleeve / Clamshell), guide style (thick plate that print
 
 * **Program:** every operation in order, with its tool and which jig to use
 * **Drills needed:** with rpm for your material, rounded to your drill press speeds
+* **The steps at a glance:** a numbered picture of every step, in order
 * **For each jig:**
+  * numbered pictures of it in use: standing as you clamp it, the part in it, what comes off in red
   * how to load it
   * a drill chart with numbered holes
   * the steps, with tick boxes
@@ -422,16 +464,6 @@ Units come from the file, and there's a Scale box for drawings that come out the
 * **Jig Maker → Run workflow tests** takes about 30 different parts the whole way (job, stock, operations, jigs, check, STLs, sheet) inside *your* FreeCAD and copies the report to the clipboard.
 
 ## Error codes
-
-| Starts with | Means |
-|---|---|
-| `JM-E1..` | an error in the job, the stock or a jig - the jigs can't be trusted until it's fixed |
-| `JM-E12.` / `JM-W12.` | a jig piece can't be printed well |
-| `JM-W2..` | a job warning from Check job |
-| `JM-W3..` | an operation warning |
-| `JM-W4..` | a jig warning |
-| `JM-U5..` | a button needs something first (e.g. select a job) |
-| `JM-Xnnnn` | an unexpected crash; the 4 characters say where it happened |
 
 | Code | Problem | What to do |
 |---|---|---|
@@ -509,6 +541,9 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W417` | Nothing to file on that face | The face picked is already the stock's face (nothing sticks out past it). Pick a face the stock is bigger than, or delete the operation. |
 | `JM-W418` | The bit can't reach all of the waste | Gaps narrower than the bit and sharp inside corners stay (corners come out rounded to the bit's radius). File / saw them out by hand, or use a smaller bit. |
 | `JM-W419` | A picked face doesn't face the side the operation works from | Set the operation's side (Direction) to the side the face looks toward - one operation per face. |
+| `JM-W420` | The part is too long for a length block | A socket that deep won't print well, so you get the slotted sleeve instead: scribe at the slots, saw, file to the lines. |
+| `JM-W421` | Too little extra bar to square the first end in the length block | File one end square by eye and a square, then use the block for the other - or give the stock more Length allowance (3 mm or more). |
+| `JM-W422` | The length block couldn't be made | The bar's cross-section couldn't be read. Check the stock is a plain bar; recompute. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |

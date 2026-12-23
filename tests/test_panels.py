@@ -394,7 +394,7 @@ def test_motor_mount_cut_to_length_drill_tap_mill():
     from jigmaker.doc import jig as JIG
     st = JIG.guide_steps(jigs[-1])
     assert all(s.steel is not None and s.steel.describe().startswith("DIN 179 A 8 x 12 x 16") for s in st)
-    assert sum(n.startswith(("far end", "near end")) for n in jigs[0].Notes) == 2
+    assert sum(n.startswith(("1st end", "2nd end")) for n in jigs[0].Notes) == 2   # the length block's two sockets
     res = jm.check(j)
     assert not [m for lv, m in res if lv == "error"]
     titles = [t for t, _ in shopsteps.stages(j)]
@@ -423,3 +423,30 @@ def test_settings_dialog_saves_the_bushing_choice(monkeypatch):
     monkeypatch.setattr(settings, "save", lambda d: saved.update(d))
     assert D.settings_dialog()
     assert saved["Bushings"] == "Steel drill bushings"
+
+
+def test_jig_steps_panel_numbers_and_steps_through():
+    """How to use the jigs: steps 1..4 for the Body (length block, drill guide, two saw blocks), Back / Next show one
+    step at a time, closing removes the view and shows the part again."""
+    from jigmaker.gui import stepsview as SV
+    doc = App.newDocument("steps")
+    job, _ = W.wf_small_body_pushed_home(doc)
+    doc.recompute()
+    jm.generate(job)
+    doc.recompute()
+    p = SV.StepsPanel(job)
+    assert [st.number for st, _ in p.view] == [1, 2, 3, 4]
+    assert "length block" in p.head.text().lower() and p.where.text() == "Step 1 of 4"
+    assert doc.getObject("JigMakerSteps") is not None
+    p.next.click()
+    p.next.click()
+    assert p.head.text().startswith("3.") and "saw block 1" in p.head.text()
+    assert "posts" in p.text.toPlainText()
+    p.next.click()
+    assert not p.next.isEnabled()
+    p.all.click()
+    assert "4 steps" in p.where.text()
+    p.reject()
+    assert doc.getObject("JigMakerSteps") is None
+    import shiboken6                # FreeCAD's task dialog owns the form; here it must go before Qt shuts down
+    shiboken6.delete(p.form)

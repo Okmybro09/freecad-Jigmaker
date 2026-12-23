@@ -11,7 +11,8 @@ from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
 from ..jigs import steps as STEP
-from . import printing
+from . import picture, printing
+from . import steps as ST
 from ..doc.props import part_shape
 
 
@@ -21,9 +22,9 @@ def orient_for_print(shape):
     return printing.orient(shape)
 
 
-def export_stl(shape, path, deflection=0.05, orient=True):
+def export_stl(shape, path, deflection=0.05, orient=True, prefer=None):
     if orient:
-        shape = orient_for_print(shape)
+        shape = printing.orient(shape, prefer=prefer) if prefer is not None else orient_for_print(shape)
     try:
         import MeshPart
         m = MeshPart.meshFromShape(Shape=shape, LinearDeflection=deflection,
@@ -68,18 +69,31 @@ def post_process(job, folder):
     job.Document.recompute()
     base = _safe(job.Label) or "job"
     files, rows = [], []
+    try:
+        all_steps = ST.steps(job)
+    except Exception:
+        all_steps = []
     for s in tree.jigs(job):
         if not s.Active:
             continue
         ops = JIG.guide_steps(s) if OPS.is_guide_family(s.Family) else []
         solids = s.Shape.Solids or [s.Shape]
         names = []
-        for suffix, sh in zip(piece_names(s, ops, len(solids)), solids):
+        frames = printing.bench_frames(s, len(solids))
+        for suffix, sh, fr in zip(piece_names(s, ops, len(solids)), solids, frames):
             fn = "%s_%s%s.stl" % (base, _safe(s.Label), ("_" + suffix) if suffix else "")
-            export_stl(sh, os.path.join(folder, fn))
+            export_stl(sh, os.path.join(folder, fn), prefer=fr)
             files.append(fn)
             names.append(fn)
-        rows.append(dict(setup=s, ops=ops, files=names, stock_bb=_local_stock_bb(s), picture=_picture(s)))
+        mine = [st for st in all_steps if st.jig is s]
+        pics = []
+        for st in mine:
+            try:
+                pics.append(picture.step_picture(st))
+            except Exception:
+                pass
+        rows.append(dict(setup=s, ops=ops, files=names, stock_bb=_local_stock_bb(s),
+                         picture="".join(p for p in pics if p) or _picture(s), steps=[st.number for st in mine]))
     extras = make_extras(job, rows, folder, base)
     files += extras["files"]
     from ..doc import simulation as SIM
@@ -101,6 +115,13 @@ def post_process(job, folder):
         info["picture"] = picture.svg([(part_shape(job.Model), picture.PART)], 360, 260, title=job.Model.Label)
     except Exception:
         info["picture"] = ""
+    strip = []
+    for st in all_steps:          # every step at a glance, small, in order
+        try:
+            strip.append((st.number, st.title, picture.step_picture(st, 210, 160)))
+        except Exception:
+            pass
+    info["strip"] = strip
     with open(path, "w", encoding="utf-8") as f:
         f.write(sheet.html_sheet(info, rows, missing, extras))
     files.append(os.path.basename(path))

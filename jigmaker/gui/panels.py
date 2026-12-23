@@ -552,7 +552,7 @@ class OperationPanel(_Panel, LivePick):
         try:
             plan, _ = self.obj.Proxy.plan(self.obj)
             for i, (nm, f, n, D, depth) in enumerate(plan):
-                out[nm] = "fence %d: saw from the %s, %.1f mm deep" % (i + 1, side_name(D), depth)
+                out[nm] = "block %d: saw from the %s, %.1f mm deep" % (i + 1, side_name(D), depth)
             for nm in self.obj.Faces:
                 out.setdefault(nm, "not sawn (see the note below) - file it, or pick its neighbour")
         except Exception:

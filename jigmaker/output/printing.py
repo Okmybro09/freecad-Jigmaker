@@ -17,6 +17,8 @@ import math
 import FreeCAD as App
 import Part
 
+from ..geom import base as G
+
 BRIDGE = 20.0       # mm a flat ceiling may span with no support
 OVERHANG = 0.707    # cos 45: a face whose normal points down more than this needs support
 SAG_D = 12.0        # a horizontal hole up to this size prints fine (drooping a little at the top)
@@ -133,10 +135,22 @@ def _score(s, bed):
     return ((0 if fits else 1), round(sup, 1), len(r["sag"]), -round(r["contact"], 0), bb.ZLength), r
 
 
-def orient(shape, bed=None):
+def orient(shape, bed=None, prefer=None):
     """The piece on its best face: fits the bed, needs the least support, then the biggest first layer,
-    then the lowest. Falls back to the shape as it is."""
+    then the lowest. Falls back to the shape as it is.
+    prefer = a Placement that stands the piece the way it's used (a saw / length block: top face up). It wins if it
+    fits the bed and needs no support - a socket printed standing has true walls and a clean top face."""
     bed = bed or bed_size()
+    if prefer is not None:
+        try:
+            s = G.xform(shape, prefer)
+            b = s.BoundBox
+            s.translate(App.Vector(-b.XMin, -b.YMin, -b.ZMin))
+            sc, r = _score(s, bed)
+            if sc[0] == 0 and sc[1] == 0 and r["contact"] >= 1.0:
+                return s
+        except Exception:
+            pass
     try:
         cands = stand_faces(shape)[:8]
         best = None
@@ -171,6 +185,8 @@ def wall_thickness(s, limit=MIN_WALL):
             continue
         if segs and segs[0][0] < 0.05:
             t = segs[0][1] - segs[0][0]
+            if abs(n.z) > 0.99 and t >= 0.4 - 1e-3:
+                continue        # a flat skin, thin only in the layer direction (a spacer plate): 2+ layers print fine
             if t < limit - 1e-3:
                 out.append((t, p))
     return out
@@ -226,7 +242,20 @@ def check_jig(jig, bed=None, walls=True):
     if sh.isNull():
         return out
     sols = sh.Solids or [sh]
+    frames = bench_frames(jig, len(sols))
     for i, so in enumerate(sols):
         name = jig.Label + (" piece %d" % (i + 1) if len(sols) > 1 else "")
-        out += check(orient(so, bed), bed, name, walls)
+        out += check(orient(so, bed, frames[i]), bed, name, walls)
     return out
+
+
+def bench_frames(jig, n):
+    """Per piece: its bench Placement (BenchFrames), or None."""
+    fr = list(getattr(jig, "BenchFrames", None) or [])
+    if len(fr) != n:
+        return [None] * n
+    from ..doc.jig import frame_of
+    try:
+        return [frame_of(t) for t in fr]
+    except Exception:
+        return [None] * n

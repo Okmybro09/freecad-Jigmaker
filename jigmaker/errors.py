@@ -232,6 +232,15 @@ CATALOG = [
     E("JM-W419", "A picked face doesn't face the side the operation works from",
       "Set the operation's side (Direction) to the side the face looks toward - one operation per face.",
       r"faces .*, not the side this works from"),
+    E("JM-W420", "The part is too long for a length block",
+      "A socket that deep won't print well, so you get the slotted sleeve instead: scribe at the slots, saw, file "
+      "to the lines.", r"too long for a length block"),
+    E("JM-W421", "Too little extra bar to square the first end in the length block",
+      "File one end square by eye and a square, then use the block for the other - or give the stock more Length "
+      "allowance (3 mm or more).", r"too little to square the first end"),
+    E("JM-W422", "The length block couldn't be made",
+      "The bar's cross-section couldn't be read. Check the stock is a plain bar; recompute.",
+      r"cross-section for the length block"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

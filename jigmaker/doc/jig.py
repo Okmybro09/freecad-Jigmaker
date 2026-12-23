@@ -139,6 +139,8 @@ class Jig(P.Proxy):
         P.add(obj, "App::PropertyString", "Summary", "Output", "One-line summary", "", readonly=True)
         for n in OUTPUTS:
             P.add(obj, "App::PropertyStringList", n, "Output", n, readonly=True)
+        P.add(obj, "App::PropertyStringList", "BenchFrames", "Output",
+              "Per piece: how it stands on the bench (for the steps view)", [], hidden=True)
 
     # ---------------------------------------------------------------- recompute
     def run(self, obj):
@@ -200,6 +202,7 @@ class Jig(P.Proxy):
             if len(shape.Solids) != n0:
                 names = []
         obj.PieceNames = names
+        obj.BenchFrames = [frame_text(b) for b in res.bench] if len(res.bench) == len(shape.Solids) else []
         obj.PegInfo = [n for n in res.notes if n.startswith(("printed peg", "loose pin"))]
         obj.Notes = [n for n in res.notes if n not in obj.PegInfo]
         warns = list(res.warnings)
@@ -222,6 +225,17 @@ class Jig(P.Proxy):
 
 def direction(jig):
     return G.direction_vector(jig.Direction, jig.CustomDirection)
+
+
+def frame_text(pl):
+    """A Placement as text (stored per piece in BenchFrames)."""
+    b, q = pl.Base, pl.Rotation.Q
+    return " ".join("%.9g" % x for x in (b.x, b.y, b.z) + tuple(q))
+
+
+def frame_of(text):
+    v = [float(x) for x in text.split()]
+    return App.Placement(App.Vector(*v[:3]), App.Rotation(*v[3:7]))
 
 
 def jig_stock(jig):

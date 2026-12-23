@@ -13,11 +13,8 @@ JIG_STEP = {
     "blank": "%(j)s: hook it over a square factory corner of your sheet, clamp it, then mark or set the "
              "straightedge along its two far edges and cut the blank out. Deburr it and mark that corner - it is "
              "the datum corner for the other jigs.",
-    "saw": "%(j)s: make the saw cuts with the printed fences, in the order on the sheet.",
-    "cutoff": "%(j)s: slide the bar in to the end stop and clamp sleeve and bar together. Scribe round the bar along "
-              "each slot's inner wall (carry the line under with a square), then %(cut)s. Check each end with the "
-              "square. Both ends come from "
-              "this one jig, so the length is right - and every later jig stops on these finished ends.",
+    "saw": "%(j)s: %(sawhow)s",
+    "cutoff": "%(j)s: %(cut)s. Check each end with the square - every later jig stops on these finished ends.",
     "drill": "%(j)s: %(fit)s, clamp, spot each hole, then drill %(what)s.",
     "punch": "%(j)s: centre-punch through the template holes, take the template off, then drill each hole on the "
              "drill press - part clamped in the vise with that face up, sizes and depths in the table below. "
@@ -58,6 +55,13 @@ def _cut_how(jig):
             except Exception:
                 break
     return "saw with the blade pressed on the slot's outer wall, then file each end down to its line"
+
+
+def _saw_how(jig):
+    """A saw jig's own notes (one line per block, in order), or the fences' line."""
+    if getattr(jig, "BenchFrames", None) and any(str(n).startswith("cut") for n in (jig.PieceNames or [])):
+        return " ".join(n.rstrip(".") + "." for n in jig.Notes)
+    return "make the saw cuts with the printed fences, in the order on the sheet."
 
 
 def stage_of(jig):
@@ -261,7 +265,7 @@ def stages(job):
             tpl = BLANK_ON_BAR
         line = tpl % dict(
             j="J%d %s" % (i + 1, OPS.FAMILY_NAMES.get(fam, fam).lower()), what=what, start=start, mill=mill,
-            cut=_cut_how(j),
+            cut=_cut_how(j), sawhow=_saw_how(j),
             fit=_fit(j, blank) if OPS.is_guide_family(fam) else "")
         to_size = [o for o in j.Operations if "to size" in o.Label]
         if to_size:

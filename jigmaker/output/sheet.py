@@ -53,6 +53,11 @@ h1{margin-bottom:4px} h2{border-bottom:3px solid #f7931e;padding-bottom:4px;marg
 .figure{display:inline-block;margin:6px 0 10px;border:1px solid #ddd;border-radius:6px;padding:4px;background:#fafafa}
 .figure .cap{font-size:12px;color:#666;text-align:center}
 @media print{.figure{break-inside:avoid}}
+.strip{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.mini{border:1px solid #ddd;border-radius:6px;padding:3px;background:#fafafa}
+.mini .cap{font-size:12px;color:#333;text-align:center;font-weight:600}
+.stepno{display:inline-block;background:#1f2933;color:#fff;border-radius:12px;padding:1px 10px;font-size:0.8em;
+vertical-align:middle}
 table{border-collapse:collapse;width:100%;margin:8px 0 16px}
 td,th{border:1px solid #bbb;padding:4px 8px;text-align:right;vertical-align:top}
 th{background:#f2f2f2} td.l,th.l{text-align:left} td.c{text-align:center}
@@ -71,8 +76,9 @@ th{background:#f2f2f2} td.l,th.l{text-align:left} td.c{text-align:center}
 LOAD = {
     "Template": "set the template on the part, seat the pegs (or line it up with your scribed lines and use "
                 "double-sided tape), clamp everything to the bench.",
-    "saw": "clamp the bar in the vise with the side named in each cut facing you, press that cut's fence onto "
-           "the stock and clamp it on (a small clamp at each end). Re-clamp between cuts.",
+    "saw": "one block per cut, in order: slide the part into the socket until it bottoms out, push it toward the "
+           "notched corner and clamp the block in the vise by its sides, jaws below the top face. Saw with the blade "
+           "lying flat on the top face.",
     "sander": "clamp the pivot plate to the sander table as described below.",
     "file-floor": "push the two pins through the cradle, lay the bar in it with its end against the end stop "
                   "(turn it so the flat comes out on top), and clamp the cradle in the vise. Hold the bar down with a "
@@ -86,8 +92,8 @@ LOAD = {
     "dremel-profile": "set the template on the part{pegs}, clamp it to a scrap board so the bit can run off the "
                       "edge.",
     "dremel-pocket": "set the template on the part{pegs} and clamp both to the bench.",
-    "cutoff": "slide the bar into the sleeve until it hits the end stop, clamp sleeve and bar together, and hold "
-              "the sleeve in the vise.",
+    "cutoff": "clamp the length block in the vise by its sides, jaws below the top face. Socket 1 (one dot) for "
+              "the first end, socket 2 (two dots) for the second.",
     "Cap": "set the stock (or the finished part you are modifying) on the table and press the jig down over it, "
            "notched corner on your marked corner. Clamp the jig and stock to the table.",
     "Sleeve": "slide the bar into the sleeve {stop}, marked side up. Sit the sleeve flat on the table and clamp it "
@@ -149,6 +155,12 @@ def _locates(s, has_length):
     clr = P.num(getattr(s, "Clearance", 0.25))
     pin_txt = (", plus %d pin%s in holes drilled earlier (the pins set the position)"
                % (len(pins), "" if len(pins) == 1 else "s")) if pins else ""
+    if fam == "cutoff" and "block" in (getattr(s, "PieceNames", None) or []):
+        return ("the bottom of the socket: the rough end for the first end, the filed first end for the second - "
+                "the top face sets the length, so you never measure",
+                "the block in the vise by its sides (it squeezes onto the bar), jaws below the top face",
+                "the bar down to the bottom and toward the notched corner",
+                "length within about 0.1 mm (filed flush with the top on the spacer); check the ends with a square")
     if fam == "cutoff":
         return ("the bar's sides, all round; the raw end only touches the end stop - the slots set the length, so "
                 "the end stop doesn't need to be accurate",
@@ -193,6 +205,13 @@ def _locates(s, has_length):
                 "round" % ("" if len(pins) > 1 else " (only one - it can turn!)"),
                 "template and part clamped together, clamps kept clear of the edge you're working on",
                 "the pins all the way through the template into the part before you clamp", acc)
+    if fam == "saw" and any(str(n).startswith("cut") for n in (getattr(s, "PieceNames", None) or [])) and \
+            getattr(s, "BenchFrames", None):
+        return ("the part's end (or factory face) on the bottom of the socket and its sides - only metal below the "
+                "cut, never anything the cut removes",
+                "the block in the vise by its sides, jaws below the top face",
+                "the part down to the bottom and toward the notched corner",
+                "the face within about 0.1 mm: sawn 0.6 mm proud, then filed flush with the top on the spacer")
     if fam == "saw":
         return ("finished faces on the side of the cut that stays (each fence stops at its cut line)",
                 "the part in the vise, the fence clamped on with a small clamp at each end",
@@ -205,6 +224,17 @@ def _locates(s, has_length):
         return ("the pivot pin in the part's hole", "the pivot plate clamped to the sander table",
                 "the part against the pin as you swing it", acc)
     return (None, None, None, acc)
+
+
+def _jig_kind(s):
+    names = getattr(s, "PieceNames", None) or []
+    if s.Family == "cutoff":
+        return ("Length block (two sockets - every end cut flush with the top)" if "block" in names
+                else "Length jig (sleeve with scribe / saw slots)")
+    if s.Family == "saw" and getattr(s, "BenchFrames", None):
+        n = len([x for x in names if not str(x).endswith("spacer")])
+        return "Saw block%s (one per cut - saw flush with the top)" % ("" if n == 1 else "s")
+    return getattr(s, "JigType", "") or s.JigStyle
 
 
 def _row_stage(r):
@@ -227,6 +257,9 @@ def html_sheet(info, rows, missing, extras=None):
                    % "<br>".join("&#9888; " + e(localize(m, units)) for m in info["problems"]))
     if info.get("picture"):
         out.append("<div class='figure'>%s<div class='cap'>The finished part</div></div>" % info["picture"])
+    if info.get("strip"):
+        out.append("<h2>The steps at a glance</h2><div class='strip'>%s</div>" % "".join(
+            "<div class='mini'>%s<div class='cap'>%d. %s</div></div>" % (svg_, n, e(t)) for n, t, svg_ in info["strip"]))
     out.append("<p class='meta'><span>Part: <b>%s</b></span><span>Stock: <b>%s %s &times; %s &times; %s %s</b></span>"
                "<span>Material: <b>%s</b></span><span>%s</span></p>"
                % (e(info["part"]), e(info["stock_type"]), _u(sx, units), _u(sy, units), _u(sz, units), ul,
@@ -390,18 +423,20 @@ def html_sheet(info, rows, missing, extras=None):
             out.append("<div class='stage'>%s</div>" % e(stage))
             cur = stage
         dirn = s.Direction if s.Direction != "Custom" else "Custom (%.3f, %.3f, %.3f)" % tuple(s.CustomDirection)
-        out.append("<h2>%s</h2>" % e(s.Label))
+        nums = r.get("steps") or []
+        tag = ("Step %d" % nums[0]) if len(nums) == 1 else ("Steps %d-%d" % (nums[0], nums[-1])) if nums else ""
+        out.append("<h2>%s%s</h2>" % (("<span class='stepno'>%s</span> " % tag) if tag else "", e(s.Label)))
         from_lbl = "Drill from" if OPS.is_guide_family(s.Family or "drill") else "Works from"
         if getattr(s, "Family", "") == "saw":
             dirn = "see each cut"
         out.append("<p class='meta'><span>%s: <b>%s</b></span><span>Jig: <b>%s</b></span>"
                    "<span>Filament: <b>~%.0f g</b></span></p>"
-                   % (from_lbl, e(dirn), e("Length jig (sleeve with scribe / saw slots)" if s.Family == "cutoff"
-                                          else getattr(s, "JigType", "") or s.JigStyle), s.PrintMass))
+                   % (from_lbl, e(dirn), e(_jig_kind(s)), s.PrintMass))
         if r.get("picture"):
-            out.append("<div class='figure'>%s<div class='cap'>%s (orange) %s</div></div>" % (
-                r["picture"], e(s.Label), "- the printed pieces" if getattr(s, "Family", "") == "saw"
-                else "on the stock (grey) as it is at this step - the jig is drawn see-through"))
+            out.append("<div class='figure'>%s<div class='cap'>%s</div></div>" % (
+                r["picture"], "Standing the way you clamp it: the jig (orange, see-through), the part as it is at "
+                "this step (grey), what comes off (red)%s." % (", the saw blade lying on the top face (blue), the "
+                "spacer (yellow)" if r.get("steps") and s.Family in ("saw", "cutoff") else "")))
         out.append("<p>Print: %s</p>" % ", ".join("<code>%s</code>" % e(n) for n in r["files"]))
         where, hold, push, acc = _locates(s, has_length)
         if where:

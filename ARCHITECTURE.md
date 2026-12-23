@@ -111,3 +111,15 @@ has no corner to push into; a sleeve still moves to its end stop); clamshells an
 doesn't move up or down (its bores start at the clearance gap above the stock). `workflows.pushed_home()` checks it
 by nudging the stock 0.1 mm each way. `cutoff.how_to()` gives the per-end saw / file plan from `end_slots()`, used
 by the program line, the jig note and the shop step, so they match the slots.
+
+1.7 (blocks + steps view): `jigs/flushblock.py` builds flush-cut blocks: sockets cut down from one top face, each
+bottoming the part at its floor, pushed into the -X/-Y corner (notch, corner reliefs), with a printed spacer
+(`spacer_for`, layer multiple), stop posts for partial cuts, windows in deep sockets, a push-out hole. Block frame =
+`frame_for(n, D)`: cut normal (into the waste) up, saw side +X. `cutoff.length_block` (two sockets, socket 1 deeper
+by half the extra; falls back to `cutoff_sleeve` past `MAX_BLOCK`) and `saw.saw_blocks` (one block per planned cut;
+None -> `saw_fences`). Builders may return per-piece bench frames (`JigResult.bench`), stored as
+`Jig.BenchFrames` (text placements). `output/steps.py`: `steps(job)` numbers jigs and saw blocks, `scene()` draws a
+step in its bench frame (jig, part at that stage, removal in red, blade, spacer), `layout()` / `build_view()` /
+`instructions()`; used by `picture.step_picture`, the setup sheet (strip + per-jig pictures) and
+`gui/stepsview.StepsPanel` (command JM_JigSteps). `printing.wall_thickness` ignores flat skins >= 0.4 mm thin only
+in Z (spacer plates). Tests: `workflows.blocks_ok()`, `test_panels.test_jig_steps_panel_numbers_and_steps_through`.

@@ -24,9 +24,9 @@ from .props import part_shape
 
 # what a jig family is called, and in what order the families of one operation are used
 FAMILY_NAMES = {
-    "cutoff": "Length jig", "punch": "Punch template", "drill": "Drill guide", "ream": "Reamer guide",
+    "cutoff": "Length block", "punch": "Punch template", "drill": "Drill guide", "ream": "Reamer guide",
     "countersink": "Countersink guide", "counterbore": "Counterbore guide", "tap": "Tap guide",
-    "saw": "Saw fence", "dremel-profile": "Dremel profile template", "dremel-pocket": "Dremel pocket template",
+    "saw": "Saw blocks", "dremel-profile": "Dremel profile template", "dremel-pocket": "Dremel pocket template",
     "straightedge": "Straightedge template", "file": "Filing guide", "sander": "Sander pivot jig",
     "blank": "Blank template", "mill": "Mill guide (steel bushings)",
 }
@@ -1170,26 +1170,34 @@ class Cutoff(TemplateOp):
     def template(self, obj, stock, p):
         v = self.view(obj)
         kerf = v.tool["kerf"] if v.tool else 1.0
-        return JigResult.of(JCO.cutoff_sleeve(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
+        return JigResult.of(JCO.length_block(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
 
     def ends(self, v):
-        """(slots, short ends) along the bar - what the length jig does at each end."""
+        """(slots, short ends) along the bar - the old slotted sleeve's plan (used for very long parts)."""
         kerf = v.tool["kerf"] if v.tool else 1.0
         return JCO.ends_of(v.stock, v.model, v.direction, kerf, v.num("EndAllowance"))
 
     def how_to(self, v):
-        """What to do at each end, in words that match the jig's slots."""
+        """What to do at each end, in words that match the jig."""
         try:
-            found, short = self.ends(v)
+            plan = JCO.block_plan(v.stock, v.model, v.direction)
         except Exception:
-            found, short = [], []
-        if not found and not short:
-            return ("saw with the blade pressed on the slot's outer wall, then file each end down to its line (%.1f mm)"
-                    % v.num("EndAllowance"))
-        return JCO.how_to(found, short, v.num("EndAllowance"))
+            plan = None
+        if plan is None:
+            return "file the ends square - there's no extra to cut off"
+        F, L, extra, plug, stick = plan
+        if L + plug + 3.6 > JCO.MAX_BLOCK:
+            found, short = self.ends(v)
+            return ("slide the bar in to the end stop and clamp sleeve and bar together. Scribe round the bar along "
+                    "each slot's inner wall (carry the line under with a square), then "
+                    + JCO.how_to(found, short, v.num("EndAllowance")))
+        return ("clamp the length block in the vise by its sides, jaws below the top face. 1st end in socket 1 (one "
+                "dot), rough end down to the bottom: %s. 2nd end in socket 2 (two dots), filed end down: %s"
+                % (JCO.end_text(stick, "first"), JCO.end_text(stick, "second")))
 
     def describe(self, v):
-        return ["SCRIBE both ends in the length jig, then " + self.how_to(v)]
+        return ["LENGTH BLOCK: 1st end in socket 1, 2nd end in socket 2 - cut flush with the top face, file flush "
+                "on the spacer"]
 
 
 def outer_slab(v):
@@ -1237,7 +1245,8 @@ class SawCut(TemplateOp):
     TOOL_KINDS = ("Saw",)
     ICON = "OpSawCut.svg"
     REMOVAL = "pockets"
-    HELP = ("Hacksaw away a step, shoulder or rebate along printed fences. Pick the faces of the part to cut along "
+    HELP = ("Hacksaw away a step, shoulder or rebate with printed saw blocks - one block per cut: the part drops in, "
+            "you saw flush along the block's top. Pick the faces of the part to cut along "
             "(for a step: its wall AND its floor) - each cut comes from the side with the shortest cut. With no "
             "faces chosen it makes a fence for every flat face that runs straight down from Direction.")
     FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Leave this much outside the line to file", 0.5)]
@@ -1264,6 +1273,13 @@ class SawCut(TemplateOp):
     def template(self, obj, stock, p):
         v = self.view(obj)
         kerf = v.tool["kerf"] if v.tool else 1.0
+        res = None
+        try:
+            res = JSAW.saw_blocks(stock, v.model, v.direction, p, v.num("FinishAllowance"), v.faces)
+        except Exception:
+            res = None
+        if res is not None:
+            return JigResult.of(res)
         return JigResult.of(JSAW.saw_fences(stock, v.model, v.direction, p, kerf, v.num("FinishAllowance"),
                                             faces=v.faces))
 
@@ -1273,8 +1289,10 @@ class SawCut(TemplateOp):
                 plan, _ = JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
             except Exception:
                 return []
-            return ["SAW from the %s along fence %d, %.1f mm deep - %s (%s)"
-                    % (side_name(D), i + 1, depth, describe_face(v.model, nm), nm)
+            return ["SAW in block %d from the %s, flush along its top%s - %s (%s)"
+                    % (i + 1, side_name(D), (", %.1f mm deep to the posts" % depth)
+                       if JSAW.cut_stop(v.stock, D, depth) is not None else ", right through",
+                       describe_face(v.model, nm), nm)
                     for i, (nm, f, n, D, depth) in enumerate(plan)] or ["(none of the chosen faces can be sawn)"]
         try:
             faces, _, _ = JSAW.saw_faces(v.stock, v.model, v.direction)
