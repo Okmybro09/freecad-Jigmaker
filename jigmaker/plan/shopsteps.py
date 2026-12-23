@@ -270,7 +270,8 @@ def stages(job):
         to_size = [o for o in j.Operations if "to size" in o.Label]
         if to_size:
             line += " " + _to_size_note(to_size[0], i + 1, finished, datum, units)
-        if fam in LEAVES_ALLOWANCE and not to_size:
+        blocks = fam == "saw" and getattr(j, "BenchFrames", None)     # saw blocks file to the line on their spacers
+        if fam in LEAVES_ALLOWANCE and not to_size and not blocks:
             later = jigs[i + 1:]
             if later and later[0].Family in ("file", "dremel-profile", "sander"):
                 line += " Leave the edges a little outside the line - the next jig takes them to size."

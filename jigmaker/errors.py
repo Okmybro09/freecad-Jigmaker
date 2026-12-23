@@ -241,6 +241,17 @@ CATALOG = [
     E("JM-W422", "The length block couldn't be made",
       "The bar's cross-section couldn't be read. Check the stock is a plain bar; recompute.",
       r"cross-section for the length block"),
+    E("JM-W423", "The saw cuts don't free the waste",
+      "The cuts picked leave the waste joined to the part, so sawing them doesn't make the step. The message names "
+      "the face it's still held along: pick it too (a step needs its wall AND its floor).",
+      r"cuts don't free the waste"),
+    E("JM-W424", "No faces picked - sawing along every face with waste in front of it",
+      "Fine for a plain step. To saw only some of them, Ctrl+click those faces in 3D and click Use faces selected.",
+      r"No faces picked, so it saws"),
+    E("JM-W425", "A hole is very close to the edge of the part",
+      "Less than 1.5 mm of metal between the hole and the edge: spot-drill, feed gently and leave that edge alone "
+      "after. Under 0.5 mm it will likely break out - move the hole or drill before cutting that edge.",
+      r"of metal between it and the edge"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

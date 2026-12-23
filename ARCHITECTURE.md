@@ -123,3 +123,13 @@ step in its bench frame (jig, part at that stage, removal in red, blade, spacer)
 `instructions()`; used by `picture.step_picture`, the setup sheet (strip + per-jig pictures) and
 `gui/stepsview.StepsPanel` (command JM_JigSteps). `printing.wall_thickness` ignores flat skins >= 0.4 mm thin only
 in Z (spacer plates). Tests: `workflows.blocks_ok()`, `test_panels.test_jig_steps_panel_numbers_and_steps_through`.
+
+1.7.1 (real job attacked): `tests/break_body.py` - the user's Body and 29 variations through break_ops' chain, a
+frame-free push-home check and `shop_sim()`: the blank processed with the jigs' own geometry (block top via
+`steps._top_z`, posts = block material above the top, spacer thickness, socket 2 floor found by slicing), saw =
+0.65 kerf from top-0.15 to the posts, freed pieces dropped, file = stubs <= spacer+0.6 above the top removed,
+taller material shields its footprint (safe edge). `holes.shape_key` includes a hash of every face's area and
+centre (moving a hole left stale caches - `_HOLE_CACHE`, `_PLAN_CACHE`, `_INSIDE_CACHE`, `work_stock`).
+`saw._saw_plan` tests the blade path against the real part (holes open); `saw_removal` tests freeing against it.
+`saw.waste_faces` / `unfreed`; `SawCut.faces(v)` (picked or automatic). `holes.edge_wall` (slices square to the
+hole) -> JM-W425 in `Operation.run` for Drill.

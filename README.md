@@ -12,6 +12,25 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
 
+## What's new in 1.7.1: a real job, attacked
+
+A real Body job (30 x 15 x 10 aluminium, one 5.7 mm hole, a 3 mm step) and 29 variations of it went through a
+new shop simulation. It follows the sheet using only the printed jigs' geometry: saws along the blocks' top
+faces, files on the spacers, drills the holes. For the job as sent, the finished metal is the part: 30.000 mm
+long, nothing cut into it, 0.07 mm³ of burr left in one corner. Fixed along the way:
+
+* **Moving a hole could leave the drill program on the old position.** Cached hole lists and saw plans were keyed
+  on the part's size, volume and face count, which don't change when a hole moves, so a second document or an
+  edited part could pick up the old one's holes. The key now includes every face's area and position.
+* **A hole crossing a saw cut was treated as solid metal**, so a full-length rebate over a hole couldn't be sawn.
+  Holes are drilled before anything is sawn, so the blade's path through one is air.
+* **Picking only the step's floor, or only its wall, did nothing and said nothing.** It now warns that the cuts
+  don't free the waste and names the face to add (JM-W423).
+* **Saw cut with no faces picked** printed "saw along fence 1" but modelled nothing. It now saws along every face
+  with waste in front of it (for a step: wall and floor) and says so (JM-W424).
+* **Holes close to the edge are flagged** (JM-W425): under 1.5 mm of metal, spot-drill and feed gently; under
+  0.5 mm, it will likely break out. The Body's hole has 1.45 mm.
+
 ## What's new in 1.7: one cut per block, and the jigs shown step by step
 
 **Saw blocks and the length block.** Cutting to length and sawing a step no longer use fences and slots. Every
@@ -544,6 +563,9 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W420` | The part is too long for a length block | A socket that deep won't print well, so you get the slotted sleeve instead: scribe at the slots, saw, file to the lines. |
 | `JM-W421` | Too little extra bar to square the first end in the length block | File one end square by eye and a square, then use the block for the other - or give the stock more Length allowance (3 mm or more). |
 | `JM-W422` | The length block couldn't be made | The bar's cross-section couldn't be read. Check the stock is a plain bar; recompute. |
+| `JM-W423` | The saw cuts don't free the waste | The cuts picked leave the waste joined to the part, so sawing them doesn't make the step. The message names the face it's still held along: pick it too (a step needs its wall AND its floor). |
+| `JM-W424` | No faces picked - sawing along every face with waste in front of it | Fine for a plain step. To saw only some of them, Ctrl+click those faces in 3D and click Use faces selected. |
+| `JM-W425` | A hole is very close to the edge of the part | Less than 1.5 mm of metal between the hole and the edge: spot-drill, feed gently and leave that edge alone after. Under 0.5 mm it will likely break out - move the hole or drill before cutting that edge. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -558,7 +580,12 @@ Units come from the file, and there's a Scale box for drawings that come out the
 
 * `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
   library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 37 complete workflows, and `tests/break_ops.py` (69 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/break_body.py` - a user's real job (a 30 x 15 x 10 body: a
+  hole, a step) and 29 variations of it, each run through the whole chain and then through a **shop
+  simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
+  what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
+  hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 38 complete workflows, and `tests/break_ops.py` (69 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

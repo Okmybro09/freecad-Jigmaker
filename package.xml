@@ -2,7 +2,7 @@
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>Jig Maker</name>
   <description>Program parts like the CAM workbench with the hand tools you own (drill press, taps, reamers, Dremel, saws, files, sander, grinder) and get 3D-printable jigs, templates and a setup sheet.</description>
-  <version>1.7.0</version>
+  <version>1.7.1</version>
   <date>2026-12-17</date>
   <license file="LICENSE">LGPL-2.1-or-later</license>
   <url type="repository" branch="main">https://github.com/Okmybro09/freecad-jigmaker</url>

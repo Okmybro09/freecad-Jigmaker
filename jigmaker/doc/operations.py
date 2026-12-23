@@ -62,9 +62,7 @@ def work_stock(obj):
     if not cutters:
         return base
     try:
-        key = (obj.Name, round(base.Volume, 3)) + tuple(
-            (round(t.Volume, 3), round(t.BoundBox.XMin + 3 * t.BoundBox.YMin + 7 * t.BoundBox.ZMax, 3))
-            for t in cutters)
+        key = (H.shape_key(base),) + tuple(H.shape_key(t) for t in cutters)
     except Exception:
         key = None
     if key is not None and key in _WS_CACHE:
@@ -297,9 +295,11 @@ class Operation(P.Proxy):
         units = v.units
         f = (lambda x: "%.3f" % (x / 25.4)) if units == "inch" else (lambda x: "%.2f" % x)
         ul = "in" if units == "inch" else "mm"
-        lines, keys, sized = [], set(), {}
+        lines, keys, sized, drilled = [], set(), {}, {}
         for fam in self.FAMILIES:
             for st in self.make_steps(v, fam):
+                if st.hole is not None and st.kind in STEP.GUIDE_KINDS and not getattr(st.hole, "open_side", False):
+                    drilled.setdefault(st.hole.key, st.hole)
                 if isinstance(self, Drill) and st.kind == "DRILL" and \
                         not any(("pilot" in x or "LARGE" in x) for x in st.notes):   # taps / reams drill under on purpose
                     sized.setdefault(round(2 * st.hole.radius, 2), st)
@@ -334,6 +334,23 @@ class Operation(P.Proxy):
                 warnings.append("The Ø%.2f mm hole(s) would be drilled %s - %.2f mm over size, the closest drill in "
                                 "your set. If the fit matters, get a %s drill (then add it in Settings > My drills)."
                                 % (hd, st.drill_name, diff, DR.suggest(hd)))
+        if drilled and isinstance(self, Drill):     # a hole right at the edge bulges or breaks out
+            try:
+                filled = H.fill_holes(v.model)
+            except Exception:
+                filled = None
+            for h in drilled.values():
+                w = H.edge_wall(v.model, h, filled) if filled is not None else None
+                if w is None or w >= EDGE_WALL:
+                    continue
+                c = h.point(h.t1)
+                warnings.append(
+                    "The Ø%.2f mm hole at (%s, %s, %s) %s has only %.2f mm of metal between it and the edge of the "
+                    "part - %s" % (2 * h.radius, f(c.x), f(c.y), f(c.z), ul, max(w, 0.0),
+                                   "the drill will very likely break out or tear that edge: move the hole, or drill "
+                                   "it before cutting that edge to size and file the edge after."
+                                   if w < 0.5 else "spot-drill first, feed gently and don't file that edge after: it "
+                                   "can bulge or crack."))
         if not keys and not warnings and all(f in GUIDE_FAMILIES for f in self.FAMILIES) and \
                 getattr(obj, "Active", True):
             why = self.nothing_reason(v)
@@ -346,6 +363,9 @@ class Operation(P.Proxy):
             P.set_shape(obj, self.removed(v))
         except Exception as ex:
             obj.Warnings = list(obj.Warnings) + ["Preview failed: %s" % ex]
+
+
+EDGE_WALL = 1.5      # mm of metal between a drilled hole and the part's edge below which it's flagged
 
 
 def claimed_holes(obj):
@@ -1253,40 +1273,54 @@ class SawCut(TemplateOp):
     FACES_HELP = ("Cutting along: %s.\nFor a step, pick both its wall and its floor.",
                   "None chosen: every straight cut from the Direction side. Click the faces to cut along on the part.")
 
+    def faces(self, v):
+        """The faces to saw along: the ones picked, or - none picked - every flat face of the part with waste in
+        front of it (a step's wall AND floor), so what's said, modelled and printed always agree."""
+        if v.faces:
+            return list(v.faces)
+        try:
+            return JSAW.waste_faces(v.stock, v.model)
+        except Exception:
+            return []
+
     def plan(self, obj):
         v = self.view(obj)
-        if not v.ready or not v.faces:
+        fs = self.faces(v) if v.ready else []
+        if not fs:
             return [], []
-        return JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+        return JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
 
     def removed(self, v):
-        if not v.faces:      # a cut from one side frees nothing by itself (a step needs its wall AND floor cut)
+        fs = self.faces(v)
+        if not fs:
             return Part.Shape()
         slab = outer_slab(v)       # sawing the bar to size: square across the whole bar
         if slab is not None:
             return slab
         try:
-            return JSAW.saw_removal(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+            return JSAW.saw_removal(v.stock, v.model, fs, prefer=G.unit(v.direction))
         except Exception:
             return Part.Shape()
 
     def template(self, obj, stock, p):
         v = self.view(obj)
         kerf = v.tool["kerf"] if v.tool else 1.0
+        fs = self.faces(v)
         res = None
         try:
-            res = JSAW.saw_blocks(stock, v.model, v.direction, p, v.num("FinishAllowance"), v.faces)
+            res = JSAW.saw_blocks(stock, v.model, v.direction, p, v.num("FinishAllowance"), fs)
         except Exception:
             res = None
         if res is not None:
             return JigResult.of(res)
         return JigResult.of(JSAW.saw_fences(stock, v.model, v.direction, p, kerf, v.num("FinishAllowance"),
-                                            faces=v.faces))
+                                            faces=fs or None))
 
     def describe(self, v):
-        if v.faces:
+        fs = self.faces(v)
+        if fs:
             try:
-                plan, _ = JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+                plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
             except Exception:
                 return []
             return ["SAW in block %d from the %s, flush along its top%s - %s (%s)"
@@ -1294,20 +1328,33 @@ class SawCut(TemplateOp):
                        if JSAW.cut_stop(v.stock, D, depth) is not None else ", right through",
                        describe_face(v.model, nm), nm)
                     for i, (nm, f, n, D, depth) in enumerate(plan)] or ["(none of the chosen faces can be sawn)"]
-        try:
-            faces, _, _ = JSAW.saw_faces(v.stock, v.model, v.direction)
-        except Exception:
-            return []
-        return ["SAW straight down %.1f mm along fence %d" % (d, i + 1) for i, (_, _, d) in enumerate(faces)] or \
-            ["(no straight cuts from this side - pick the faces to cut along)"]
+        return ["(nothing to saw - no face of the part has metal to come off in front of it)"]
 
     def warnings(self, v):
-        if not v.faces:
+        fs = self.faces(v)
+        if not fs:
             return []
         try:
-            return JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))[1]
+            out = list(JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))[1])
         except Exception as ex:
             return ["Could not plan the saw cuts: %s" % ex]
+        if not v.faces:
+            out.append("No faces picked, so it saws along every face with metal to come off in front of it: %s. "
+                       "Pick faces (Ctrl+click in 3D, Use faces selected) to choose." % ", ".join(
+                           "%s (%s)" % (nm, describe_face(v.model, nm)) for nm in fs))
+        if not any("too thin to saw" in w for w in out):
+            left, missing = JSAW.unfreed(v.stock, v.model, fs, prefer=G.unit(v.direction))
+            if left:
+                vol = sum(w.Volume for w in left)
+                if missing:
+                    out.append("These cuts don't free the waste (%.0f mm3 stays held on): it's still joined to the "
+                               "part along %s. Pick %s too - a step needs its wall AND its floor cut."
+                               % (vol, ", ".join("%s (%s)" % (nm, describe_face(v.model, nm)) for nm in missing),
+                                  "that face" if len(missing) == 1 else "those faces"))
+                else:
+                    out.append("These cuts don't free the waste (%.0f mm3 stays held on) - no saw cut can reach "
+                               "what holds it. File, chain-drill or Dremel the rest." % vol)
+        return out
 
 
 class SanderRadius(TemplateOp):

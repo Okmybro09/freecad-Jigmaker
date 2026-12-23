@@ -397,8 +397,13 @@ def html_sheet(info, rows, missing, extras=None):
                        "<td>~%.0f g</td><td class='c'><span class='box'></span></td></tr>"
                        % (i + 1, e(s_.Label), e(ops_for), "<br>".join("<code>%s</code>" % e(f) for f in r["files"]),
                           getattr(s_, "PrintMass", 0.0)))
-        out.append("</table><p>Each jig is engraved with its number (J1, J2A, J2B...); tiles of a big jig are "
-                   "numbered 1/3, 2/3... and peg together.</p>")
+        has_blocks = any(r_["setup"].Family in ("saw", "cutoff") and getattr(r_["setup"], "BenchFrames", None)
+                         for r_ in rows)
+        out.append("</table><p>Each jig is engraved with its number (J1, J2A, J2B...)%s; tiles of a big jig are "
+                   "numbered 1/3, 2/3... and peg together.</p>" % (
+                       " - except the saw and length blocks, which are told apart by their shape (and the length "
+                       "block's two sockets by their dots); keep each spacer with its block"
+                       if has_blocks else ""))
     out.append("<h2>Before you start</h2><ol class='steps'>"
                "<li>Print every jig listed above. The STL files are already lying the right way up (big flat face "
                "on the bed) - Thick-plate jigs need no supports. Use 4+ walls / perimeters so the guide holes are "

@@ -44,6 +44,57 @@ def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
 _PLAN_CACHE = {}
 
 
+def waste_faces(stock_shape, model_shape, chunks=None):
+    """Names of the part's flat faces with waste in front of them (metal of the stock that isn't part and isn't a
+    hole) - the faces a saw cut could follow. chunks: only faces touching these pieces of waste."""
+    M = H.fill_holes(model_shape)
+    out = []
+    for i, f in enumerate(model_shape.Faces):
+        if not isinstance(f.Surface, Part.Plane):
+            continue
+        try:
+            c, n = face_frame(f)
+        except Exception:
+            continue
+        pts = [p + n * 0.3 for p in face_points(f)] + [c + n * 0.3]
+        if not any(stock_shape.isInside(p, 1e-6, False) and not M.isInside(p, 1e-6, True) for p in pts):
+            continue
+        if chunks is not None and not any(f.distToShape(ch)[0] < 1e-3 for ch in chunks):
+            continue
+        out.append("Face%d" % (i + 1))
+    return out
+
+
+def unfreed(stock_shape, model_shape, names, prefer=None):
+    """After the picked cuts, waste that's still held on: (pieces of waste the picked faces touch but the cuts
+    don't free, [faces of the part along them that aren't picked]). ([], []) when everything comes off."""
+    try:
+        M = H.fill_holes(model_shape)
+        waste = stock_shape.cut(M)
+        picked = [face_by_name(model_shape, nm) for nm in names]
+        picked = [f for f in picked if f is not None]
+        rel = [w for w in waste.Solids if w.Volume > 0.5 and any(f.distToShape(w)[0] < 1e-3 for f in picked)]
+        if not rel:
+            return [], []
+        rem = saw_removal(stock_shape, model_shape, names, prefer=prefer)
+        left = []
+        for w in rel:
+            got = 0.0
+            if rem is not None and not rem.isNull():
+                try:
+                    got = w.common(rem).Volume
+                except Exception:
+                    got = 0.0
+            if got < 0.95 * w.Volume:
+                left.append(w)
+        if not left:
+            return [], []
+        missing = [nm for nm in waste_faces(stock_shape, model_shape, left) if nm not in names]
+        return left, missing
+    except Exception:
+        return [], []
+
+
 def saw_plan(stock_shape, model_shape, names, prefer=None):
     """Cached: the op's program, warnings and template all ask for the same plan."""
     try:
@@ -65,8 +116,10 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
     The saw runs in the face's plane, so it comes from a side square to the face's normal; of the
     sides it can reach the face from without hitting the part, the one with the shortest cut wins
     (prefer = the operation's own direction, used when it is one of those).
-    Returns ([(name, face, normal, D, depth)], warnings)."""
-    M = H.fill_holes(model_shape)
+    Returns ([(name, face, normal, D, depth)], warnings).
+    Holes are drilled before anything is sawn (holes come before shaping), so a hole the blade's path crosses is
+    air, not part - the part is tested as it is, holes open."""
+    M = model_shape
     out, warnings = [], []
     for name in names:
         f = face_by_name(model_shape, name)
@@ -240,7 +293,9 @@ def saw_removal(stock_shape, model_shape, names, prefer=None):
             cut = cut.cut(k)
     except Exception:
         return Part.Shape()
-    chunks = [x for x in cut.Solids if x.Volume > 0.5 and _freed_by(x, M, planes)]
+    # the waste leaves the holes out (the drill takes those), but where a piece of waste meets a hole it meets
+    # air - the hole is drilled before the saw comes - so "touching the part" is tested on the real part
+    chunks = [x for x in cut.Solids if x.Volume > 0.5 and _freed_by(x, model_shape, planes)]
     if not chunks:
         return Part.Shape()
     # the kerf itself is metal the blade turns to dust: give each freed chunk back the bits of kerf

@@ -97,13 +97,23 @@ _RAYS = ((1.0, 0.01234, 0.00731), (0.00917, 1.0, 0.01377), (0.01111, 0.00653, 1.
 
 
 def shape_key(shape):
+    """A key for caching per-shape results. Size, volume and face count aren't enough: moving a hole changes none
+    of them (that once left the drill program on the old position) - so every face's area and centre go in too."""
     bb = shape.BoundBox
     try:
         vol = round(shape.Volume, 3)
     except Exception:
         vol = 0.0
+    faces = []
+    for f in shape.Faces:
+        try:
+            c = f.CenterOfMass
+            faces.append((round(f.Area, 3), round(c.x, 3), round(c.y, 3), round(c.z, 3)))
+        except Exception:
+            b = f.BoundBox
+            faces.append((round(b.XMin, 3), round(b.YMin, 3), round(b.ZMin, 3), round(b.XMax + b.YMax + b.ZMax, 3)))
     return (len(shape.Faces), round(bb.XMin, 4), round(bb.YMin, 4), round(bb.ZMin, 4),
-            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), vol)
+            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), vol, hash(tuple(sorted(faces))))
 
 
 def inside_test(shape, min_faces=150):
@@ -553,3 +563,29 @@ def plan_setups(holes, tol_deg=5.0):
         plan.append((best[0], best[1], [h.key for h in best_hits]))
         left = [h for h in left if h not in best_hits]
     return plan
+
+
+def edge_wall(model, h, filled=None):
+    """How much metal is left between a hole and the outside of the part (holes filled, so it's the edge that
+    counts): across the hole - in slices square to its axis along its length - the distance from the axis to the
+    part's outline, minus the radius."""
+    import Part
+    filled = filled if filled is not None else fill_holes(model)
+    a, b = h.t0, h.t1
+    if b - a < 0.2:
+        return None
+    best = None
+    for k in range(5):
+        t = a + 0.1 + (b - a - 0.2) * (k + 0.5) / 5.0
+        p = h.point(t)
+        try:
+            wires = filled.slice(h.axis, h.axis.dot(p))
+        except Exception:
+            continue
+        for w in wires:
+            try:
+                d = w.distToShape(Part.Vertex(p))[0]
+            except Exception:
+                continue
+            best = d if best is None else min(best, d)
+    return None if best is None else best - h.radius

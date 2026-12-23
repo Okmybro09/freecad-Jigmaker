@@ -801,7 +801,7 @@ def blocks_ok(job_):
             thick = min(sp.XLength, sp.YLength, sp.ZLength)
             op = j.Operations[0]
             v = op.Proxy.view(op)
-            plan, _ = JSAW.saw_plan(v.stock, v.model, v.faces, prefer=G.unit(v.direction))
+            plan, _ = JSAW.saw_plan(v.stock, v.model, op.Proxy.faces(v), prefer=G.unit(v.direction))
             k = [n for n in j.PieceNames if not n.endswith("spacer")].index(j.PieceNames[st.block])
             c = FACES.face_frame(plan[k][1])[0]
             plane = st.frame.multVec(c).z
