@@ -11,6 +11,7 @@ from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
 from ..shop import drills as DR, settings, tools as TL
+from . import threads as THR
 from ..doc.props import part_shape
 
 
@@ -30,6 +31,8 @@ def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, fac
         o.Direction, o.CustomDirection = "Custom", custom
     else:
         o.Direction = direction
+    if tool is None and "Tap" in cls.TOOL_KINDS:
+        tool = thread_tap(job, o.Direction, custom)     # a modelled thread on this side picks its own tap
     if tool is None and (cls.TOOL_REQUIRED or cls.TOOL_KINDS[0] != "Drill"):
         tool = last_tool(cls)
     if tool:
@@ -117,6 +120,29 @@ def set_tool(op, tool):
             settings.save({"LastTool_" + type(op.Proxy).__name__: tool["name"]})
         except Exception:
             pass
+
+
+def thread_tap(job, direction, custom=None):
+    """The tap for the modelled threads (an imported STEP's helical faces, measured from a 2D section) tapped
+    from this side - the one most of them match; None if there's none or no tap fits."""
+    try:
+        d = G.direction_vector(direction, custom)
+        holes = [h for h in H.find_holes(part_shape(job.Model)) if h.thread]
+    except Exception:
+        return None
+    lib = job_tools(job)
+    votes = {}
+    for h in holes:
+        ent = h.best_entry(d)
+        if not ent or ent[1].dot(d) < 0.99:
+            continue
+        best = THR.match_measured(lib, h.thread, 1)
+        if best and best[0][3]:
+            t = best[0][0]
+            votes.setdefault(t["name"], [t, 0])[1] += 1
+    if not votes:
+        return None
+    return max(votes.values(), key=lambda v: v[1])[0]
 
 
 def last_tool(cls):

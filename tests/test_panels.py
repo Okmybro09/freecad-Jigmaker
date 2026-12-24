@@ -546,3 +546,44 @@ def test_auto_program_measures_a_modelled_thread():
     assert not [o for o in jm.operations(job) if isinstance(o.Proxy, (OPS.Tap, OPS.Drill))]
     import shiboken6
     shiboken6.delete(p.form)
+
+
+def test_tap_panel_shows_the_modelled_thread():
+    """A Tap operation on an imported part's modelled M6x1 thread: its panel has a Thread box with the 2D section,
+    the measurements, and a tick that Tap M6x1 fits it. Change the tap to M8x1.25 and it says it doesn't, and names
+    the closest. Holes without a modelled thread: no Thread box at all."""
+    from jigmaker.doc import operations as OPS
+    doc = App.newDocument("tappic")
+    s = TM.threaded_hole(Part.makeBox(30, 20, 10), App.Vector(15, 10, 10), App.Vector(0, 0, -1), 10.0, 6.0, 1.0)
+    job = _walk_job(doc, s, "TapPic", allowance=0.0)
+    tap = jm.add(job, OPS.Tap, tool=next(t for t in __import__("jigmaker.shop.tools", fromlist=["x"]).load()
+                                         if t["name"] == "Tap M6x1"))
+    doc.recompute()
+    p = PN.OperationPanel(tap)
+    assert p.thread_pic is not None and not p.thread_pic.pixmap().isNull()
+    t = p.thread_text.text()
+    assert "pitch 1.000 mm" in t and "M6x1 matches it" in t, t
+    assert any("modelled thread, pitch 1.00" in p.hole_list.item(i).text() for i in range(p.hole_list.count()))
+    k = next(i for i in range(p.tool.count()) if p.tool.itemText(i).startswith("Tap M8x1.25"))
+    p.tool.setCurrentIndex(k)
+    t = p.thread_text.text()
+    assert "M8x1.25 does NOT match it" in t and "closest in your library: M6x1" in t, t
+    assert p.thread_match.isEnabled()
+    p.thread_match.click()                                    # one click back to the tap that fits
+    assert p.tool.currentText().startswith("Tap M6x1") and "M6x1 matches it" in p.thread_text.text()
+    assert not p.thread_match.isEnabled()
+    p.reject()
+    # a new Tap operation on that side picks the matching tap by itself (not the last tap used)
+    jm.add(job, OPS.Tap, tool=next(t for t in __import__("jigmaker.shop.tools", fromlist=["x"]).load()
+                                   if t["name"] == "Tap M3x0.5"))
+    fresh = jm.add(job, OPS.Tap)
+    assert fresh.ToolName == "Tap M6x1", fresh.ToolName
+    import shiboken6
+    shiboken6.delete(p.form if not isinstance(p.form, list) else p.form[0])
+    plain = jm.new_job(__import__("workflows").feature(doc, "Plain", Part.makeBox(30, 20, 10).cut(
+        Part.makeCylinder(2.5, 20, App.Vector(15, 10, -5)))), doc)
+    tap2 = jm.add(plain, OPS.Tap)
+    doc.recompute()
+    p2 = PN.OperationPanel(tap2)
+    assert p2.thread_pic is None
+    p2.reject()

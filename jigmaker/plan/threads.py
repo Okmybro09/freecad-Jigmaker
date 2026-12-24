@@ -129,21 +129,40 @@ PITCH_TOL = 0.06          # measured pitch within 6 %
 MAJOR_TOL = 0.04          # measured major within 4 % (0.25 mm at least)
 
 
+def fit(tap, th):
+    """How a tap fits a measured thread: (pitch error (fraction), major error (mm), close enough)."""
+    p, d = tap.get("pitch") or 0.0, tap["diameter"]
+    ep = abs(p - th["pitch"]) / th["pitch"] if th.get("pitch") else 0.0
+    ed = abs(d - th["major"])
+    ok = bool(th.get("pitch")) and p > 0 and ep <= PITCH_TOL and ed <= max(0.25, MAJOR_TOL * th["major"])
+    return ep, ed, ok
+
+
 def match_measured(lib, th, n=8):
     """Library taps ranked by how well they fit a thread measured from its section: [(tap, pitch error (fraction),
     major error (mm), close enough)] - best first."""
     out = []
     for t in TL.of_kind(lib, "Tap"):
-        p, d = t.get("pitch") or 0.0, t["diameter"]
-        if p <= 0:
+        if (t.get("pitch") or 0.0) <= 0:
             continue
-        ep = abs(p - th["pitch"]) / th["pitch"] if th.get("pitch") else 0.0
-        ed = abs(d - th["major"])
+        ep, ed, ok = fit(t, th)
         score = ed / max(th["major"], 1.0) + (2.0 * ep if th.get("pitch") else 0.0)
-        ok = (ep <= PITCH_TOL if th.get("pitch") else True) and ed <= max(0.25, MAJOR_TOL * th["major"])
-        out.append((score, t, ep, ed, ok and bool(th.get("pitch"))))
+        out.append((score, t, ep, ed, ok))
     out.sort(key=lambda x: x[0])
     return [x[1:] for x in out[:n]]
+
+
+def fit_text(tap, th):
+    """One line: does this tap fit the measured thread, and if not, by how much is it off."""
+    ep, ed, ok = fit(tap, th)
+    if ok:
+        return "%s matches it (pitch %.3f mm, major %.2f mm)." % (tap["thread"], tap["pitch"], tap["diameter"])
+    bits = []
+    if th.get("pitch") and ep > PITCH_TOL:
+        bits.append("pitch %.3f mm vs %.3f measured" % (tap["pitch"], th["pitch"]))
+    if ed > max(0.25, MAJOR_TOL * th["major"]):
+        bits.append("major %.2f mm vs %.2f measured" % (tap["diameter"], th["major"]))
+    return "%s does NOT match it: %s." % (tap["thread"], "; ".join(bits) or "can't tell (pitch not measured)")
 
 
 def describe_measured(th, units="mm"):

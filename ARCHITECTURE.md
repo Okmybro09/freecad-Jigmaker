@@ -167,3 +167,9 @@ Tests: `tests/threadmodel.py` builds real helical threads (two turns per boolean
 or fine-pitch sweeps); workflows `step_modelled_threads`, `walkthrough_answers`; break_body Finish cases; panel tests
 `auto_program_*`.
 
+1.9.1: `gui/threadpic.section_pixmap` (moved out of autowizard; used by both). `OperationPanel._thread_box` for ops
+whose TOOL_KINDS include Tap when any hole has `h.thread`: `_thread_hole` (current row > first ticked > first),
+`_show_thread` (THR.describe_measured + THR.fit_text), `_match_thread`. `threads.fit(tap, th)` / `fit_text`.
+`program.thread_tap(job, direction)`: `program.add` of a Tap with no tool takes the tap most modelled threads on
+that side match (before `last_tool`).
+

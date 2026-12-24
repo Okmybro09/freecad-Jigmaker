@@ -12,6 +12,16 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.1: the thread picture in the Tap panel, the tap picked for you
+
+* **Tap operation → Thread box.** When a hole the tap works on has a modelled thread, the Tap's own panel shows
+  the same 2D section as Auto-program: the measured pitch and diameters, and the tap's major diameter in orange.
+  A green tick says the tap fits; a red cross says by how much it's off and names the closest tap you have.
+  **Use the tap that matches this thread** switches to it in one click. With more than one threaded hole, click
+  one in the hole list to see its thread. The hole list marks holes with a modelled thread.
+* **A new Tap operation picks its tap by itself** when the part has modelled threads on that side: the tap most
+  of them match, instead of the last tap you used.
+
 ## What's new in 1.9: Auto-program asks, and modelled threads are measured
 
 * **Auto-program is a walk-through.** Instead of programming everything in one click, it asks about each thing in

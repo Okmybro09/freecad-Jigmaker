@@ -7,11 +7,13 @@ from ..doc import tree
 from ..geom import holes as H
 from ..geom.faces import describe_face, side_name
 from ..plan import jigsets, program
+from ..plan import threads as THR
 from ..shop import catalog as C, tools as TL
 from ..geom import stock as GS
 from .. import errors, paths
 from . import fields
 from .common import Gui, QtCore, QtGui, QtWidgets, picked_faces, run
+from .threadpic import section_pixmap
 from ..doc.props import part_shape
 
 NUMERIC = ("App::PropertyLength", "App::PropertyDistance", "App::PropertyAngle", "App::PropertyFloat",
@@ -375,14 +377,18 @@ class OperationPanel(_Panel, LivePick):
             self.widgets[p] = editor(obj, p, self._fill_holes if p == "Direction" and self.cls.HOLES else None)
             add_row(sec.form, obj, p, self.widgets[p])
         self.hole_list = self.face_list = None
+        self.thread_pic = None
         if self.cls.HOLES:
             self._hole_box()
+            if "Tap" in self.cls.TOOL_KINDS and any(h.thread for h in self.holes):
+                self._thread_box()
         if self.cls.FACES_HELP:
             self._face_box()
         self.add_info()
         self._show_status()
         if self.cls.HOLES:
             self._fill_holes()
+        self._show_thread()
         if self.hole_list is not None or self.face_list is not None:
             self.watch_selection()
 
@@ -409,6 +415,7 @@ class OperationPanel(_Panel, LivePick):
         program.set_tool(self.obj, self._current_tool())
         if self.hole_list is not None:
             self._fill_holes()
+        self._show_thread()
 
     def _library(self):
         ToolLibraryDialog(Gui.getMainWindow()).run()
@@ -446,7 +453,10 @@ class OperationPanel(_Panel, LivePick):
         self.hole_list.blockSignals(True)
         self.hole_list.clear()
         for i, h in enumerate(self.holes):
-            it = QtWidgets.QListWidgetItem("H%d  %s  [%s]" % (i + 1, h.label(), h.key))
+            th = getattr(h, "thread", None)
+            it = QtWidgets.QListWidgetItem("H%d  %s%s  [%s]" % (
+                i + 1, h.label(), ("  - modelled thread, pitch %.2f" % th["pitch"]) if th and th.get("pitch")
+                else ("  - modelled thread" if th else ""), h.key))
             it.setData(QtCore.Qt.UserRole, h.key)
             it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
             it.setCheckState(QtCore.Qt.Checked if h.key in on else QtCore.Qt.Unchecked)
@@ -467,6 +477,7 @@ class OperationPanel(_Panel, LivePick):
 
     def _hole_ticked(self, *_):
         self._set_manual(self._ticked())
+        self._show_thread()
 
     def _tick(self, keys, only=False):
         self.hole_list.blockSignals(True)
@@ -495,6 +506,81 @@ class OperationPanel(_Panel, LivePick):
     def _highlight_hole(self, row):
         if 0 <= row < len(self.holes) and self.obj.Model is not None:
             self.select_quietly(self.holes[row].faces)
+        self._show_thread()
+
+    # ---------------------------------------------------------------- a modelled thread's section
+    def _thread_box(self):
+        """For a tap: the modelled thread (an imported STEP's helical faces) sliced through its axis, measured,
+        with the tap's major diameter drawn over it - so you can see the tap fits before you cut."""
+        self.box("Thread", self.ICON)
+        self.thread_text = QtWidgets.QLabel("")
+        self.thread_text.setWordWrap(True)
+        self.lay.addWidget(self.thread_text)
+        self.thread_pic = QtWidgets.QLabel()
+        self.thread_pic.setAlignment(QtCore.Qt.AlignCenter)
+        self.thread_pic.setToolTip("The thread sliced through its axis: grey is the metal, blue the measured major "
+                                   "and minor diameters, green one pitch, orange this tap's major diameter")
+        self.lay.addWidget(self.thread_pic)
+        self.thread_match = QtWidgets.QPushButton("Use the tap that matches this thread")
+        self.thread_match.setToolTip("Pick the tap in your library whose pitch and major diameter match the "
+                                     "measured thread")
+        self.thread_match.clicked.connect(self._match_thread)
+        self.lay.addWidget(self.thread_match)
+
+    def _match_thread(self):
+        _i, h = self._thread_hole()
+        if h is None:
+            return
+        best = THR.match_measured(self._lib_taps(), h.thread, 1)
+        if not (best and best[0][3]):
+            self.thread_text.setText(self.thread_text.text() + "<br>No tap in your library matches it - add one "
+                                     "with Library...")
+            return
+        k = next((i for i, t in enumerate(self.tools) if t["name"] == best[0][0]["name"]), None)
+        if k is not None:
+            self.tool.setCurrentIndex(k + (0 if self.cls.TOOL_REQUIRED else 1))
+
+    def _thread_hole(self):
+        """The hole whose thread to show: the one clicked in the list, else the first ticked, else the first."""
+        th = [(i, h) for i, h in enumerate(self.holes) if h.thread]
+        if not th:
+            return None, None
+        row = self.hole_list.currentRow() if self.hole_list is not None else -1
+        for i, h in th:
+            if i == row:
+                return i, h
+        on = set(self._ticked()) if self.hole_list is not None else set()
+        return next(((i, h) for i, h in th if h.key in on), th[0])
+
+    def _show_thread(self):
+        if self.thread_pic is None:
+            return
+        i, h = self._thread_hole()
+        if h is None:
+            return
+        tap = self._current_tool()
+        tap = tap if tap is not None and tap.get("kind") == "Tap" else None
+        text = "<b>H%d</b>: %s." % (i + 1, THR.describe_measured(h.thread))
+        if tap is not None:
+            line = THR.fit_text(tap, h.thread)
+            ok = THR.fit(tap, h.thread)[2]
+            text += "<br><span style='color:%s'>%s %s</span>" % ("#2e7d32" if ok else "#c62828",
+                                                                  "&#10004;" if ok else "&#10008;", line)
+            if not ok:
+                best = THR.match_measured(self._lib_taps(), h.thread, 1)
+                if best and best[0][3]:
+                    text += " The closest in your library: %s." % best[0][0]["thread"]
+        if len([x for x in self.holes if x.thread]) > 1:
+            text += "<br><i>Click another threaded hole in the list to see its thread.</i>"
+        self.thread_text.setText(text)
+        self.thread_pic.setPixmap(section_pixmap(h.thread, tap))
+        self.thread_match.setEnabled(tap is None or not THR.fit(tap, h.thread)[2])
+
+    def _lib_taps(self):
+        try:
+            return program.job_tools(tree.find_job(self.obj))
+        except Exception:
+            return TL.load()
 
     # ---------------------------------------------------------------- faces
     def _face_box(self):
