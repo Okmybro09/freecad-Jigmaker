@@ -63,6 +63,12 @@ def pick_drill(op, diameter, p, kind="DRILL"):
         op.notes.append("LARGE: guide pilot only, then hole saw / step drill / Forstner %.2f mm" % diameter)
     else:
         name, dd, note = DR.snap(diameter, dset, mode, mine)
+        if mode == "Nearest" and dd < diameter - 0.1:
+            # the nearest drill would leave the hole UNDERSIZE: a screw's clearance hole (3.2 for M3) drilled 3.0
+            # won't take the screw - a drill a little over is the safe side
+            up, ud, unote = DR.snap(diameter, dset, "Next larger", mine)
+            if diameter - 1e-3 <= ud <= diameter + 0.4:
+                name, dd, note = up, ud, unote + " (the nearer %s would leave it undersize)" % name
         if note:
             op.notes.append(note)
     op.drill_name, op.drill_d = name, dd

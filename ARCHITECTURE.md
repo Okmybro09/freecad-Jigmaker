@@ -173,3 +173,15 @@ whose TOOL_KINDS include Tap when any hole has `h.thread`: `_thread_hole` (curre
 `program.thread_tap(job, direction)`: `program.add` of a Tap with no tool takes the tap most modelled threads on
 that side match (before `last_tool`).
 
+1.9.4 (audit): `drills.tap_drill` (60-83 % thread rule, NPT exact), `thread_percent`; `operations.thread_reach` (tap a
+modelled thread only as deep as it goes), `face_point` / `face_gap` (countersink / counterbore depths from the part's
+face; a countersink too deep under waste -> `Countersink._late` -> hand step, removal cone at the face, JM-W433),
+`tapped_holes` (burr note), `ream_drill` / `REAM_STOCK` (0.1-0.4 mm), Ream / Counterbore warnings (W434-W436),
+Tap engagement warning (W432). `Tap.removed`: drill outside the tapped zones, inside them the part as modelled
+(modelled thread: `threadsec.zone` exactly - a zone over the whole tap depth made OCC's model-minus-simulation
+boolean fail silently; plain: the hole up to the major, the zone run past both stock faces when through).
+`holes._merge_coaxial` (a thread over part of a bore no longer splits it). `steps.pick_drill`: Nearest never more
+than 0.1 under - next larger up to 0.4 over. `threads` PITCH_TOL 4 %, major 0.15 mm. `advisor._drop_from` drops
+skipped holes from Countersink / Counterbore / Mill ops. README bar count: (buy - 3) // (L + 1.5). break_ops:
+`audit_*` cases, `overcut_ok` flag.
+

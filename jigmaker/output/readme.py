@@ -56,7 +56,8 @@ def _metal(job, s):
         section = dims[0] * dims[1]
     buy = PR.bar_length(L)
     price = PR.bar_price(mat, section, buy)
-    n = max(1, int(buy // (L + 2.0)))
+    # the first cut squares the bar's rough end; each blank then costs its length plus a kerf and a filed face
+    n = max(1, int((buy - 3.0) // (L + 1.5)))
     bar = (s.bar or "bar").split(", cut to")[0]
     grade = {"aluminum": " (6061)", "mild steel": " (1018)", "stainless steel": " (303 / 304)"}.get(
         mat.split(" (")[0].lower(), "")

@@ -616,6 +616,115 @@ def countersink_new_op_picks_a_wide_enough_cutter(doc):
     return j, {}
 
 
+# ------------------------------------------------------------------------------- 1.9.4: the audit
+@case
+def audit_countersink_on_a_step_floor(doc):
+    """A countersunk hole in a step's floor (7 mm under the bar's top): too deep to countersink through the waste -
+    done by hand after the saw cut, at the floor; the counterbore on the top is made from the top."""
+    s = Part.makeBox(40, 20, 15).cut(Part.makeBox(22, 22, 7, V(20, -1, 8)))
+    s = s.cut(cyl(30, 10, 3.3)).cut(Part.makeCone(0, 6.0, 6.0, V(30, 10, 2.0)))
+    s = s.cut(cyl(10, 10, 2.25)).cut(Part.makeCylinder(4.0, 4.0, V(10, 10, 11)))
+    j = job_for(doc, "AuditCsinkFloor", s, StockType="Standard stock (catalog)", Catalog="Metric",
+                Profile="Flat bar", LengthAllowance=0)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    return j, {"expect": "still covered by waste"}
+
+
+@case
+def audit_countersink_just_under_the_top(doc):
+    """A countersink 0.3 mm under the stock's top (still to be filed off): cut deeper from the top so it's right
+    once the 0.3 mm is gone - not by hand."""
+    s = Part.makeBox(40, 20, 9.7).cut(cyl(20, 10, 2.75)).cut(Part.makeCone(0, 5.0, 5.0, V(20, 10, 4.7)))
+    j = job_for(doc, "AuditCsinkShallow", s, StockType="Standard stock (catalog)", Catalog="Metric",
+                Profile="Flat bar", LengthAllowance=0)
+    jm.add(j, OPS.Drill)
+    o = jm.add(j, OPS.Countersink, tool=tool("Countersink 90° 12.4 mm"))
+    j.Document.recompute()
+    assert any(x.startswith("CSINK") and "depth 5.30" in x for x in o.Program), list(o.Program)
+    return j, {}
+
+
+@case
+def audit_thread_over_part_of_a_bore(doc):
+    """A modelled M6 thread in the top 6 mm of a 15 mm bore: one hole, tapped 6.3 mm deep - not through."""
+    import threadmodel as TM
+    s = Part.makeBox(30, 20, 15).cut(Part.makeCylinder(4.917 / 2, 20, V(15, 10, -2)))
+    s = TM.cut_helix(s, V(15, 10, 15), V(0, 0, -1), -0.5, 6.0, 4.917, 6.0, 1.0)
+    j = job_for(doc, "AuditPartThread", s)
+    o = jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    j.Document.recompute()
+    taps = [x for x in o.Program if x.startswith("TAP")]
+    assert len(taps) == 1 and "depth 6.30" in taps[0], list(o.Program)
+    return j, {"overcut_ok": True}         # the 5.0 tap drill skims the bore modelled at the 4.92 minor
+
+
+@case
+def audit_m6_in_a_2mm_plate(doc):
+    """Two threads of M6 in a 2 mm plate: it says that's weak."""
+    j = job_for(doc, "AuditThin", plate(40, 20, 2, [cyl(20, 10, 2.5)]))
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    return j, {"expect": "weak: a screw can strip it"}
+
+
+@case
+def audit_reamer_with_half_mm_drills(doc):
+    """A 6 mm reamer with only 0.5 mm-step drills: 5.5 would leave 0.5 mm for the reamer - it asks for a 5.80."""
+    j = job_for(doc, "AuditReam", plate(30, 20, 10, [cyl(15, 10, 3.0)]))
+    j.DrillSet = "Metric 0.5 mm steps (1-13)"
+    o = jm.add(j, OPS.Ream, tool=tool("Reamer 6 mm H7"))
+    j.Document.recompute()
+    assert any("5.80 mm is not in your drill set" in x for x in o.Program), list(o.Program)
+    return j, {}
+
+
+@case
+def audit_quarter_20_with_fractional_drills(doc):
+    """1/4-20 with only fractional drills: 13/64" (a 72 % thread) instead of buying a #7."""
+    j = job_for(doc, "AuditFrac", plate(30, 20, 10, [cyl(15, 10, 0.201 * 25.4 / 2)]))
+    j.DrillSet = "Fractional 1/64 (1/16-1/2)"
+    o = jm.add(j, OPS.Tap, tool=tool('Tap 1/4"-20 UNC'))
+    j.Document.recompute()
+    assert any(x.startswith("DRILL 13/64") for x in o.Program), list(o.Program)
+    return j, {}
+
+
+@case
+def audit_counterbore_pilot_too_big(doc):
+    """An M5 counterbore (pilot 5.5) on an M4 clearance hole (4.5) with a Ø10 counterbore modelled: the pilot won't go
+    in - it says so."""
+    s = plate(30, 20, 10, [cyl(15, 10, 2.25)]).cut(Part.makeCylinder(5.0, 4.0, V(15, 10, 6)))
+    j = job_for(doc, "AuditPilot", s)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Counterbore, tool=tool("Counterbore M5 socket head (10.0 / pilot 5.5)"))
+    return j, {"expect": "won't go into the"}
+
+
+@case
+def audit_walkthrough_skips_a_countersunk_hole(doc):
+    """The walk-through skips the countersunk hole: no countersink is programmed for a hole that isn't drilled."""
+    from jigmaker.plan import advisor as AD
+    s = plate(40, 20, 10, [cyl(10, 10, 3.3), cyl(30, 10, 2.5)]).cut(Part.makeCone(0, 6.0, 6.0, V(10, 10, 4.0)))
+    j = job_for(doc, "AuditSkipCsink", s)
+    ans = {q["key"]: ("skip" if q["key"].startswith("hole:") and "6.60" in q["key"] else q["default"])
+           for q in AD.questions(j)}
+    AD.add_suggested(j, answers=ans)
+    assert not [o for o in jm.operations(j) if isinstance(o.Proxy, OPS.Countersink)], \
+        [o.Label for o in jm.operations(j)]
+    return j, {}
+
+
+@case
+def audit_clearance_hole_never_drilled_undersize(doc):
+    """A 3.2 mm M3 clearance hole with 0.5 mm-step drills: 3.5 (over), not the nearer 3.0 (the screw's own size)."""
+    j = job_for(doc, "AuditClear", plate(30, 20, 6, [cyl(15, 10, 1.6)]))
+    j.DrillSet = "Metric 0.5 mm steps (1-13)"
+    o = jm.add(j, OPS.Drill)
+    j.Document.recompute()
+    assert any(x.startswith("DRILL 3.5") for x in o.Program), list(o.Program)
+    return j, {"overcut_ok": True}          # 0.15 mm over the model on purpose
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

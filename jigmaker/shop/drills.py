@@ -147,6 +147,31 @@ def snap(diameter, set_name, mode="Nearest", custom=""):
     return pick[0], pick[1], ("drill is %+.2f mm vs model" % diff) if abs(diff) > 0.1 else ""
 
 
+def thread_percent(major, drill, pitch):
+    """How much thread a tap drill leaves (the shop rule: 76.98 x (major - drill) / pitch, in one unit)."""
+    return 76.98 * (major - drill) / pitch if pitch else 0.0
+
+
+def tap_drill(t, set_name, custom=""):
+    """The drill for a tap from your set: the one nearest the chart's tap drill that still gives a 60-83 % thread
+    (13/64" for 1/4-20 is as good as a #7). (name, drill mm, % thread, in your set). Taper pipe taps (NPT) take
+    the chart size: the taper needs it."""
+    want = t["tap_drill"]
+    if not t.get("pitch") or "NPT" in str(t.get("thread", "")):
+        name, dd, _ = snap(want, set_name, "Nearest", custom)
+        ok = abs(dd - want) <= 0.05
+        return (name, dd, thread_percent(t["diameter"], dd, t["pitch"]), True) if ok else \
+            ("%.2f mm" % want, want, thread_percent(t["diameter"], want, t["pitch"]), False)
+    drills = sizes(set_name, custom)
+    if not drills:
+        return "%.2f mm" % want, want, thread_percent(t["diameter"], want, t["pitch"]), True
+    good = [(n, d) for n, d in drills if 60.0 <= thread_percent(t["diameter"], d, t["pitch"]) <= 83.0]
+    if good:
+        n, d = min(good, key=lambda x: abs(x[1] - want))
+        return n, d, thread_percent(t["diameter"], d, t["pitch"]), True
+    return "%.2f mm" % want, want, thread_percent(t["diameter"], want, t["pitch"]), False
+
+
 def largest(set_name, custom=""):
     d = sizes(set_name, custom)
     return d[-1][1] if d else 1e9

@@ -380,6 +380,18 @@ def claimed_holes(obj):
     return keys
 
 
+def tapped_holes(obj):
+    """Hole keys an active Tap operation in the job threads."""
+    keys = set()
+    try:
+        for o in tree.operations(tree.find_job(obj)):
+            if o is not obj and o.Active and isinstance(o.Proxy, Tap):
+                keys.update(h.key for h, *_ in o.Proxy.selected(o))
+    except Exception:
+        pass
+    return keys
+
+
 def _template_offset(t):
     return max(0.0, (t["bushing_od"] - t["diameter"]) / 2.0) if t else 0.0
 
@@ -573,6 +585,35 @@ def bushing_name(t):
     return "sleeves for %s" % t["thread"]
 
 
+def thread_reach(h, entry, d):
+    """How deep from the entry a hole's MODELLED thread goes (None: no modelled thread)."""
+    th = getattr(h, "thread", None)
+    if not th:
+        return None
+    te = (entry - h.center).dot(h.axis)          # the entry in the hole's own axis coordinate
+    far = th["t0"] if d.dot(h.axis) > 0 else th["t1"]
+    return abs(te - far)
+
+
+def face_point(h, d):
+    """Where the hole meets the part's own face at the end it's entered from (above any countersink or
+    counterbore there - the hole's own end is at their bottom)."""
+    up = G.unit(d).dot(h.axis) > 0
+    ends = [h.t1 if up else h.t0]
+    ends += [(c[3] if up else c[2]) for c in h.csinks] + [(c[2] if up else c[1]) for c in h.cbore_info]
+    return h.point(max(ends) if up else min(ends))
+
+
+def face_gap(h, entry, d):
+    """How far the stock surface (where the tool enters) stands above the part's own face at the hole's end -
+    waste still to come off there (a step floor sawn later): depths of countersinks / counterbores count from the
+    part's face, not the stock's."""
+    try:
+        return max(0.0, (entry - face_point(h, d)).dot(G.unit(d)))
+    except Exception:
+        return 0.0
+
+
 class Tap(Operation):
     KIND = "Tap"
     FAMILIES = ("drill", "tap")
@@ -597,46 +638,45 @@ class Tap(Operation):
         return tool is not None and TL.match_tap([tool], h.diameter) is not None
 
     def removed(self, v):
-        """The tap drill, plus - for a modelled thread (an imported STEP's helical faces) - the thread's grooves: the
-        tap cuts what isn't part out to the major diameter. A plain hole you chose to tap: the hole as modelled
-        (up to the thread's size) - it stands for the threaded hole."""
+        """The tap drill past the thread; in the tapped length the metal ends up as the part is modelled - a
+        modelled thread's grooves are cut (out to the major diameter), and a plain hole you chose to tap stands for
+        the threaded hole (the drill skimming a modelled thread's crests, or a plain hole a little under the tap
+        drill, is the thread's business, not a cut into the part)."""
         sh = Operation.removed(self, v)
         t = v.tool
-        plain = []
-        if t is not None:
-            for fam in self.FAMILIES:
-                for st in self.make_steps(v, fam):
-                    h = st.hole
-                    if st.kind != "TAP" or getattr(h, "thread", None):
-                        continue
-                    r = min(h.radius, t["diameter"] / 2.0)
-                    d = G.unit(st.direction)
-                    try:
-                        plain.append(Part.makeCylinder(r, st.depth + 0.5, st.entry - d * st.depth, d))
-                    except Exception:
-                        pass
-        if plain:
+        if t is None or v.model is None:
+            return sh
+        zones, made = [], []
+        for st in self.make_steps(v, "drill") + self.make_steps(v, "tap"):
+            if st.kind != "TAP":
+                continue
+            h = st.hole
+            d = G.unit(st.direction)
+            r = t["diameter"] / 2.0 + 0.02
+            # past the stock's faces at both ends of a through thread (a face flush with the stock's makes OCC's
+            # booleans with a helical thread fail without a word)
+            lo = st.depth + (0.5 if st.through else 0.0)
             try:
-                sh = plain[0].fuse(plain[1:]) if sh.isNull() else sh.fuse(plain)
+                if getattr(h, "thread", None):
+                    z = TSEC.zone(h)          # exactly the modelled thread (the tap stops where it does)
+                else:
+                    z = Part.makeCylinder(r, lo + 0.5, st.entry - d * lo, d)
             except Exception:
-                pass
-        try:
-            zones = [TSEC.zone(h) for h, _e, _d, _dp, _t, _x in self.select(v) if getattr(h, "thread", None)]
-        except Exception:
-            zones = []
-        if not zones or v.model is None:
+                continue
+            zones.append(z)
+            if getattr(h, "thread", None):
+                made.append(z.cut(v.model))                  # the grooves: what isn't part
+            else:
+                made.append(Part.makeCylinder(min(h.radius, t["diameter"] / 2.0), lo + 0.5, st.entry - d * lo, d))
+        if not zones:
             return sh
         try:
-            z = zones[0].fuse(zones[1:]) if len(zones) > 1 else zones[0]
-            groove = z.cut(v.model)
-            if groove.isNull() or groove.Volume < 1e-6:
+            rest = sh if sh.isNull() else sh.cut(zones)
+            parts = ([] if rest.isNull() or rest.Volume < 1e-6 else [rest]) + \
+                [m for m in made if not m.isNull() and m.Volume > 1e-6]
+            if not parts:
                 return sh
-            if sh.isNull():
-                return groove
-            # in the thread the metal ends up as modelled (the tap drill only skims the crests of a thread drawn
-            # at its basic size, within the thread's class); past it, the drill as drilled
-            rest = sh.cut(z)
-            return groove if rest.isNull() or rest.Volume < 1e-6 else rest.fuse(groove)
+            return parts[0].fuse(parts[1:]) if len(parts) > 1 else parts[0]
         except Exception:
             return sh
 
@@ -657,6 +697,16 @@ class Tap(Operation):
                            "drilled at the tap drill size, as a %s thread needs." % (h.key, t["thread"],
                                                                                     t["tap_drill"], h.diameter,
                                                                                     t["thread"]))
+        for st in self.make_steps(v, "drill"):
+            if st.kind != "TAP" or not t.get("pitch"):
+                continue
+            # what's left in the PART (waste still over its face doesn't hold a screw)
+            depth = st.depth - face_gap(st.hole, st.entry, st.direction)
+            turns = depth / t["pitch"]
+            if turns < 2.95 or depth < 0.4 * t["diameter"]:
+                out.append("%s: only %.1f mm of %s thread (%.0f threads) - weak: a screw can strip it. A thicker "
+                           "part, a smaller thread with more turns, or a nut behind it." % (st.hole.key, depth,
+                                                                                          t["thread"], turns))
         return out
 
     def make_steps(self, v, family):
@@ -687,10 +737,14 @@ class Tap(Operation):
                     st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["thread"]
                     st.notes.append("through the printed drill sleeve (%s) - then swap it for the tap sleeve, don't "
                                     "unclamp" % bushing_name(t))
-                name, dd, _ = DR.snap(t["tap_drill"], p["DrillSet"], "Nearest", p["MyDrills"])
-                if abs(dd - t["tap_drill"]) > 0.05:     # a smaller drill breaks taps, a bigger one strips threads
-                    name, dd = "%.2f mm" % t["tap_drill"], t["tap_drill"]
+                # the drill from your set nearest the chart size that still leaves a 60-83 % thread (a smaller
+                # drill breaks taps, a bigger one strips threads)
+                name, dd, pct, have = DR.tap_drill(t, p["DrillSet"], p["MyDrills"])
+                if not have:
                     st.notes.append("%s is not in your drill set - get one (the %s tap drill)" % (name, t["thread"]))
+                elif abs(dd - t["tap_drill"]) > 0.05:
+                    st.notes.append("%s instead of the chart's %.2f mm: %.0f %% thread, fine" % (name,
+                                                                                         t["tap_drill"], pct))
                 st.drill_name, st.drill_d, st.tip_extra = name, dd, 0.3 * dd
                 if not through and not getattr(h, "point_bottom", False):
                     tip = 0.5 * dd / math.tan(math.radians(59.0))
@@ -703,16 +757,43 @@ class Tap(Operation):
                 if not through and not getattr(h, "point_bottom", False):
                     full = depth - 0.5 * t["tap_drill"] / math.tan(math.radians(59.0))
                 tdepth = depth if through else max(full - 2 * (t["pitch"] or 0.0), 1.0)
+                tl = thread_reach(h, entry, d)
+                if tl is not None and tl < tdepth - 0.3:
+                    # a modelled thread that stops short: tap only as far as it goes (a plain bore below it)
+                    tdepth, through = tl, False
+                notes = ["thread %s - back off every half turn" % ("through" if through else "%.1f deep" % tdepth)]
+                if "NPT" in t["thread"]:
+                    notes.append("taper pipe thread: stop when a fitting screws in about 3 turns by hand - not at "
+                                 "a depth")
+                elif not through:
+                    notes.append("blind: start with a taper or plug tap, finish with a bottoming tap for full "
+                                 "thread near the bottom")
                 st = STEP.make(h, entry, d, tdepth, through, t["diameter"], t["thread"], "TAP",
-                               family if not same else "drill", v.label,
-                               ["thread %s - back off every half turn" % ("through" if through else
-                                                                          "%.1f deep" % tdepth)], tip=0.0)
+                               family if not same else "drill", v.label, notes, tip=0.0)
                 if same:
                     st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["thread"]
                     st.notes.append("through the tap sleeve in the same guide hole, still clamped - it keeps the "
                                     "tap square and centred")
                 out.append(st)
         return out
+
+
+REAM_STOCK = (0.1, 0.4)       # what a hand / machine reamer should take off (mm)
+
+
+def ream_drill(t, p):
+    """The undersize drill for a reamer: from your set, leaving 0.1-0.4 mm for the reamer (the most that's still
+    in range); else the ideal size to buy. (name, mm, in your set)."""
+    ideal = t["diameter"] - (0.2 if t["diameter"] <= 6 else 0.3)
+    drills = DR.sizes(p["DrillSet"], p["MyDrills"])
+    if not drills:
+        return "%.2f mm" % ideal, ideal, True
+    lo, hi = REAM_STOCK
+    good = [(n, dd) for n, dd in drills if lo - 1e-3 <= t["diameter"] - dd <= hi + 1e-3]
+    if good:
+        n, dd = min(good, key=lambda x: abs(x[1] - ideal))
+        return n, dd, True
+    return "%.2f mm" % ideal, ideal, False
 
 
 class Ream(Operation):
@@ -728,6 +809,16 @@ class Ream(Operation):
     def auto_match(self, v, h, tool):
         return tool is not None and abs(tool["diameter"] - h.diameter) <= 0.05
 
+    def warnings(self, v):
+        t, out = v.tool, []
+        if t is None:
+            return out
+        for h, _e, _d, _dp, _t, _x in self.select(v):
+            if abs(h.diameter - t["diameter"]) > 0.05:
+                out.append("%s: the hole is %.2f mm but the %s makes %.2f mm - pick the reamer for the hole."
+                           % (h.key, h.diameter, t["name"], t["diameter"]))
+        return out
+
     def make_steps(self, v, family):
         t = v.tool
         if t is None:
@@ -738,10 +829,13 @@ class Ream(Operation):
             if family == "drill":
                 if not v.obj.DrillFirst or exists:
                     continue
-                under = t["diameter"] - (0.2 if t["diameter"] <= 6 else 0.3)
-                name, dd, _ = DR.snap(under, p["DrillSet"], "Next smaller", p["MyDrills"])
+                name, dd, ok = ream_drill(t, p)
                 st = STEP.make(h, entry, d, depth, through, dd, name, "DRILL", family, v.label,
-                               ["undersize for %.2f reamer" % t["diameter"]])
+                               ["undersize for %.2f reamer (%.2f mm for it to take)" % (t["diameter"],
+                                                                                    t["diameter"] - dd)])
+                if not ok:
+                    st.notes.append("%s is not in your drill set - get one: a reamer takes only 0.1-0.4 mm"
+                                    % name)
                 if not through and not getattr(h, "point_bottom", False):
                     tip = 0.5 * dd / math.tan(math.radians(59.0))       # point stops at the modelled floor
                     st.depth, st.tip_extra = max(depth - tip, 0.5), tip
@@ -778,6 +872,10 @@ class Countersink(Operation):
         t, out = v.tool, []
         if not t:
             return out
+        for h, dc, gap in self._late(v):
+            out.append("%s: the countersink is on a face %.1f mm under the stock's top, still covered by waste - "
+                       "it can't be cut through that. It's done by hand once the face is uncovered (see the program)."
+                       % (h.key, gap))
         for h, _e, _d, _dp, _t, _x in self.select(v):
             dc = v.num("CsinkDiameter") or (max(c[0] for c in h.csinks) if h.csinks else 0.0)
             if dc > t["diameter"] + 0.01:
@@ -797,11 +895,66 @@ class Countersink(Operation):
                 continue
             ang = t["angle"] or 90.0
             plunge = (dc / 2) / math.tan(math.radians(ang / 2))
-            st = STEP.make(h, entry, d, plunge, False, t["diameter"], "%g° csink" % ang, "CSINK", family, v.label,
-                           ["to Ø%.2f at the surface" % dc], tip=0.0)
+            gap = face_gap(h, entry, d)
+            notes = ["to Ø%.2f at the surface" % dc]
+            if gap > 0.02:
+                # the part's face is still under waste: cut the cone deeper so it's right once that comes off -
+                # only while the cone at the stock's surface still fits inside the cutter
+                if dc + 2 * gap * math.tan(math.radians(ang / 2)) > t["diameter"] - 0.01:
+                    continue                    # can't be done from here: warnings() and describe() say so
+                notes = ["to Ø%.2f at the part's face, %.2f mm under the stock's surface (that comes off later) - "
+                         "set the depth stop from the stock's top" % (dc, gap)]
+            if h.key in tapped_holes(v.obj):
+                notes.append("it's tapped: countersink lightly, then run the tap back through by hand to clear "
+                             "the burr")
+            st = STEP.make(h, entry, d, plunge + gap, False, t["diameter"], "%g° csink" % ang, "CSINK", family,
+                           v.label, notes, tip=0.0)
             st.angle = ang
             out.append(st)
         return out
+
+    def _late(self, v):
+        """Countersinks on a face the stock still covers too deeply to cut through: [(hole, Ø, gap)]."""
+        t, out = v.tool, []
+        if not t:
+            return out
+        for h, entry, d, depth, through, exists in self.select(v):
+            dc = v.num("CsinkDiameter") or (max(c[0] for c in h.csinks) if h.csinks else 0.0)
+            ang = t["angle"] or 90.0
+            gap = face_gap(h, entry, d)
+            if dc > h.diameter and gap > 0.02 and dc + 2 * gap * math.tan(math.radians(ang / 2)) > t["diameter"] - 0.01:
+                out.append((h, dc, gap))
+        return out
+
+    def removed(self, v):
+        """The countersinks - including the ones done by hand after the waste over them is off (at the part's
+        face)."""
+        sh = Operation.removed(self, v)
+        t = v.tool
+        cones = []
+        for h, dc, gap in self._late(v):
+            ang = t["angle"] or 90.0
+            hgt = (dc / 2) / math.tan(math.radians(ang / 2))
+            dd = G.unit(self.direction(v.obj))
+            dd = h.axis if dd.dot(h.axis) > 0 else h.axis * -1
+            e = face_point(h, dd)
+            cones.append(Part.makeCone(0.0, dc / 2, hgt, e - dd * hgt, dd))
+        if cones:
+            try:
+                sh = cones[0].fuse(cones[1:]) if sh.isNull() else sh.fuse(cones)
+            except Exception:
+                pass
+        return sh
+
+    def nothing_reason(self, v):
+        if self._late(v):
+            return ""                   # the warning says why: they're done by hand later
+        return Operation.nothing_reason(self, v)
+
+    def describe(self, v):
+        return ["CSINK BY HAND after the cut that uncovers its face (it's %.1f mm under the stock's top now - too "
+                "deep to countersink through the waste): centre the countersink in the drilled hole in the drill "
+                "press, clamp, and go to Ø%.2f - hole %s" % (gap, dc, h.key) for h, dc, gap in self._late(v)]
 
 
 class Counterbore(Operation):
@@ -825,9 +978,39 @@ class Counterbore(Operation):
             if not h.cbore_info:
                 continue
             dcb, c0, c1 = max(h.cbore_info, key=lambda c: c[0])
-            out.append(STEP.make(h, entry, d, abs(c1 - c0), False, t["diameter"], t["name"], "CBORE", family, v.label,
-                                 ["Ø%.2f x %.2f deep" % (dcb, abs(c1 - c0))], tip=0.0))
+            gap = face_gap(h, entry, d)
+            notes = ["Ø%.2f x %.2f deep" % (dcb, abs(c1 - c0))]
+            if gap > 0.02:
+                notes.append("+ %.2f mm of stock still over the part's face (comes off later) - the depth stop "
+                             "counts from the stock's top" % gap)
+            out.append(STEP.make(h, entry, d, abs(c1 - c0) + gap, False, t["diameter"], t["name"], "CBORE", family,
+                                 v.label, notes, tip=0.0))
         return out
+
+    def warnings(self, v):
+        """A counterbore's pilot runs in the hole: it has to go in, and not rattle."""
+        t, out = v.tool, []
+        if not t or not t.get("pilot"):
+            return out
+        for h, _e, _d, _dp, _t, _x in self.select(v):
+            if t["pilot"] > h.diameter + 0.05:
+                out.append("%s: the %s pilot (%.2f mm) won't go into the %.2f mm hole - pick the counterbore for "
+                           "this screw size, or drill the hole bigger." % (h.key, t["name"], t["pilot"],
+                                                                          h.diameter))
+            elif t["pilot"] < h.diameter - 0.5:
+                out.append("%s: the %s pilot (%.2f mm) is loose in the %.2f mm hole - the counterbore can wander "
+                           "off centre; the printed guide has to hold it." % (h.key, t["name"], t["pilot"],
+                                                                            h.diameter))
+        return out
+
+    def nothing_reason(self, v):
+        t = v.tool
+        have = sorted({round(c[0], 2) for h in self.holes(v) for c in h.cbore_info})
+        if t and have:
+            return ("Nothing for this Counterbore to do from %s: its cutter is Ø%.2f, the model's counterbores are "
+                    "Ø%s - pick the counterbore that size." % (v.obj.Direction, t["diameter"],
+                                                                 ", Ø".join("%.2f" % x for x in have)))
+        return Operation.nothing_reason(self, v)
 
 
 class MillBushing(Operation):

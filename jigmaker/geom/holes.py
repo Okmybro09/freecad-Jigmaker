@@ -400,11 +400,39 @@ def _add_threads(shape, holes, min_d, max_d):
             host = h
         else:
             host.faces = list(host.faces) + [f for f in th["faces"] if f not in host.faces]
+        _merge_coaxial(holes, host)
         sgn = 1.0 if host.axis.dot(a) > 0 else -1.0
         off = (c - host.center).dot(host.axis)
         ta, tb = sorted((off + sgn * th["t0"], off + sgn * th["t1"]))
         host.thread = dict(th, t0=max(ta, host.t0), t1=min(tb, host.t1),
                            profile=sorted((off + sgn * t, r) for t, r in th["profile"]))
+
+
+def _merge_coaxial(holes, host):
+    """A thread over part of a bore splits its round faces: the plain bore on past it comes out as a second hole
+    of the same size on the same axis. One hole it is (else the plain part gets tapped too, and drilled twice)."""
+    for o in [x for x in holes if x is not host]:
+        if abs(abs(o.axis.dot(host.axis)) - 1.0) > 1e-4 or abs(o.radius - host.radius) > 0.06:
+            continue
+        dc = o.center - host.center
+        if (dc - host.axis * dc.dot(host.axis)).Length > 0.05:     # a thread's faces fit its axis to ~0.01
+            continue
+        sgn = 1.0 if o.axis.dot(host.axis) > 0 else -1.0
+        off = (o.center - host.center).dot(host.axis)
+        a, b = sorted((off + sgn * o.t0, off + sgn * o.t1))
+        if a > host.t1 + 0.1 or b < host.t0 - 0.1:
+            continue                                  # a separate hole further along the same axis
+        lo_open = o.open_lo if sgn > 0 else o.open_hi
+        hi_open = o.open_hi if sgn > 0 else o.open_lo
+        if a < host.t0:
+            host.t0, host.open_lo = a, lo_open
+        if b > host.t1:
+            host.t1, host.open_hi = b, hi_open
+        host.faces = list(host.faces) + [f for f in o.faces if f not in host.faces]
+        host.csinks = list(host.csinks) + [c for c in o.csinks if c not in host.csinks]
+        host.cbore_info = list(host.cbore_info) + [c for c in o.cbore_info if c not in host.cbore_info]
+        host.point_bottom = host.point_bottom or o.point_bottom
+        holes.remove(o)
 
 
 def _circle_void(shape, g):

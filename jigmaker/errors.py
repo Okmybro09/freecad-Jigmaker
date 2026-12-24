@@ -272,6 +272,22 @@ CATALOG = [
       "A countersink cutter can only make a countersink smaller than its body, and the printed guide hole is the "
       "body's size. Pick a countersink at least as wide as the countersink at the surface.",
       r"it can't cut it, and its guide hole is that small"),
+    E("JM-W432", "Too little thread to hold",
+      "Fewer than 3 threads (or less than 0.4 x the diameter) of thread: a screw can strip it. Make the part "
+      "thicker there, use a finer or smaller thread, or put a nut behind it.", r"thread \(.*threads\) - weak"),
+    E("JM-W433", "Countersink on a face still under waste - done by hand later",
+      "The countersink's face is uncovered only by a later cut (a step floor), too deep to countersink through the "
+      "waste from the stock's top. The program lists it as a CSINK BY HAND step after that cut: centre the "
+      "countersink in the drilled hole and go to the size.", r"still covered by waste - it can't be cut through"),
+    E("JM-W434", "Reamer doesn't match the hole",
+      "The reamer makes a different size from the hole in the model. Pick the reamer for the hole.",
+      r"pick the reamer for the hole"),
+    E("JM-W435", "Counterbore pilot won't go into the hole",
+      "A counterbore's pilot runs in the drilled hole: this one is bigger than the hole. Pick the counterbore for "
+      "the screw size, or drill the hole bigger.", r"pilot .* won't go into the"),
+    E("JM-W436", "Counterbore pilot loose in the hole",
+      "The pilot is much smaller than the hole, so the counterbore can wander off centre; only the printed guide "
+      "holds it.", r"pilot .* is loose in the"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

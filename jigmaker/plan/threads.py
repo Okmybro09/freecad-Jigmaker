@@ -125,8 +125,8 @@ def modelled_threads(job, holes, lib=None):
     return out, notes + n2
 
 
-PITCH_TOL = 0.06          # measured pitch within 6 %
-MAJOR_TOL = 0.04          # measured major within 4 % (0.25 mm at least)
+PITCH_TOL = 0.04          # measured pitch within 4 % (M5x0.8 / #10-32 are 0.8 % apart: the major tells them apart)
+MAJOR_TOL = 0.02          # measured major within 2 % (0.15 mm at least): a section measures it to ~0.01 mm
 
 
 def fit(tap, th):
@@ -134,7 +134,7 @@ def fit(tap, th):
     p, d = tap.get("pitch") or 0.0, tap["diameter"]
     ep = abs(p - th["pitch"]) / th["pitch"] if th.get("pitch") else 0.0
     ed = abs(d - th["major"])
-    ok = bool(th.get("pitch")) and p > 0 and ep <= PITCH_TOL and ed <= max(0.25, MAJOR_TOL * th["major"])
+    ok = bool(th.get("pitch")) and p > 0 and ep <= PITCH_TOL and ed <= max(0.15, MAJOR_TOL * th["major"])
     return ep, ed, ok
 
 
@@ -160,7 +160,7 @@ def fit_text(tap, th):
     bits = []
     if th.get("pitch") and ep > PITCH_TOL:
         bits.append("pitch %.3f mm vs %.3f measured" % (tap["pitch"], th["pitch"]))
-    if ed > max(0.25, MAJOR_TOL * th["major"]):
+    if ed > max(0.15, MAJOR_TOL * th["major"]):
         bits.append("major %.2f mm vs %.2f measured" % (tap["diameter"], th["major"]))
     return "%s does NOT match it: %s." % (tap["thread"], "; ".join(bits) or "can't tell (pitch not measured)")
 

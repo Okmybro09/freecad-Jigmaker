@@ -12,6 +12,35 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.4: an audit of the whole chain
+
+I went through every operation looking for logic that's wrong in the shop, with test parts for each. Fixed:
+
+* **Tap drills by thread percentage.** The drill from your set nearest the chart's tap drill that still leaves a
+  60-83 % thread is used, so 13/64" for 1/4-20 instead of "buy a #7". Taper pipe threads (NPT) keep the chart size.
+* **Modelled threads that stop short** (a thread over the top 6 mm of a longer bore) are tapped only that deep, not
+  through, and the bore is one hole (it used to split into two, both tapped).
+* **Too little thread to hold** is flagged (JM-W432): under 3 threads or under 0.4 x the diameter (M6 in a 2 mm
+  plate). Waste still to come off over the face doesn't count.
+* **Blind taps** say to start with a taper or plug tap and finish with a bottoming tap; **NPT** says to stop by
+  feel, not at a depth.
+* **Countersinks and counterbores on a face that's still under waste** (a step floor, sawn later) used to be
+  measured from the bar's top: the countersink ended up in the waste and was lost. Now a counterbore goes deeper by
+  the waste; a countersink goes deeper while the cone still fits the cutter, or else is a **CSINK BY HAND** step
+  after the cut that uncovers the face (JM-W433).
+* **Countersinking a tapped hole** says to run the tap back through by hand for the burr.
+* **Reamers** get a drill that leaves 0.1-0.4 mm to ream (it took 0.5 mm with 0.5 mm-step drills), or it says which
+  drill to buy; a reamer that doesn't match the hole is flagged (JM-W434).
+* **Counterbore pilots** that won't go into the hole (JM-W435) or rattle in it (JM-W436) are flagged; "nothing to
+  do" says which counterbore size the model needs.
+* **Clearance holes are never drilled undersize:** when the nearest drill is more than 0.1 mm under the hole, the
+  next size up (up to 0.4 mm over) is used - a 3.2 mm M3 clearance hole gets 3.5, not 3.0.
+* **Measured threads match more tightly** (pitch within 4 %, major within 0.15 mm), so M5x0.8 and #10-32 can't
+  both "match".
+* **The walk-through:** skipping a countersunk or counterbored hole no longer leaves its countersink or counterbore in
+  the program.
+* The README's "enough for N parts" counts a kerf and the first squaring cut.
+
 ## What's new in 1.9.3: countersink cutters that fit
 
 * **A countersink cutter too small for the countersink now says so** (JM-W431). A cutter can only make a
@@ -679,6 +708,11 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W429` | Hole as big as the thread - nothing to tap | The hole is modelled at (or over) the thread's major diameter, so a tap has nothing to cut. Pick a bigger tap, or model the hole at the tap drill size. |
 | `JM-W430` | Tap drill bigger than the modelled hole | You chose to tap a hole modelled smaller than the tap drill: it's drilled at the tap drill size (the thread needs it), a little bigger than the model shows. |
 | `JM-W431` | Countersink cutter too small for the countersink | A countersink cutter can only make a countersink smaller than its body, and the printed guide hole is the body's size. Pick a countersink at least as wide as the countersink at the surface. |
+| `JM-W432` | Too little thread to hold | Fewer than 3 threads (or less than 0.4 x the diameter) of thread: a screw can strip it. Make the part thicker there, use a finer or smaller thread, or put a nut behind it. |
+| `JM-W433` | Countersink on a face still under waste - done by hand later | The countersink's face is uncovered only by a later cut (a step floor), too deep to countersink through the waste from the stock's top. The program lists it as a CSINK BY HAND step after that cut: centre the countersink in the drilled hole and go to the size. |
+| `JM-W434` | Reamer doesn't match the hole | The reamer makes a different size from the hole in the model. Pick the reamer for the hole. |
+| `JM-W435` | Counterbore pilot won't go into the hole | A counterbore's pilot runs in the drilled hole: this one is bigger than the hole. Pick the counterbore for the screw size, or drill the hole bigger. |
+| `JM-W436` | Counterbore pilot loose in the hole | The pilot is much smaller than the hole, so the counterbore can wander off centre; only the printed guide holds it. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -700,7 +734,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
   simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
   what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
   hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (79 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (88 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

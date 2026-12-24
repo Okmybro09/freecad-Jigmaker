@@ -786,7 +786,7 @@ def add_suggested(job, only=None, answers=None):
                     made.append(o)
     if answers is not None:
         # the walk-through said, for each group of holes: plain, threaded (with this tap), reamed or skipped
-        drop = []
+        drop, skipped = [], []
         for q in qs:
             if not q["key"].startswith("hole:"):
                 continue
@@ -794,6 +794,7 @@ def add_suggested(job, only=None, answers=None):
             keys = q["extra"]["holes"]
             if base == "skip":
                 drop += keys
+                skipped += keys                 # nor countersunk / counterbored: there's no hole
                 continue
             if base not in ("tap", "ream"):
                 continue
@@ -805,6 +806,7 @@ def add_suggested(job, only=None, answers=None):
                                     auto=True))
             drop += keys                         # the tap / ream operation drills its own pilot
         _drop_from_drills(job, drop, made)
+        _drop_from(job, skipped, made, (OPS.Countersink, OPS.Counterbore, OPS.MillBushing))
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
     try:
         modelled, _n = THR.modelled_threads(job, allh, lib)
@@ -863,6 +865,29 @@ def add_suggested(job, only=None, answers=None):
     program.renumber(job)
     program.refresh_chain(job)
     return made
+
+
+def _drop_from(job, keys, made, kinds):
+    """Take these holes out of these kinds of operations (Manual hole lists); a suggested one left with nothing
+    goes."""
+    keys = set(keys)
+    if not keys:
+        return
+    for o in [x for x in program.operations(job) if isinstance(x.Proxy, kinds)]:
+        try:
+            have = list(o.Holes) if o.HoleSelection == "Manual" else [x[0].key for x in o.Proxy.select(
+                o.Proxy.view(o))]
+        except Exception:
+            continue
+        left = [k for k in have if k not in keys]
+        if left == have:
+            continue
+        if left:
+            o.HoleSelection, o.Holes = "Manual", left
+        elif o.AutoCreated:
+            if o in made:
+                made.remove(o)
+            program.remove(job, o)
 
 
 def _drop_from_drills(job, keys, made):
