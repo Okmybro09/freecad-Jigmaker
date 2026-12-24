@@ -1,4 +1,5 @@
-"""Filing a flat / floor to a line: a cradle with two hardened pins at the floor's height."""
+"""Filing a flat / floor to a line: a printed cradle whose two side rails stop exactly at the floor's height - file
+across the rails until the file rides on both. All plastic: nothing to buy."""
 import FreeCAD as App
 import Part
 
@@ -7,12 +8,12 @@ from .pocket import pocket_regions
 from ..shop.units import frac_in
 
 
-PIN_LENGTHS = [25.4, 31.75, 38.1, 50.8, 63.5, 76.2]   # 1", 1-1/4", 1-1/2", 2", 2-1/2", 3" dowel pins
+RAIL = 6.0      # width of each plastic rail the file rides on
 
 
 def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
-    """A cradle for the bar with two hardened pins whose tops are exactly at the floor of the flat /
-    step / keyway: file across the pins until the file rides on both - the floor is done.
+    """A printed cradle for the bar with two side rails whose tops are exactly at the floor of the flat /
+    step / keyway: file across the rails until the file rides on both - the floor is done.
     The flat must be open at both ends of the file's stroke. Returns (shape, warnings, notes)."""
     warnings, notes = [], []
     reg = pocket_regions(stock_shape, model, direction, faces)
@@ -38,41 +39,33 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
     elif not open_y:
         return Part.Shape(), warnings + ["That floor is closed in on every side, so a file can't sweep across it - "
                                          "use a Dremel pocket for it (or Chain drill, then file)."], notes
-    rr = 0.5 * p.get("RailDiameter", 6.35)
-    comp = p.get("HoleCompensation", 0.1)
     clr, wall = 0.25, 6.0
     # the end of the bar nearest the flat is the end stop
     near_lo = (rb.XMin - sb.XMin) <= (sb.XMax - rb.XMax)
     span = (rb.XMax - sb.XMin) if near_lo else (sb.XMax - rb.XMin)
     need = span + 12.0 + wall
-    L = next((l_ for l_ in PIN_LENGTHS if l_ >= need), need)
+    L = need
     x0 = sb.XMin - clr - wall if near_lo else sb.XMax + clr + wall - L
     x1 = x0 + L
-    yr = sb.YMax + 2.0 + rr                          # pin centres, either side of the bar
-    y0, y1 = sb.YMin - 2.0 - 2 * rr - wall, sb.YMax + 2.0 + 2 * rr + wall
+    y0, y1 = sb.YMin - clr - RAIL, sb.YMax + clr + RAIL     # a rail either side of the bar
     zb = sb.ZMin - wall
-    zt = zf - 1.0                                    # nothing of the cradle comes up into the file's path
+    zt = zf                                          # the rails' tops ARE the floor: the file rides on them
     V = App.Vector
     body = Part.makeBox(x1 - x0, y1 - y0, zt - zb, V(x0, y0, zb))
     cav, _ = G.grow(S, clr)
-    yc = 0.5 * (sb.YMin + sb.YMax)
-    cuts = [cav]
-    for sy in (-1, 1):
-        cuts.append(Part.makeCylinder(rr + comp, L + 2, V(x0 - 1, yc + sy * (yr - yc), zf - rr), V(1, 0, 0)))
-    body = body.cut(cuts)
+    body = body.cut([cav])
     sols = [x for x in body.Solids if x.Volume > 1.0]
     body = max(sols, key=lambda x: x.Volume) if sols else body
     back = frame.inverse()
     sh = G.xform(body, back)
-    notes.append("Hardware: two %s hardened dowel pins - push them through the cradle; their tops are the "
-                 "flat's height." % ('%s" x %s"' % (frac_in(2 * rr), frac_in(L)) if abs(2 * rr - 6.35) < 0.01
-                                     else "%.1f x %.0f mm" % (2 * rr, L)))
+    notes.append("All printed - nothing to buy: the cradle's two side rails stop exactly at the flat's height.")
     width = rb.XLength
     if rb.XMin > sb.XMin + 0.05 or rb.XMax < sb.XMax - 0.05:
         notes.append("Then square the end wall(s) of the flat to the line with the file's toothed edge, safe edge "
                      "down on the floor (saw cuts stop a little short of the line on purpose).")
     notes.append("File: one narrower than the flat is long (%s) - a 1/4\" safe-edge pillar or needle file. Keep "
-                 "it flat across both pins; stop when it skids on them." %
+                 "it flat across both rails; stop as soon as it rides on the plastic of both - that's the line "
+                 "(go gently at the end: plastic wears)." %
                  (('%.3f"' % (width / 25.4)) if units == "inch" else "%.1f mm" % width))
     if width < 6.0:
         warnings.append("The flat is only %.1f mm long - you need a very narrow file (a needle file)." % width)

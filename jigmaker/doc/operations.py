@@ -1040,14 +1040,14 @@ class FileGuide(TemplateOp):
     REMOVAL = "file"
     TOOL_KINDS = ("File",)
     ICON = "OpFile.svg"
-    HELP = ("Finish by hand: a guide holds steel strips exactly on the finish line of the outline - file until the "
-            "file rides on the steel. Or pick the floor of a flat / step / keyway: a cradle with two hardened pins "
-            "at its height.")
-    FIELDS = [("App::PropertyLength", "RailDiameter", "Filing",
-               "Hardened pins the file rides on when filing a floor (1/4\" dowel pins = 6.35 mm)", 6.35)]
-    FACES_HELP = ("Filing down to: %s - a cradle with two hardened pins at that height.",
+    HELP = ("Finish by hand, all printed: a template whose edge is exactly the finish line of the outline - file "
+            "until the file just touches the plastic. Or pick the floor of a flat / step / keyway: a cradle whose two "
+            "rails stop at its height - file across them. (For flat faces, Saw cut's blocks are usually easier: saw, "
+            "then file flush.)")
+    FIELDS = []
+    FACES_HELP = ("Filing down to: %s - a cradle with two printed rails at that height.",
                   "None chosen: a guide round the whole outline. Pick the floor of a flat, step or keyway (open at "
-                  "both ends) to file just that, with two pins at its height.")
+                  "both ends) to file just that, between two rails at its height.")
 
     def removed(self, v):
         if v.faces:
@@ -1063,19 +1063,16 @@ class FileGuide(TemplateOp):
     def template(self, obj, stock, p):
         v = self.view(obj)
         if v.faces:
-            return JigResult.of(JF.floor_file_guide(stock, v.model, v.direction,
-                                                    dict(p, RailDiameter=v.num("RailDiameter", 6.35)), v.faces,
-                                                    units=v.units))
-        insert = v.tool["insert"] if v.tool else 3.0
-        return JigResult.of(JO.profile_template(stock, v.model, v.direction, p, 0.0, insert))
+            return JigResult.of(JF.floor_file_guide(stock, v.model, v.direction, p, v.faces, units=v.units))
+        return JigResult.of(JO.profile_template(stock, v.model, v.direction, p, 0.0, 0.0, filing=True))
 
     def jig_type(self, obj):
         return "file-floor" if self.view(obj).faces else "file"
 
     def describe(self, v):
         if v.faces:
-            return ["FILE %s flat down to the two pins in the cradle" % ", ".join(v.faces)]
-        return ["FILE outline to the steel strips"]
+            return ["FILE %s flat down to the cradle's two rails" % ", ".join(v.faces)]
+        return ["FILE outline down to the template's edge"]
 
 
 class Straightedge(TemplateOp):
@@ -1327,7 +1324,10 @@ class SawCut(TemplateOp):
                     % (i + 1, side_name(D), (", %.1f mm deep to the posts" % depth)
                        if JSAW.cut_stop(v.stock, D, depth) is not None else ", right through",
                        describe_face(v.model, nm), nm)
-                    for i, (nm, f, n, D, depth) in enumerate(plan)] or ["(none of the chosen faces can be sawn)"]
+                    for i, (nm, f, n, D, depth) in enumerate(plan)] + [
+                "FILE in block %d flush with its top - %s (%s)" % (len(plan) + i + 1, describe_face(v.model, nm), nm)
+                for i, (nm, f, n, D, depth) in enumerate(JSAW.file_plan(v.stock, v.model, fs, prefer=G.unit(
+                    v.direction)))] or ["(none of the chosen faces can be sawn)"]
         return ["(nothing to saw - no face of the part has metal to come off in front of it)"]
 
     def warnings(self, v):

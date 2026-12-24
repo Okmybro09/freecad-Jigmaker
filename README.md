@@ -10,7 +10,42 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | ToolBit library | **Tool library**: your drill set, taps, reamers, countersinks, end mills, centre punch, Dremel bits and bushings, saws, files, sander, grinder and jigsaw |
 | Operations | **Operations**: Cut to length, Saw cut, Drill, Tap, Mill (bushing), Chain drill, Ream, Countersink, Counterbore, Punch template, Dremel profile, Dremel pocket, Straightedge cut, Filing guide, Sander radius |
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
-| Post processor → G-code | **Generate jigs** + **Post process** → an STL per jig or template, depth stops, a fit-test coupon and a printable setup sheet |
+| Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
+
+## What's new in 1.8: all printed plastic, and an export you can hand to someone
+
+**Every jig is printed plastic.** No dowel pins, steel strips or other hardware to buy. The only exception is the
+mill guide's bushing (an insert the end mill needs). You need the stock, your drills and hand tools, and a printer.
+
+* **Saw, then file flush.** A flat face with plenty to come off gets a saw block: saw along its top face, then
+  file flush on its spacer. With less than 2 mm to come off, it gets a **file-only block**: the block's top face
+  *is* the finished face, so you just file flush with it. If the face stops part way, like a shallow step's
+  floor, two posts on the line guide the file's smooth edge. A saw cut too shallow to bite is left to the file.
+* **Auto-program saws and files.** Cutting the stock to size is always a saw / file block now (never a filing
+  guide with strips). Steps and shoulders are saw blocks. A flat between shoulders, where no saw can reach, is
+  filed in the printed cradle.
+* **Filing guides are all printed.** The outline guide's plastic edge is the line (no strip slots). The floor
+  cradle's two rails stop at the floor's height (no dowel pins). File until the file just touches the plastic.
+* **Templates locate with printed pegs** by default. A drill shank pushed through (the drill that made the hole)
+  is still the option where a printed peg can't reach.
+
+**Post process makes one tidy export.** It goes in Downloads unless you pick somewhere else:
+
+    Jigs_for_<part>/
+        Jigs_for_<part>_setup_sheet.html   every step, in order, with pictures
+        README.txt                         what's in it, and what to buy
+        STL/                               every printed piece, standing the way it prints
+    Jigs_for_<part>.zip                    all of the above
+
+README.txt lists everything to buy for the job, with a rough US price for each:
+
+* the bar, the length to order and how many parts it makes;
+* each drill, tap, reamer, cutter or end mill;
+* the hand tools;
+* the filament.
+
+It totals the job and the one-off tools and says where to look: McMaster-Carr, Online Metals or a hardware
+store. The prices are estimates and appear only in the README.
 
 ## What's new in 1.7.1: a real job, attacked
 
@@ -396,7 +431,7 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
 | | **Dremel pocket** | the same | cap with an **opening** for everything below the top of the stock: pockets, windows, and **open steps / rebates** (open sides run off the edge) |
 | | **Saw cut** | hacksaw / jeweller's saw | a **fence** for every flat face that runs straight down from that side; the blade runs flat against it. A step usually needs two: one from the top and one from the side. A cut the part blocks part-way stops at a scribed line; one the hacksaw's stroke can't reach is reported |
 | | **Straightedge cut** | angle grinder / jigsaw | template that sets a **steel straightedge** at the tool's offset. The template comes off before you cut; plastic never goes near the wheel |
-| | **Filing guide** | file | template with slots for **steel strips** on the finish line: file until you hit steel. With a **floor face** picked (a flat, keyway or step open at both ends): a **cradle with two hardened pins** at the floor's height |
+| | **Filing guide** | file | all printed: a template whose **edge is the finish line** - file until the file just touches the plastic. With a **floor face** picked (a flat, keyway or step open at both ends): a **cradle whose two rails** stop at the floor's height. (Flat faces are usually easier in Saw cut's blocks.) |
 | | **Sander radius** | disc sander | **pivot plate + setting gauge** for perfect round ends around a hole |
 
 Tap and Ream need a tool chosen. Hole size alone can't tell an M6 tap-drill hole (5.0 mm) from a 5 mm clearance hole, so you pick the tap and *Auto* finds the holes for it.
@@ -409,7 +444,8 @@ Example: an L-shaped block made from flat bar, with holes on the step.
 2. In the 3D view, **Ctrl+click the step's wall and its floor**, then click **Saw cut**. Each chosen face gets its own **saw block**: the part drops into it with that face a spacer-thickness below the top, and you saw flush along the top. Each cut comes from the side with the shortest cut: down the wall from the top, then in along the floor from the end. A cut that stops part way stops at the block's two posts. When the waste is off, put the part back into each block on its spacer and file flush. You can change the faces later in the operation panel: *Use faces selected in 3D*, *Clear*, *Show*.
 3. **Drill**: the drill jig is made for the bar **with the step already sawn off**. It's a cap that sits down on the step, so the guides start at the step's floor.
 4. **Cut-off**: the length block - two sockets, each end cut flush with the top face.
-5. **Generate jigs** → **Post process**. The setup sheet lists the jigs in the order you use them.
+5. **Generate jigs** → **Post process**. You get one folder and a .zip of it: the setup sheet (the jigs in the
+   order you use them), README.txt (what to buy, with rough prices) and STL/.
 
 **Order matters.** Every operation works on the stock as the operations before it left it (CAM calls this *in-process stock*). Use **Move operation up / down** on the Program toolbar to change the order, and the jigs are remade to match.
 
@@ -556,7 +592,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W413` | This operation has nothing to do | Check the side it works from (Direction), the tool (its size must match the holes) and the holes / faces picked - or delete it. |
 | `JM-W414` | No straight saw cuts from this side | A saw follows a flat face of the part that runs straight down from the side it works on. Pick the faces to cut along (the wall and floor of a step), or change the side. |
 | `JM-W415` | The stock is thicker than the bit can cut | Cut from both sides (flip the part and the template), rough it out first (chain drill / saw), or use a longer bit (a trim router's pattern bit). |
-| `JM-W416` | No edges long enough for the filing guide's steel strips | The plastic edge is the guide there - file lightly and check with calipers; it wears. |
+| `JM-W416` | No edges long enough for the filing guide's steel strips | (Older jobs only - filing guides are all printed now.) The plastic edge is the guide - file lightly and check with calipers; it wears. |
 | `JM-W417` | Nothing to file on that face | The face picked is already the stock's face (nothing sticks out past it). Pick a face the stock is bigger than, or delete the operation. |
 | `JM-W418` | The bit can't reach all of the waste | Gaps narrower than the bit and sharp inside corners stay (corners come out rounded to the bit's radius). File / saw them out by hand, or use a smaller bit. |
 | `JM-W419` | A picked face doesn't face the side the operation works from | Set the operation's side (Direction) to the side the face looks toward - one operation per face. |

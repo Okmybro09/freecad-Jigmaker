@@ -336,18 +336,18 @@ def groups(job):
         ax, lo, hi = le
         ends = [("%s off the %s" % (f(x), nm)) for x, nm in ((lo, "-" + "XYZ"[ax] + " end"), (hi, "+" + "XYZ"[ax] +
                                                                                           " end")) if x >= 0.05]
-        out.append(("cutoff", "Cut to length first - a length jig scribes both ends from one setting, you saw "
-                    "outside the lines and file to them: %s" % "; ".join(ends), True))
+        out.append(("cutoff", "Cut to length first - the length block squares one end in socket 1 and the other in "
+                    "socket 2, each sawn / filed flush with its top face, so you never measure: %s" % "; ".join(ends),
+                    True))
     rips = {s_ for s_, _ in rip_cuts(job)} if le is not None else set()
-    if sawn:
-        out.append(("size", "Saw the stock to size: %s (then file to the line)%s" % ("; ".join(
-            "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn),
-            " - cuts down the bar's length: see the advice about avoiding them" if rips & {x[0] for x in sawn}
-            else ""), True))
-    if filed:
-        out.append(("size-file", "File the stock to size with filing guides: %s (untick to file to a scribed line "
-                    "by hand instead - saves filament)" % "; ".join(
-                        "%s off the %s" % (f(x), word(side)) for side, x, _ in filed), True))
+    if sawn or filed:
+        # one printed block per face: the bar drops in, you saw flush with the top (or, with little to take off,
+        # just file flush) - all plastic, nothing to buy
+        out.append(("size", "Cut the stock to size in printed blocks - saw flush with each block's top, then file "
+                    "flush on its spacer (a thin one is just filed): %s%s" % ("; ".join(
+                        "%s off the %s" % (f(x), word(side)) for side, x, _ in sawn + filed),
+                        " - cuts down the bar's length: see the advice about avoiding them"
+                        if rips & {x[0] for x in sawn + filed} else ""), True))
     allh = [h for hs in pl["holes"].values() for h in hs]
     if allh:
         extra = [w for w, has in (("countersink", any(h.csinks for h in allh)),
@@ -461,12 +461,10 @@ def add_suggested(job, only=None):
     if not rd and (want("size") or want("size-file")):
         # square the bar to the part's size first: every jig then fits the finished outline
         for side, extra, face in _size_plan(job, rework):
-            if extra >= SAW_MIN and want("size"):
-                made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=[face], auto=True))
-                made[-1].Label = made[-1].Label.replace("Saw cut", "Saw to size")
-            elif extra < SAW_MIN and want("size-file"):
-                made.append(program.add(job, OPS.FileGuide, side, faces=[face], auto=True))
-                made[-1].Label = made[-1].Label.replace("Filing guide", "File to size")
+            # a saw block either way: with little to take off it's a file-only block (its top IS the line)
+            made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=[face], auto=True))
+            made[-1].Label = made[-1].Label.replace("Saw cut", "Saw to size" if extra >= JSAW.FILE_UNDER
+                                                    else "File to size")
         for o in made:
             o.AutoCreated = False                # kept by Auto-program below; marked again at the end
     if not rd and pl["features"] and want("shaping"):
@@ -485,6 +483,8 @@ def add_suggested(job, only=None):
             d = _side(fl["normal"])
             if d is None:
                 continue
+            # the walls in saw blocks; the floor between them filed in the printed cradle (its rails at the floor's
+            # height) - a flat between shoulders is out of a saw's reach
             if fl["walls"] and OPS.SawCut not in mine:
                 made.append(program.add(job, OPS.SawCut, d, tool=saw, faces=fl["walls"], auto=True))
             if OPS.FileGuide not in mine:

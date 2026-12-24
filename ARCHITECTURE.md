@@ -133,3 +133,12 @@ centre (moving a hole left stale caches - `_HOLE_CACHE`, `_PLAN_CACHE`, `_INSIDE
 `saw._saw_plan` tests the blade path against the real part (holes open); `saw_removal` tests freeing against it.
 `saw.waste_faces` / `unfreed`; `SawCut.faces(v)` (picked or automatic). `holes.edge_wall` (slices square to the
 hole) -> JM-W425 in `Operation.run` for Drill.
+
+1.8 (all plastic + export): `saw._saw_plan` returns (saw cuts, warnings, filed); `saw.file_plan` = faces under
+`FILE_UNDER` (2 mm) of waste -> file-only blocks in `saw_blocks` (top = finished face, no spacer, posts on the line
+as the file's fence when partial); saw cuts shallower than that are dropped when a file face exists; `saw_removal`
+counts filed faces as cut planes. `filing.floor_file_guide`: cradle rails at the floor height, no pins.
+`outline.profile_template(filing=True)`: openings for inside cut-outs, no strip slots. `jig.PEG_STYLES` default
+"Printed pegs". Advisor: to-size always SawCut (labelled Saw / File to size). `post.post_process` writes
+<folder>/<base>/{sheet, README.txt, STL/} and <folder>/<base>.zip; returned files are relative to folder.
+`output/readme.py` + `shop/prices.py` (estimates; README only). GUI export defaults to ~/Downloads.

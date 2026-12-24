@@ -190,10 +190,14 @@ def body_deep_step_9_of_10(doc):
 
 @case
 def body_shallow_step_half_mm(doc):
-    j, e = body_job(doc, "BodyShallow", depth=0.5)
-    e["expect"] = "too thin to saw"
-    LEFT_ON_OK["body_shallow_step_half_mm"] = "0.5 mm is filed, not sawn - it says so"
-    return j, e
+    """0.5 mm is filed, not sawn: a file-only block whose top is the floor, its posts on the wall line."""
+    return body_job(doc, "BodyShallow", depth=0.5)
+
+
+@case
+def body_step_1_5mm_filed(doc):
+    """Just under the file threshold: filed in a block too."""
+    return body_job(doc, "BodyStep15", depth=1.5)
 
 
 @case
@@ -361,11 +365,12 @@ def _saw(P, top, x_from):
     return _fuse(keep) or P
 
 
-def _file(P, top, sp=0.6):
-    """File flush with the top face: thin stubs (what the saw left on: about a spacer) go, anything standing
-    taller stops the safe edge."""
-    stub_h = sp + 0.6
-    above = P.common(_big(top, top + 1e4))
+def _file(P, top, sp=0.6, x_from=None):
+    """File flush with the top face: thin stubs (what the saw left on: about a spacer; on a file-only block, up to
+    the file threshold) go, anything standing taller stops the safe edge. x_from: a file-only block's posts - the
+    file's smooth edge runs along them, so nothing on the far side of them is touched."""
+    stub_h = sp + 0.6 if sp > 0 else 2.3
+    above = P.common(_big(top, top + 1e4, x_from if x_from is not None else -1e4, 1e4))
     if above.Volume < 1e-6:
         return P
     tall = P.common(_big(top + stub_h, top + 1e4))
@@ -458,11 +463,12 @@ def shop_sim(job, log):
             top = ST._top_z(blk)
             P = G.xform(part, F)
             px = _posts(blk, top)
-            P = _saw(P, top, px)
+            if _spacer(st) > 0:              # a file-only block (no spacer) isn't sawn
+                P = _saw(P, top, px)
             part = G.xform(P, F.inverse())
-            saws.append((st, top))
-            log.append("saw block step %d: sawn along z=%.2f %s" % (st.number, top,
-                                                                     "to the posts" if px is not None else "through"))
+            saws.append((st, top, px))
+            log.append("block step %d: %s along z=%.2f %s" % (st.number, "sawn" if _spacer(st) > 0 else "file-only",
+                                                                top, "to the posts" if px is not None else "through"))
         else:
             for o in j.Operations:
                 try:
@@ -471,12 +477,12 @@ def shop_sim(job, log):
                         part = part.cut(o.Shape)
                 except Exception:
                     pass
-    for st, top in saws:            # waste off: each block again on its spacer, file flush
+    for st, top, px in saws:        # waste off: each block again on its spacer, file flush
         F = st.frame
         P = G.xform(part, F)
         sp = _spacer(st)
         P.translate(V(0, 0, sp))
-        P = _file(P, top, sp)
+        P = _file(P, top, sp, px if sp == 0 else None)
         P.translate(V(0, 0, -sp))
         part = G.xform(P, F.inverse())
     # any operation the jigs above didn't cover (e.g. a saw op that fell back to fences): as modelled

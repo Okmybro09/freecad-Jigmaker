@@ -195,7 +195,7 @@ def _locates(s, has_length):
             acc = "about 0.3 mm - a centre punch and a freehand drill; use a drill guide where it matters"
         return (where + pin_txt, hold, push, acc)
     acc = {"saw": "the cut lands 0.5 mm outside the line; file to the line for about 0.1 mm",
-           "file": "within about 0.1 mm where the file rides on steel strips; the plastic edges wear - go gently",
+           "file": "within about 0.1-0.2 mm: stop as soon as the file touches the plastic - it wears, so go gently at the end",
            "dremel-profile": "within about 0.2 mm of the line - the bushing / bearing must stay on the template",
            "dremel-pocket": "within about 0.2 mm; floor depth set by the bit's depth stop",
            "straightedge": "a rough cut 0.5 mm outside the line - finish with the filing guide",

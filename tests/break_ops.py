@@ -444,7 +444,7 @@ def straightedge_shallow_angle(doc):
 @case
 def file_curved_tiny(doc):
     j = job_for(doc, "FileTiny", Part.makeCylinder(5, 3), StockType="Bounding box")
-    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     return j, {}
 
 
@@ -453,7 +453,7 @@ def file_one_face_of_block(doc):
     s = Part.makeBox(60, 40, 15)
     j = job_for(doc, "FileOne", s)
     set_stock(j, StockType="Bounding box", ExtXpos=1.5)
-    o = jm.add(j, OPS.FileGuide, direction="+X (Right)", tool=tool("Flat file + 3 mm steel strip"))
+    o = jm.add(j, OPS.FileGuide, direction="+X (Right)", tool=tool("Flat file, safe edge"))
     o.Faces = [face(s, facing("x", 1, 60))]
     return j, {"need_jigs": 1}
 
@@ -507,7 +507,7 @@ def ops_in_the_wrong_order(doc):
     """Filing guide before the holes it should pin into, tap before drill: must still work or say why."""
     s = plate(100, 50, 8, [cyl(20, 25, 2.5), cyl(80, 25, 3.0)])
     j = job_for(doc, "WrongOrder", s, StockType="Bounding box", ExtXpos=2.0)
-    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
     jm.add(j, OPS.Drill)
     return j, {}
@@ -589,9 +589,9 @@ def r2_file_both_long_sides(doc):
     s = Part.makeBox(100, 36, 10)
     j = job_for(doc, "FileBoth", s)
     set_stock(j, StockType="Bounding box", ExtYpos=1.5, ExtYneg=1.5)
-    a = jm.add(j, OPS.FileGuide, direction="+Y (Back)", tool=tool("Flat file + 3 mm steel strip"))
+    a = jm.add(j, OPS.FileGuide, direction="+Y (Back)", tool=tool("Flat file, safe edge"))
     a.Faces = [face(s, facing("y", 1, 36))]
-    b = jm.add(j, OPS.FileGuide, direction="-Y (Front)", tool=tool("Flat file + 3 mm steel strip"))
+    b = jm.add(j, OPS.FileGuide, direction="-Y (Front)", tool=tool("Flat file, safe edge"))
     b.Faces = [face(s, facing("y", -1, 0))]
     return j, {"need_jigs": 2}
 
@@ -602,7 +602,7 @@ def r2_file_face_from_wrong_side(doc):
     s = Part.makeBox(100, 36, 10)
     j = job_for(doc, "FileWrong", s)
     set_stock(j, StockType="Bounding box", ExtYpos=1.5)
-    o = jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    o = jm.add(j, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     o.Faces = [face(s, facing("y", 1, 36))]
     return j, {"no_jigs_ok": True, "expect": "set the operation's side (Direction) to +Y (Back)"}
 
@@ -613,7 +613,7 @@ def r2_chamfer_both_corners_no_holes(doc):
                                     V(0, 40, 0), V(0, 0, 0)])).extrude(V(0, 0, 6))
     j = job_for(doc, "Chamfers", s, StockType="Bounding box")
     jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
-    jm.add(j, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(j, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     return j, {}
 
 
@@ -758,8 +758,25 @@ def run(fn):
         # (closedness is checked on the exported STLs below - the same test a slicer applies)
         try:
             st = JIG.jig_stock(g)
-            if g.Family not in ("saw",):           # saw fences after the first are laid out beside the stock
-                ov = sh.common(st).Volume
+            # jig_stock takes off earlier saw / router cuts only; holes drilled by EARLIER jigs are open too when
+            # this one is used (a printed peg sits in one) - take those off as well
+            try:
+                order = jm.jigs(job)
+                earlier = order[:order.index(g)]
+                holes = [o.Shape for e_ in earlier for o in e_.Operations
+                         if o.Shape and not o.Shape.isNull() and o.Shape.Volume > 1e-6]
+                if holes:       # fused first: a compound of overlapping tools makes OCC's cut go wrong
+                    from jigmaker.geom import base as _G
+                    st = st.cut(_G.safe_fuse(holes))
+            except Exception:
+                pass
+            if g.Family not in ("saw",) or getattr(g, "BenchFrames", None):   # old fences sit beside the stock
+                ov = 0.0
+                for sol in sh.Solids:       # piece by piece: saw blocks overlap EACH OTHER round the same part
+                    try:
+                        ov += sol.common(st).Volume
+                    except Exception:       # faces that touch exactly (a block on the floor it stops on)
+                        ov += sol.common(st, 0.005).Volume
                 if ov > 0.5:
                     bad("jig overlaps the stock", "%s by %.1f mm3" % (g.Label, ov))
             if g.Family not in ("saw", "sander", "blank"):   # these are laid out / used off the part

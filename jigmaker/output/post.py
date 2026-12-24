@@ -62,12 +62,25 @@ def _picture(jig):
         return ""
 
 
-def post_process(job, folder):
-    """Writes one STL per jig piece and <job>_setup_sheet.html. Returns (sheet path, files)."""
-    if not os.path.isdir(folder):
-        os.makedirs(folder)
+def post_process(job, folder, make_zip=True):
+    """Writes one organized folder plus a zip of it into `folder`:
+        <job>/<job>_setup_sheet.html   the steps, with pictures
+        <job>/README.txt               what's in it, and what to buy (with rough prices)
+        <job>/STL/...                  one STL per printed piece, standing the way it prints
+        <job>.zip                      all of the above
+    Returns (sheet path, files) - files relative to `folder`."""
     job.Document.recompute()
     base = _safe(job.Label) or "job"
+    root = os.path.join(folder, base)
+    stl_dir = os.path.join(root, "STL")
+    if not os.path.isdir(stl_dir):
+        os.makedirs(stl_dir)
+    for old in os.listdir(stl_dir):       # a re-export replaces the last one's pieces
+        if old.lower().endswith(".stl"):
+            try:
+                os.remove(os.path.join(stl_dir, old))
+            except Exception:
+                pass
     files, rows = [], []
     try:
         all_steps = ST.steps(job)
@@ -82,9 +95,9 @@ def post_process(job, folder):
         frames = printing.bench_frames(s, len(solids))
         for suffix, sh, fr in zip(piece_names(s, ops, len(solids)), solids, frames):
             fn = "%s_%s%s.stl" % (base, _safe(s.Label), ("_" + suffix) if suffix else "")
-            export_stl(sh, os.path.join(folder, fn), prefer=fr)
-            files.append(fn)
-            names.append(fn)
+            export_stl(sh, os.path.join(stl_dir, fn), prefer=fr)
+            files.append(base + "/STL/" + fn)
+            names.append("STL/" + fn)
         mine = [st for st in all_steps if st.jig is s]
         pics = []
         for st in mine:
@@ -94,15 +107,17 @@ def post_process(job, folder):
                 pass
         rows.append(dict(setup=s, ops=ops, files=names, stock_bb=_local_stock_bb(s),
                          picture="".join(p for p in pics if p) or _picture(s), steps=[st.number for st in mine]))
-    extras = make_extras(job, rows, folder, base)
-    files += extras["files"]
+    extras = make_extras(job, rows, stl_dir, base)
+    files += [base + "/STL/" + x for x in extras["files"]]
+    if extras.get("coupon") and extras["coupon"].get("file"):
+        extras["coupon"]["file"] = "STL/" + extras["coupon"]["file"]
     from ..doc import simulation as SIM
     from . import sheet
     try:
         missing = SIM.simulate(job)["missing"]
     except Exception:
         missing = []
-    path = os.path.join(folder, base + "_setup_sheet.html")
+    path = os.path.join(root, base + "_setup_sheet.html")
     info = sheet.job_info(job)
     from .. import errors
     from ..doc import tree as TREE
@@ -124,7 +139,22 @@ def post_process(job, folder):
     info["strip"] = strip
     with open(path, "w", encoding="utf-8") as f:
         f.write(sheet.html_sheet(info, rows, missing, extras))
-    files.append(os.path.basename(path))
+    files.append(base + "/" + os.path.basename(path))
+    from . import readme
+    try:
+        txt = readme.readme(job, rows, ["STL/" + x.split("/STL/", 1)[1] for x in files if "/STL/" in x], base, base)
+    except Exception as ex:
+        txt = "README could not be written: %s\n" % ex
+    with open(os.path.join(root, "README.txt"), "w", encoding="utf-8") as f:
+        f.write(txt)
+    files.append(base + "/README.txt")
+    if make_zip:
+        import zipfile
+        zp = os.path.join(folder, base + ".zip")
+        with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+            for rel in files:
+                z.write(os.path.join(folder, rel), rel)
+        files.append(base + ".zip")
     return path, files
 
 

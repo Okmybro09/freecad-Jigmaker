@@ -177,7 +177,7 @@ def wf_slot_bar(doc):
     job = jm.new_job(feature(doc, "Slotted", s), doc)
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=0)
     jm.add(job, OPS.ChainDrill)
-    jm.add(job, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(job, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     return job, dict(min_jigs=2)
 
 
@@ -413,7 +413,7 @@ def wf_sheet_metal_v45_left_side(doc):
               LengthAllowance=3.175)
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)"))
-    jm.add(job, OPS.FileGuide, tool=tool("Flat file + 3 mm steel strip"))
+    jm.add(job, OPS.FileGuide, tool=tool("Flat file, safe edge"))
     jm.add(job, OPS.BlankTemplate)     # added last, but it goes first in the program
 
     def tweak(jigs):
@@ -796,12 +796,17 @@ def blocks_ok(job_):
             ov = blk.common(m).Volume
             out.append(("step %d: part %s %s" % (st.number, "touches" if want else "is free toward", d),
                         (ov > 0.3) == want, "%.2f mm3" % ov))
-        if j.Family == "saw" and len(st.pieces) > 1:
-            sp = sols[st.pieces[1]].BoundBox
-            thick = min(sp.XLength, sp.YLength, sp.ZLength)
+        if j.Family == "saw":
+            if len(st.pieces) > 1:
+                sp = sols[st.pieces[1]].BoundBox
+                thick = min(sp.XLength, sp.YLength, sp.ZLength)
+            else:
+                thick = 0.0             # a file-only block: its top IS the finished face
             op = j.Operations[0]
             v = op.Proxy.view(op)
-            plan, _ = JSAW.saw_plan(v.stock, v.model, op.Proxy.faces(v), prefer=G.unit(v.direction))
+            fs = op.Proxy.faces(v)
+            plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
+            plan = plan + JSAW.file_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
             k = [n for n in j.PieceNames if not n.endswith("spacer")].index(j.PieceNames[st.block])
             c = FACES.face_frame(plan[k][1])[0]
             plane = st.frame.multVec(c).z

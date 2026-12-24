@@ -1,4 +1,4 @@
-"""Outline templates: Dremel profile templates, filing guides (steel strips on the line) and straightedge
+"""Outline templates: Dremel profile templates, filing guides (the printed edge on the line) and straightedge
 templates for an angle grinder / jigsaw. All in the setup frame (tool direction = +Z)."""
 import FreeCAD as App
 import Part
@@ -207,10 +207,11 @@ def _finish(j, frame, p, warnings, tag_pos=None):
     return G.xform(j, frame.inverse())
 
 
-def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0):
+def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0, filing=False):
     """Plate the shape of the part's outline grown by `offset`, sitting on the part.
     Dremel: offset = (bushing OD - bit) / 2, the bushing runs round its edge.
-    File:   offset = 0, with slots along straight edges for steel strips (`insert` thick).
+    File:   offset = 0, filing=True: the printed edge IS the line (inside cut-outs get openings too). `insert` > 0
+            would add slots for steel strips along straight edges - nothing uses that now (all-plastic jigs).
     Returns (shape, warnings, notes)."""
     warnings, notes = [], []
     r = regions(stock_shape, model_shape, direction)
@@ -222,8 +223,8 @@ def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0)
     faces = offset_faces(r["keeper"], offset, 0)
     plate = prism(faces, ztop, ztop + T)
     wins = []
-    if insert > 0 and r["windows"]:
-        # filing: inside cut-outs (slots, windows) get an opening with steel strips too
+    if (insert > 0 or filing) and r["windows"]:
+        # filing: inside cut-outs (slots, windows) get an opening too
         wins = offset_faces(r["windows"], -offset, 0) if offset else list(r["windows"])
         cut_w = prism(wins, ztop - 1, ztop + T + 1)
         if cut_w is not None:
@@ -260,13 +261,16 @@ def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0)
                              "with a half-round / needle file (plastic wears - stop as soon as it's flush)" % n_soft)
         else:
             warnings.append("No straight edges long enough for steel strips - the plastic edge is the guide.")
+    elif filing:
+        notes.append("all printed: file down to the template's edge all round - stop as soon as the file starts to "
+                     "touch the plastic (go gently at the end: plastic wears)")
     plate = _template_pegs(plate, p.get("Pegs", []), frame, p, warnings, notes)
     if not p.get("Pegs"):
         warnings.append("No locating pegs: drill the holes first (so pegs can use them), or fix the template "
                         "with double-sided tape lined up with the scribed outline.")
-    if r["windows"] and insert > 0:
-        notes.append("inside cut-outs: chain-drill them first, break out the webs, then file to the strips "
-                     "round each opening")
+    if r["windows"] and (insert > 0 or filing):
+        notes.append("inside cut-outs: chain-drill them first, break out the webs, then file to the template's "
+                     "edge round each opening")
     elif r["windows"]:
         notes.append("inside cut-outs are handled by a Pocket template")
     tiles = GD.split_for_bed(plate, [(frame.multVec(pg["entry"]), pg["radius"]) for pg in p.get("Pegs", [])],

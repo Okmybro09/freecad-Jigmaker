@@ -19,7 +19,7 @@ from .props import part_shape
 STYLES = ["Auto", "Cap", "Sleeve", "Clamshell"]
 GUIDE_STYLES = ["Thick plate (prints flat, no supports)", "Bosses (less plastic)"]
 PEG_MODES = ["Auto", "Manual", "Off"]
-PEG_STYLES = ["Loose pins (dowel / drill shank)", "Printed pegs"]
+PEG_STYLES = ["Printed pegs", "Loose pins (drill shank)"]
 HALF_ALIGN = ["Printed pegs", "Dowel / bolt holes", "None"]
 CLAMP_BOLTS = ["None", "M3", "M4", "M5", "M6", "#8", "#10", '1/4"']
 LOCATE_ON = ["Auto", "All sides", "Datum edges only"]
@@ -80,10 +80,10 @@ FIELDS = [
      "shift. Auto picks the holes farthest apart.", PEG_MODES),
     ("App::PropertyStringList", "PegHoles", "Pegs", "Manual mode: hole ids to peg into", []),
     ("App::PropertyEnumeration", "PegStyle", "Pegs",
-     "Loose pins (recommended): the jig gets a hole and you push a dowel or a drill shank of the hole's size "
-     "through it into the part - it locates to a few hundredths and reaches holes on a lower floor (always used "
-     "on Sleeve jigs). Printed pegs are part of the jig: no pins needed, but they're made undersize (PegClearance) "
-     "so the jig can move that much, and they can snap off.", PEG_STYLES),
+     "Printed pegs (default): part of the jig - nothing to buy; they're made a little undersize (PegClearance) "
+     "so they go in, and the jig can move that much. Loose pins: the jig gets a hole and you push the shank of the "
+     "drill that made the hole through it into the part - tighter, and it reaches holes on a lower floor (used "
+     "anyway where a printed peg can't reach, and on Sleeve jigs).", PEG_STYLES),
     ("App::PropertyInteger", "PegCount", "Pegs", "Auto mode: how many pegs", 2),
     ("App::PropertyLength", "PegLength", "Pegs", "How far pegs reach into their holes", 6.0),
     ("App::PropertyLength", "PegClearance", "Pegs", "Printed pegs are this much smaller (per side) than the hole",

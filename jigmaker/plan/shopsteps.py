@@ -31,7 +31,7 @@ JIG_STEP = {
                       "in light passes. Where the part can come free on the last pass, clamp the part itself (not "
                       "only the waste), or leave a thin skin and file it off afterwards.",
     "straightedge": "%(j)s: set the straightedge against each template edge and cut with the grinder / jigsaw.",
-    "file": "%(j)s: file down to the hardened guide - stop when the file skids on it.",
+    "file": "%(j)s: file down to the printed guide - stop as soon as the file touches the plastic (go gently at the end).",
     "sander": "%(j)s: swing the part on the pivot against the sander to round the corners.",
 }
 BLANK_ON_BAR = ("%(j)s: hook it over the end and a factory edge of the long bar, clamp it and scribe along its far "

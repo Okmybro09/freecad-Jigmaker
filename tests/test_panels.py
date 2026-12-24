@@ -407,6 +407,17 @@ def test_motor_mount_cut_to_length_drill_tap_mill():
         assert w in html, w
     assert any("depth_spacer" in f for f in files) and any("press_fit_coupon" in f for f in files)
     assert os.path.exists(os.path.join(out, [f for f in files if "depth_spacer" in f][0]))
+    # one organized folder + a zip of it; the README says what to buy, with prices only there
+    import zipfile
+    zp = [f for f in files if f.endswith(".zip")]
+    assert len(zp) == 1 and os.path.exists(os.path.join(out, zp[0]))
+    names = zipfile.ZipFile(os.path.join(out, zp[0])).namelist()
+    assert any(n.endswith("/README.txt") for n in names) and any(n.endswith("_setup_sheet.html") for n in names)
+    assert all("/STL/" in n for n in names if n.endswith(".stl"))
+    rd = open(os.path.join(out, [f for f in files if f.endswith("README.txt")][0])).read()
+    for w in ("WHAT TO BUY", "McMaster-Carr", "Estimated prices", "drill", "Hand tools", "This job", "STL/"):
+        assert w in rd, w
+    assert "$" in rd and "Estimated prices" not in html
 
 
 def test_settings_dialog_saves_the_bushing_choice(monkeypatch):

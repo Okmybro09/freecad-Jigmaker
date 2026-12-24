@@ -101,7 +101,8 @@ def saw_plan(stock_shape, model_shape, names, prefer=None):
         key = (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
                None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)))
     except Exception:
-        return _saw_plan(stock_shape, model_shape, names, prefer)
+        got = _saw_plan(stock_shape, model_shape, names, prefer)
+        return list(got[0]), list(got[1])
     got = _PLAN_CACHE.get(key)
     if got is None:
         got = _saw_plan(stock_shape, model_shape, names, prefer)
@@ -109,6 +110,27 @@ def saw_plan(stock_shape, model_shape, names, prefer=None):
             _PLAN_CACHE.clear()
         _PLAN_CACHE[key] = got
     return list(got[0]), list(got[1])
+
+
+def file_plan(stock_shape, model_shape, names, prefer=None):
+    """The faces with too little waste in front to saw (under FILE_UNDER mm): each gets a file-only block - its top
+    face IS the finished face; file flush. [(name, face, normal, D, depth)] like saw_plan: D = the side the file
+    can sweep in from, depth = how far in it goes (to the line - where the block's two posts guide the file's
+    smooth edge - or right across)."""
+    saw_plan(stock_shape, model_shape, names, prefer)
+    got = None
+    try:
+        key = (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
+               None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)))
+        got = _PLAN_CACHE.get(key)
+    except Exception:
+        pass
+    if got is None:
+        got = _saw_plan(stock_shape, model_shape, names, prefer)
+    return list(got[2])
+
+
+FILE_UNDER = 2.0       # less waste than this in front of a flat face: it's filed flush, not sawn
 
 
 def _saw_plan(stock_shape, model_shape, names, prefer=None):
@@ -120,7 +142,7 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
     Holes are drilled before anything is sawn (holes come before shaping), so a hole the blade's path crosses is
     air, not part - the part is tested as it is, holes open."""
     M = model_shape
-    out, warnings = [], []
+    out, warnings, filed = [], [], []
     for name in names:
         f = face_by_name(model_shape, name)
         if f is None or not isinstance(f.Surface, Part.Plane):
@@ -178,9 +200,15 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
             thick = o_hi - c.dot(n)
         except Exception:
             thick = 99.0
-        if thick < 2.0:
-            warnings.append("%s: only %.1f mm of stock outside it - too thin to saw; file / sand it to the line."
-                            % (name, max(thick, 0.0)))
+        if thick < FILE_UNDER:
+            open_f = [c_ for c_ in cands if not c_[0]]
+            if open_f:          # a file-only block: sweep in from the side with the shortest reach
+                _, depth, D, _ = min(open_f, key=lambda c_: c_[1])
+                filed.append((name, f, n, D, depth))
+            else:
+                warnings.append("%s: only %.1f mm of stock outside it - too thin to saw, and closed in so a file "
+                                "can't sweep across it from a block; file / sand it to the line by hand."
+                                % (name, max(thick, 0.0)))
             continue
         open_ = [c_ for c_ in cands if not c_[0]]
         if prefer is not None:
@@ -235,7 +263,9 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
         uniq.append(e)
     if prefer is not None:      # the operation's own side first: the same order as the fences
         uniq.sort(key=lambda e: 0 if (e[3] - prefer).Length < 1e-6 else 1)
-    return uniq, warnings
+    if filed:   # a saw cut too shallow to bite (under the file threshold) is the file's job: its block does it
+        uniq = [e for e in uniq if e[4] >= FILE_UNDER]
+    return uniq, warnings, filed
 
 
 def _freed_by(chunk, M, planes):
@@ -264,6 +294,7 @@ def saw_removal(stock_shape, model_shape, names, prefer=None):
     slot's walls don't free the slot - its floor still holds it; two shallow cuts from either
     side of a wall leave the middle joined)."""
     plan, _ = saw_plan(stock_shape, model_shape, names, prefer=prefer)
+    plan = plan + file_plan(stock_shape, model_shape, names, prefer=prefer)
     if not plan:
         return Part.Shape()
     M = H.fill_holes(model_shape)
@@ -403,7 +434,8 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
     if not faces:
         return None
     plan, warnings = saw_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
-    if not plan:
+    filed = file_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
+    if not plan and not filed:
         return None
     clr = p.get("Clearance", 0.25)
     sp = FB.spacer_for(allowance)
@@ -449,6 +481,43 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
         notes.append("block %d - %s: part in, the end that stays down to the bottom, push it toward the notched "
                      "corner and clamp the block in the vise. Saw in from the part's %s side with the blade flat on the top face, %s"
                      % (k + 1, what, side, end_txt))
+    for k2, (nm, f, n, D, depth) in enumerate(filed):    # file-only blocks: the top face IS the finished face
+        k = len(plan) + k2
+        c, _ = face_frame(f)
+        F = FB.frame_for(n, D)
+        S = G.xform(stock_shape, F)
+        sb = S.BoundBox
+        plane = F.multVec(c).z
+        if plane - sb.ZMin + FB.FLOOR > FB.MAX_DEPTH:
+            return None
+        foot = FB.footprint(S, sb.ZMin, plane)
+        if foot is None:
+            return None
+        stop = cut_stop(stock_shape, D, depth)
+        posts = F.multVec(c + D * (stop - c.dot(D))).x if stop is not None else None
+        try:
+            block, _plate, bn = FB.build([FB.Socket(foot, sb.ZMin)], plane, clr, posts=posts, spacer=0.0)
+        except Exception as ex:
+            warnings.append("File block %d could not be made: %s" % (k + 1, ex))
+            return None
+        pieces.append(G.xform(block, F.inverse()))
+        names.append("cut%d" % (k + 1))
+        bench.append(F)
+        try:
+            _lo, _hi = span(stock_shape, n)
+            thick = _hi - c.dot(n)
+        except Exception:
+            thick = 0.0
+        what = describe_face(model_shape, nm) if nm else "the face"
+        notes.append("block %d - %s: only %.1f mm to take off, so this one is filed, not sawn. Part in, down to the "
+                     "bottom, toward the notched corner, block in the vise; file flush with the top face - it's the "
+                     "finished face%s" % (k + 1, what, max(thick, 0.0),
+                                          ": keep the file's smooth (safe) edge against the two posts" if posts
+                                          is not None else ""))
+    if not plan:
+        notes.insert(0, "%d file block%s - the top face of each is the finished face: file flush with it."
+                     % (len(filed), "" if len(filed) == 1 else "s"))
+        return Part.makeCompound(pieces), warnings, notes, names, bench
     notes.insert(0, "%d saw block%s - one cut each, always flush along the block's top face. Each block's top sits "
                     "%.1f mm above the finished face (the saw can't touch the part); its spacer then lifts the part "
                     "that much so you file flush with the top and land on the line."

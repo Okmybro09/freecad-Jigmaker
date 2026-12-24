@@ -453,15 +453,17 @@ class CheckJob(Cmd):
 
 class PostProcess(Cmd):
     ICON, MENU, NEEDS_JOB = "Post.svg", "Post process (STL + setup sheet)", True
-    TIP = "Export each jig piece as an STL lying the right way up, plus extras and an HTML setup sheet."
+    TIP = ("Export the job: a folder (and a .zip of it) with the setup sheet, a README of what to buy with rough "
+           "prices, and every printed piece as an STL standing the way it prints.")
 
     def run(self, job):
         from ..output import post
         par = param()
         doc = App.ActiveDocument
-        start = par.GetString("LastFolder", "") or (os.path.dirname(doc.FileName) if doc.FileName
-                                                    else os.path.expanduser("~"))
-        folder = QtWidgets.QFileDialog.getExistingDirectory(Gui.getMainWindow(), "Output folder for jigs", start)
+        dl = os.path.join(os.path.expanduser("~"), "Downloads")
+        start = par.GetString("LastFolder", "") or (dl if os.path.isdir(dl) else os.path.expanduser("~"))
+        folder = QtWidgets.QFileDialog.getExistingDirectory(
+            Gui.getMainWindow(), "Where to save the jigs (a folder and a .zip of it go here)", start)
         if not folder:
             return
         par.SetString("LastFolder", folder)
@@ -469,7 +471,11 @@ class PostProcess(Cmd):
             jigsets.generate(job)
         doc.recompute()
         path, files = post.post_process(job, folder)
-        msg("Written to %s:\n\n%s" % (folder, "\n".join(files)))
+        zp = [f for f in files if f.endswith(".zip")]
+        msg("Saved in %s:\n\n  %s/  - the setup sheet, README.txt (what to buy) and STL/ (%d printed pieces)\n"
+            "  %s  - all of it in one zip\n\nOpen the setup sheet and follow the steps."
+            % (folder, os.path.dirname(files[0]).split("/")[0] if files else "", len([f for f in files
+               if f.endswith(".stl")]), zp[0] if zp else ""))
         status("Done: slice and print the STLs, then follow the setup sheet in the shop.")
         try:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))

@@ -16,7 +16,7 @@ KINDS = {
     "Rotary bit (Dremel)": (["diameter", "bushing_od", "max_depth"],
                             "Dremel / trim-router bit. The guide bushing (or bearing) follows the template."),
     "Saw": (["kerf"], "Hacksaw, jeweller's saw, coping saw... Kerf = width of the cut."),
-    "File": (["insert"], "Hand file. Insert = thickness of the steel strip glued into filing guides."),
+    "File": ([], "Hand file (a flat file with one safe - smooth - edge does most jobs). Filing guides are all printed."),
     "Straightedge tool": (["offset", "kerf"],
                           "Angle grinder, jigsaw or circular saw run along a clamped straightedge. Offset = distance "
                           "from the cutting edge of the wheel / blade to the edge of the guard / shoe that rides the "
@@ -155,7 +155,7 @@ def defaults():
                diameter=1.6, bushing_od=7.94, max_depth=5.0),
           tool("Saw", HACKSAW, kerf=1.0),
           tool("Saw", "Jeweller's saw", kerf=0.35),
-          tool("File", "Flat file + 3 mm steel strip", insert=3.0),
+          tool("File", "Flat file, safe edge"),
           tool("Straightedge tool", "Angle grinder 1 mm cut-off (measure offset!)", offset=0.0, kerf=1.0),
           tool("Straightedge tool", "Jigsaw, metal blade (measure offset!)", offset=0.0, kerf=1.5),
           tool("Sander", "Disc sander")]
@@ -210,7 +210,7 @@ def describe(t):
     if k == "Straightedge tool":
         return "offset %.1f mm, kerf %.1f mm" % (t["offset"], t["kerf"])
     if k == "File":
-        return "steel strip %.1f mm" % t["insert"]
+        return ""
     if k == "Sander":
         return ""
     if k == "End mill" and t.get("shank", 0) > t["diameter"] + 0.01:
