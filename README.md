@@ -12,6 +12,15 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.3: countersink cutters that fit
+
+* **A countersink cutter too small for the countersink now says so** (JM-W431). A cutter can only make a
+  countersink narrower than its body, and the printed guide hole is the body's size - so a guide hole narrower
+  than the countersink meant the cutter you'd picked couldn't make it.
+* **A new Countersink operation picks a cutter wide enough** for the countersinks on that side (their angle, the
+  smallest body at least as wide), instead of the last one you used.
+* **More countersinks in the library:** the sizes McMaster-Carr sells - 90° 6.3 to 25 mm and 82° 1/4" to 1".
+
 ## What's new in 1.9.2: tap any hole you can drill
 
 * **Any hole you can drill can be tapped.** Auto-program offers "A threaded hole" for every hole (not only ones
@@ -669,6 +678,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W428` | Can't be filed from a block - sawn instead (Finish: File only) | A file can't sweep across that face from any side (the part is in the way), so it's sawn in a block and filed flush on its spacer. |
 | `JM-W429` | Hole as big as the thread - nothing to tap | The hole is modelled at (or over) the thread's major diameter, so a tap has nothing to cut. Pick a bigger tap, or model the hole at the tap drill size. |
 | `JM-W430` | Tap drill bigger than the modelled hole | You chose to tap a hole modelled smaller than the tap drill: it's drilled at the tap drill size (the thread needs it), a little bigger than the model shows. |
+| `JM-W431` | Countersink cutter too small for the countersink | A countersink cutter can only make a countersink smaller than its body, and the printed guide hole is the body's size. Pick a countersink at least as wide as the countersink at the surface. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -690,7 +700,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
   simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
   what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
   hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (77 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (79 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

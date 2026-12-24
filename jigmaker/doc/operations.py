@@ -773,6 +773,19 @@ class Countersink(Operation):
     def auto_match(self, v, h, tool):
         return bool(h.csinks)
 
+    def warnings(self, v):
+        """The cutter's body must be wider than the countersink it makes - the guide hole is the body's size."""
+        t, out = v.tool, []
+        if not t:
+            return out
+        for h, _e, _d, _dp, _t, _x in self.select(v):
+            dc = v.num("CsinkDiameter") or (max(c[0] for c in h.csinks) if h.csinks else 0.0)
+            if dc > t["diameter"] + 0.01:
+                out.append("%s: the countersink is Ø%.2f at the surface but the %s is only Ø%.2f - it can't cut "
+                           "it, and its guide hole is that small. Pick a countersink Ø%.1f or bigger."
+                           % (h.key, dc, t["name"], t["diameter"], dc))
+        return out
+
     def make_steps(self, v, family):
         t = v.tool
         if family != "countersink" or not t:

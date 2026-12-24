@@ -139,8 +139,11 @@ def defaults():
     L += [tool("Reamer", "Reamer %g mm H7" % d, diameter=float(d)) for d in (3, 4, 5, 6, 8, 10)]
     L += [tool("Reamer", "Reamer " + n, diameter=round(d * IN, 3)) for n, d in
           (('1/8"', .125), ('3/16"', .1875), ('1/4"', .25))]
-    L += [tool("Countersink", "Countersink 90° 12.4 mm", diameter=12.4, angle=90.0),
-          tool("Countersink", 'Countersink 82° 1/2"', diameter=12.7, angle=82.0)]
+    # the body sizes McMaster-Carr sells: 90 deg (DIN 335, metric flat heads) and 82 deg (inch flat heads)
+    L += [tool("Countersink", "Countersink 90° %g mm" % d, diameter=d, angle=90.0)
+          for d in (6.3, 8.3, 10.4, 12.4, 16.5, 20.5, 25.0)]
+    L += [tool("Countersink", 'Countersink 82° %s"' % n, diameter=round(d * IN, 2), angle=82.0)
+          for n, d in (("1/4", .25), ("3/8", .375), ("1/2", .5), ("5/8", .625), ("3/4", .75), ("1", 1.0))]
     L += [tool("Counterbore", "Counterbore %s socket head (%.1f / pilot %.1f)" % (n, d, pl), diameter=d, pilot=pl)
           for n, d, pl in (("M3", 6.5, 3.4), ("M4", 8.0, 4.5), ("M5", 10.0, 5.5), ("M6", 11.0, 6.6),
                            ("M8", 15.0, 9.0), ("#10", 10.32, 5.1), ('1/4"', 11.11, 6.75))]

@@ -33,6 +33,8 @@ def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, fac
         o.Direction = direction
     if tool is None and "Tap" in cls.TOOL_KINDS:
         tool = thread_tap(job, o.Direction, custom)     # a modelled thread on this side picks its own tap
+    if tool is None and "Countersink" in cls.TOOL_KINDS:
+        tool = countersink_for(job, o.Direction, custom)  # wide enough for the countersinks on this side
     if tool is None and (cls.TOOL_REQUIRED or cls.TOOL_KINDS[0] != "Drill"):
         tool = last_tool(cls)
     if tool:
@@ -143,6 +145,26 @@ def thread_tap(job, direction, custom=None):
     if not votes:
         return None
     return max(votes.values(), key=lambda v: v[1])[0]
+
+
+def countersink_for(job, direction, custom=None):
+    """The countersink for this side's countersinks: their angle, the smallest body at least as wide as the widest
+    one (the guide hole is the body's size). None if there are none."""
+    try:
+        d = G.direction_vector(direction, custom)
+        want = []
+        for h in H.find_holes(part_shape(job.Model)):
+            for dmax, ang, t0, t1 in h.csinks:
+                top = abs(t1 - h.t1) <= abs(t0 - h.t0)
+                if (h.axis if top else h.axis * -1).dot(d) > 0.99:
+                    want.append((dmax, ang))
+    except Exception:
+        return None
+    if not want:
+        return None
+    dmax, ang = max(w[0] for w in want), want[0][1]
+    c = [t for t in job_tools(job) if t["kind"] == "Countersink" and t["diameter"] >= dmax - 0.01]
+    return min(c, key=lambda t: (abs((t["angle"] or 90.0) - ang), t["diameter"])) if c else None
 
 
 def last_tool(cls):

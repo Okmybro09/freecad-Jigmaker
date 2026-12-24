@@ -589,6 +589,33 @@ def tap_a_hole_as_big_as_the_thread(doc):
     return _tap_manual(doc, "TapAny80", 8.0, "Tap M6x1"), {"expect": "nothing left for the tap to cut"}
 
 
+# ------------------------------------------------------------------------------- 1.9.3: countersink cutter size
+def _csunk(doc, name, dc):
+    s = Part.makeBox(40, 20, 10).cut(cyl(20, 10, 3.3)).cut(Part.makeCone(0.0, dc / 2.0, dc / 2.0,
+                                                                          V(20, 10, 10 - dc / 2.0)))
+    return job_for(doc, name, s)
+
+
+@case
+def countersink_cutter_smaller_than_the_countersink(doc):
+    """A Ø14 countersink with the 10.4 mm cutter picked: it can't cut it (the guide hole is 10.4) - it says so."""
+    j = _csunk(doc, "CsinkSmallCutter", 14.0)
+    jm.add(j, OPS.Countersink, tool=tool("Countersink 90° 10.4 mm"))
+    return j, {"expect": "it can't cut it, and its guide hole is that small"}
+
+
+@case
+def countersink_new_op_picks_a_wide_enough_cutter(doc):
+    """A new Countersink operation on a Ø14 countersink takes the 16.5 mm cutter by itself, whatever was last used."""
+    j = _csunk(doc, "CsinkPicks", 14.0)
+    jm.add(j, OPS.Countersink, tool=tool("Countersink 90° 6.3 mm"))
+    for o in jm.operations(j):
+        j.Document.removeObject(o.Name)
+    o = jm.add(j, OPS.Countersink)
+    assert o.ToolName == "Countersink 90° 16.5 mm", o.ToolName
+    return j, {}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

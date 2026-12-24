@@ -268,6 +268,10 @@ CATALOG = [
     E("JM-W430", "Tap drill bigger than the modelled hole",
       "You chose to tap a hole modelled smaller than the tap drill: it's drilled at the tap drill size (the thread "
       "needs it), a little bigger than the model shows.", r"tap drill \(.*\) is bigger than the hole as modelled"),
+    E("JM-W431", "Countersink cutter too small for the countersink",
+      "A countersink cutter can only make a countersink smaller than its body, and the printed guide hole is the "
+      "body's size. Pick a countersink at least as wide as the countersink at the surface.",
+      r"it can't cut it, and its guide hole is that small"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",
