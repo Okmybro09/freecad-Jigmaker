@@ -46,8 +46,11 @@ def _install_gui():
 
 APP, GUI = _install_gui()
 import workflows as W  # noqa: E402
-from workflows import App, jm  # noqa: E402
+from workflows import App, Part, jm  # noqa: E402
 from jigmaker.gui import panels as PN  # noqa: E402
+import threadmodel as TM  # noqa: E402  (at module level: test_unit swaps in a stand-in Part later)
+import break_body as BB  # noqa: E402
+from jigmaker.gui import autowizard as AW  # noqa: E402
 
 
 def _click(obj, *faces):
@@ -461,4 +464,85 @@ def test_jig_steps_panel_numbers_and_steps_through():
     p.reject()
     assert doc.getObject("JigMakerSteps") is None
     import shiboken6                # FreeCAD's task dialog owns the form; here it must go before Qt shuts down
+    shiboken6.delete(p.form)
+
+
+def _walk_job(doc, shape, name="Walk", allowance=3.0):
+    from workflows import feature, set_stock
+    job = jm.new_job(feature(doc, name, shape), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar")
+    job.Stock.LengthAllowance = allowance
+    doc.recompute()
+    return job
+
+
+def _pick(p, value):
+    for rb in p.radios:
+        if rb.property("value") == value:
+            rb.setChecked(True)
+            return rb
+    raise AssertionError("no option %s on %s" % (value, p.head.text()))
+
+
+def test_auto_program_walks_through_each_question():
+    """Auto-program asks one thing at a time: the length block, the step (saw it only, here), the 5.0 hole (threaded:
+    M6x1 picked from the list), the 5.7 hole (plain). The summary says what was chosen; Add operations makes exactly
+    that - a Saw cut with Finish Saw only, a Tap M6x1 on the 5.0 hole, the 5.7 hole drilled."""
+    from jigmaker.doc import operations as OPS
+    doc = App.newDocument("walk")
+    job = _walk_job(doc, BB.body_shape().cut(Part.makeCylinder(2.5, 30, App.Vector(24, 7.5, -5))))
+    p = AW.AutoProgramPanel(job)
+    assert p.where.text() == "Question 1 of 4" and "length" in p.head.text().lower()
+    p.next.click()
+    assert "step" in p.head.text() and "top (+Z)" in p.head.text()
+    assert [rb.property("value") for rb in p.radios] == ["saw_file", "saw", "file", "skip"]
+    _pick(p, "saw")
+    p.next.click()
+    assert "5.00" in p.head.text() and "tap drill size for M6x1" in p.text.text()
+    assert p.group.checkedButton().property("value") == "drill"         # a plain hole can't say: drilled
+    assert not p.tap.isEnabled()
+    _pick(p, "tap")
+    assert p.tap.isEnabled() and p.tap.currentText().startswith("M6x1")
+    p.next.click()
+    assert "5.70" in p.head.text() and [rb.property("value") for rb in p.radios] == ["drill", "skip"]
+    p.back.click()                                                       # back: the answer is kept
+    assert p.group.checkedButton().property("value") == "tap" and p.tap.currentText().startswith("M6x1")
+    p.next.click()
+    p.next.click()
+    assert p.where.text() == "Summary" and p.next.text() == "Add operations"
+    s = p.summary.toPlainText()
+    assert "Saw it only" in s and "M6x1" in s and "A plain drilled hole" in s
+    p.next.click()                                                       # Add operations
+    ops = jm.operations(job)
+    saws = [o for o in ops if isinstance(o.Proxy, OPS.SawCut)]
+    taps = [o for o in ops if isinstance(o.Proxy, OPS.Tap)]
+    assert len(saws) == 1 and saws[0].Finish == "Saw only"
+    assert len(taps) == 1 and taps[0].ToolName == "Tap M6x1" and len(taps[0].Holes) == 1
+    assert any(isinstance(o.Proxy, OPS.Cutoff) for o in ops) and any(isinstance(o.Proxy, OPS.Drill) for o in ops)
+    import shiboken6
+    shiboken6.delete(p.form)
+
+
+def test_auto_program_measures_a_modelled_thread():
+    """An imported part with a MODELLED M6x1 thread (helical faces): its question shows the 2D section, says what was
+    measured, suggests tapping it with M6x1 (the best match, first in the list) - and skipping the hole works."""
+    from jigmaker.doc import operations as OPS
+    doc = App.newDocument("walkthread")
+    s = TM.threaded_hole(Part.makeBox(30, 20, 10), App.Vector(15, 10, 10), App.Vector(0, 0, -1), 10.0, 6.0, 1.0)
+    job = _walk_job(doc, s, "Threaded", allowance=0.0)
+    p = AW.AutoProgramPanel(job)
+    while "hole" not in p.head.text().lower():
+        p.next.click()
+    assert "modelled thread" in p.text.text() and "pitch 1.000 mm" in p.text.text() and "M6x1" in p.head.text()
+    assert p.group.checkedButton().property("value") == "tap"
+    assert p.tap.currentText().startswith("M6x1") and "matches" in p.tap.currentText()
+    assert not p.picture.isHidden() and not p.picture.pixmap().isNull()
+    first = p.tap.itemText(0)
+    assert first.startswith("M6x1")
+    _pick(p, "skip")
+    p.rest.click()
+    assert "Skip them" in p.summary.toPlainText()
+    p.next.click()
+    assert not [o for o in jm.operations(job) if isinstance(o.Proxy, (OPS.Tap, OPS.Drill))]
+    import shiboken6
     shiboken6.delete(p.form)

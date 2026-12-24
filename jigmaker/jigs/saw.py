@@ -95,45 +95,55 @@ def unfreed(stock_shape, model_shape, names, prefer=None):
         return [], []
 
 
-def saw_plan(stock_shape, model_shape, names, prefer=None):
+def _key(stock_shape, model_shape, names, prefer, finish):
+    return (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
+            None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)), finish)
+
+
+def saw_plan(stock_shape, model_shape, names, prefer=None, finish=None):
     """Cached: the op's program, warnings and template all ask for the same plan."""
+    finish = finish or SAW_FILE
     try:
-        key = (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
-               None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)))
+        key = _key(stock_shape, model_shape, names, prefer, finish)
     except Exception:
-        got = _saw_plan(stock_shape, model_shape, names, prefer)
+        got = _saw_plan(stock_shape, model_shape, names, prefer, finish)
         return list(got[0]), list(got[1])
     got = _PLAN_CACHE.get(key)
     if got is None:
-        got = _saw_plan(stock_shape, model_shape, names, prefer)
+        got = _saw_plan(stock_shape, model_shape, names, prefer, finish)
         if len(_PLAN_CACHE) > 32:
             _PLAN_CACHE.clear()
         _PLAN_CACHE[key] = got
     return list(got[0]), list(got[1])
 
 
-def file_plan(stock_shape, model_shape, names, prefer=None):
+def file_plan(stock_shape, model_shape, names, prefer=None, finish=None):
     """The faces with too little waste in front to saw (under FILE_UNDER mm): each gets a file-only block - its top
     face IS the finished face; file flush. [(name, face, normal, D, depth)] like saw_plan: D = the side the file
     can sweep in from, depth = how far in it goes (to the line - where the block's two posts guide the file's
     smooth edge - or right across)."""
-    saw_plan(stock_shape, model_shape, names, prefer)
+    finish = finish or SAW_FILE
+    saw_plan(stock_shape, model_shape, names, prefer, finish)
     got = None
     try:
-        key = (H.shape_key(stock_shape), H.shape_key(model_shape), tuple(names),
-               None if prefer is None else (round(prefer.x, 6), round(prefer.y, 6), round(prefer.z, 6)))
-        got = _PLAN_CACHE.get(key)
+        got = _PLAN_CACHE.get(_key(stock_shape, model_shape, names, prefer, finish))
     except Exception:
         pass
     if got is None:
-        got = _saw_plan(stock_shape, model_shape, names, prefer)
+        got = _saw_plan(stock_shape, model_shape, names, prefer, finish)
     return list(got[2])
 
 
 FILE_UNDER = 2.0       # less waste than this in front of a flat face: it's filed flush, not sawn
+# how a saw cut's face is finished (the Saw cut operation's Finish; Auto-program asks for each side)
+SAW_FILE, SAW_ONLY, FILE_ONLY = "Saw then file flush", "Saw only", "File only"
+FINISHES = [SAW_FILE, SAW_ONLY, FILE_ONLY]
+SAW_SET = 0.15         # a hacksaw's teeth stand this far out past the blade: a saw-only block's top is that much up
+SAW_THINNEST = 1.0     # less than this to take off can't be sawn at all - it's filed whatever you chose
+FILE_LOTS = 3.0        # more than this to file off by hand: sawing it first is quicker
 
 
-def _saw_plan(stock_shape, model_shape, names, prefer=None):
+def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
     """For each selected flat face of the part: which side the saw comes from and how deep it cuts.
     The saw runs in the face's plane, so it comes from a side square to the face's normal; of the
     sides it can reach the face from without hitting the part, the one with the shortest cut wins
@@ -200,23 +210,49 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
             thick = o_hi - c.dot(n)
         except Exception:
             thick = 99.0
-        if thick < FILE_UNDER:
+        # File only: every face filed; Saw only: only what's too thin for a saw at all
+        limit = {FILE_ONLY: 1e9, SAW_ONLY: SAW_THINNEST}.get(finish, FILE_UNDER)
+        if thick < limit:
             open_f = [c_ for c_ in cands if not c_[0]]
             if open_f:          # a file-only block: sweep in from the side with the shortest reach
                 _, depth, D, _ = min(open_f, key=lambda c_: c_[1])
                 filed.append((name, f, n, D, depth))
+                if finish == SAW_ONLY:
+                    warnings.append("%s: only %.1f mm to take off - too thin for a saw to bite, so it's filed in "
+                                    "its block instead." % (name, max(thick, 0.0)))
+                elif finish == FILE_ONLY and thick > FILE_LOTS:
+                    warnings.append("%s: %.1f mm to file off by hand - that's a lot of filing. Saw it first "
+                                    "(Finish: %s) and it's quicker." % (name, thick, SAW_FILE))
+            elif finish == FILE_ONLY and thick >= FILE_UNDER:
+                warnings.append("%s: closed in, so a file can't sweep across it from a block - it's sawn instead."
+                                % name)
+                limit = None
             else:
                 warnings.append("%s: only %.1f mm of stock outside it - too thin to saw, and closed in so a file "
                                 "can't sweep across it from a block; file / sand it to the line by hand."
                                 % (name, max(thick, 0.0)))
-            continue
+            if limit is not None:
+                continue
         open_ = [c_ for c_ in cands if not c_[0]]
         if prefer is not None:
             pf = [c_ for c_ in open_ if (c_[2] - prefer).Length < 1e-6]
             if pf:
                 open_ = pf
         if open_:
-            _, depth, D, _ = min(open_, key=lambda c_: c_[1])
+            # a face on the part's outside (sawing the bar to size): everything past its plane is waste, so the
+            # blade goes right across the bar - a shorter cut that stops short of the far side would leave a lip
+            # there if the next side isn't cut (skipped), and its stop posts would stand on a thin rim
+            try:
+                outer = abs(c.dot(n) - span(M, n)[1]) < 1e-3
+            except Exception:
+                outer = False
+
+            def _key(c_):
+                if not outer:
+                    return (0, c_[1])
+                sl, sh = span(stock_shape, c_[2])
+                return (0 if c_[1] >= (sh - sl) - 0.05 else 1, c_[1])
+            _, depth, D, _ = min(open_, key=_key)
             # the operation's own side can't take the whole face but can saw most of it: add that cut
             # as well (a wall beside a lip: two short cuts from the sides free the corners, one from
             # the bottom up to the lip frees the middle)
@@ -263,8 +299,27 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None):
         uniq.append(e)
     if prefer is not None:      # the operation's own side first: the same order as the fences
         uniq.sort(key=lambda e: 0 if (e[3] - prefer).Length < 1e-6 else 1)
+    if finish == FILE_ONLY and len(filed) > 1:
+        # a step's wall and floor hold the same waste: file it from the face with the least to take off - that
+        # block's posts guide the file's safe edge along the other face, so it's made too
+        def thick_of(e):
+            try:
+                return span(stock_shape, e[2])[1] - face_frame(e[1])[0].dot(e[2])
+            except Exception:
+                return 99.0
+        keep = []
+        for e in sorted(filed, key=thick_of):
+            if any(abs(e[2].dot(k[2])) < 1e-6 and e[1].distToShape(k[1])[0] < 1e-3 for k in keep):
+                continue
+            keep.append(e)
+        dropped = [e for e in filed if e not in keep]
+        filed = [e for e in filed if e in keep]
+        for e in dropped:
+            for w in list(warnings):
+                if w.startswith(e[0] + ":") and "a lot of filing" in w:
+                    warnings.remove(w)
     if filed:   # a saw cut too shallow to bite (under the file threshold) is the file's job: its block does it
-        uniq = [e for e in uniq if e[4] >= FILE_UNDER]
+        uniq = [e for e in uniq if e[4] >= (SAW_THINNEST if finish == SAW_ONLY else FILE_UNDER)]
     return uniq, warnings, filed
 
 
@@ -286,15 +341,15 @@ def _freed_by(chunk, M, planes):
     return True
 
 
-def saw_removal(stock_shape, model_shape, names, prefer=None):
+def saw_removal(stock_shape, model_shape, names, prefer=None, finish=None):
     """The metal the chosen saw cuts free. Every planned cut is a thin kerf, in the face's plane on
     the waste side, from the side the blade comes in down to where the cut stops (a partial cut stops
     at its line).  The waste (stock minus part) is split by those kerfs; a piece counts as removed
     only if it no longer touches the part anywhere except along the cut faces (two cuts down a
     slot's walls don't free the slot - its floor still holds it; two shallow cuts from either
     side of a wall leave the middle joined)."""
-    plan, _ = saw_plan(stock_shape, model_shape, names, prefer=prefer)
-    plan = plan + file_plan(stock_shape, model_shape, names, prefer=prefer)
+    plan, _ = saw_plan(stock_shape, model_shape, names, prefer=prefer, finish=finish)
+    plan = plan + file_plan(stock_shape, model_shape, names, prefer=prefer, finish=finish)
     if not plan:
         return Part.Shape()
     M = H.fill_holes(model_shape)
@@ -426,19 +481,24 @@ def cut_stop(stock_shape, D, depth):
     return None if stop <= s_lo + 0.3 else stop
 
 
-def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
+def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces, finish=None):
     """One flush-cut block per saw cut (see flushblock): the part bottoms out in the socket with the cut plane a
     spacer-thickness below the top face, the saw rides flat on the top face, a cut that stops part way stops at two
     posts. Returns (shape, warnings, notes, names, bench) - or None when a block can't do it (no faces picked, or a
     socket too deep to print), so the caller falls back to fences."""
     if not faces:
         return None
-    plan, warnings = saw_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
-    filed = file_plan(stock_shape, model_shape, faces, prefer=G.unit(direction))
+    finish = finish or SAW_FILE
+    plan, warnings = saw_plan(stock_shape, model_shape, faces, prefer=G.unit(direction), finish=finish)
+    filed = file_plan(stock_shape, model_shape, faces, prefer=G.unit(direction), finish=finish)
     if not plan and not filed:
         return None
     clr = p.get("Clearance", 0.25)
-    sp = FB.spacer_for(allowance)
+    only = finish == SAW_ONLY
+    # saw then file: the top a spacer above the line (filed down to it on the spacer); saw only: the teeth's set
+    # above it, so the cut lands on the line and stays as sawn
+    sp = 0.0 if only else FB.spacer_for(allowance)
+    lift = SAW_SET if only else sp
     pieces, names, bench, notes = [], [], [], []
     partial = []
     for k, (nm, f, n, D, depth) in enumerate(plan):
@@ -447,7 +507,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
         S = G.xform(stock_shape, F)
         sb = S.BoundBox
         plane = F.multVec(c).z
-        if plane - sb.ZMin + sp + FB.FLOOR > FB.MAX_DEPTH:
+        if plane - sb.ZMin + lift + FB.FLOOR > FB.MAX_DEPTH:
             return None
         foot = FB.footprint(S, sb.ZMin, plane)
         if foot is None:
@@ -459,7 +519,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
             posts = F.multVec(c + D * (stop - c.dot(D))).x + sp
             partial.append(k + 1)
         try:
-            block, plate, bn = FB.build([FB.Socket(foot, sb.ZMin)], plane + sp, clr, posts=posts, spacer=sp)
+            block, plate, bn = FB.build([FB.Socket(foot, sb.ZMin)], plane + lift, clr, posts=posts, spacer=sp)
         except Exception as ex:
             warnings.append("Saw block %d could not be made: %s" % (k + 1, ex))
             return None
@@ -509,14 +569,22 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces):
         except Exception:
             thick = 0.0
         what = describe_face(model_shape, nm) if nm else "the face"
-        notes.append("block %d - %s: only %.1f mm to take off, so this one is filed, not sawn. Part in, down to the "
-                     "bottom, toward the notched corner, block in the vise; file flush with the top face - it's the "
-                     "finished face%s" % (k + 1, what, max(thick, 0.0),
-                                          ": keep the file's smooth (safe) edge against the two posts" if posts
-                                          is not None else ""))
+        lead = ("%.1f mm to take off, filed (Finish: %s), not sawn" % (max(thick, 0.0), FILE_ONLY)
+                if finish == FILE_ONLY and thick >= FILE_UNDER else
+                "only %.1f mm to take off, so this one is filed, not sawn" % max(thick, 0.0))
+        notes.append("block %d - %s: %s. Part in, down to the bottom, toward the notched corner, block in the vise; "
+                     "file flush with the top face - it's the finished face%s"
+                     % (k + 1, what, lead, ": keep the file's smooth (safe) edge against the two posts" if posts
+                        is not None else ""))
     if not plan:
         notes.insert(0, "%d file block%s - the top face of each is the finished face: file flush with it."
                      % (len(filed), "" if len(filed) == 1 else "s"))
+        return Part.makeCompound(pieces), warnings, notes, names, bench
+    if only:
+        notes.insert(0, "%d saw block%s - one cut each, always flush along the block's top face. Saw only: each top "
+                        "sits %.2f mm above the finished face (a hacksaw's teeth stand that far out past the blade), "
+                        "so the cut lands on the line and is left as sawn - no filing, no spacer."
+                     % (len(plan), "" if len(plan) == 1 else "s", SAW_SET))
         return Part.makeCompound(pieces), warnings, notes, names, bench
     notes.insert(0, "%d saw block%s - one cut each, always flush along the block's top face. Each block's top sits "
                     "%.1f mm above the finished face (the saw can't touch the part); its spacer then lifts the part "

@@ -221,7 +221,8 @@ CATALOG = [
       "Cut from both sides (flip the part and the template), rough it out first (chain drill / saw), or use a "
       "longer bit (a trim router's pattern bit).", r"thicker than the bit can cut"),
     E("JM-W416", "No edges long enough for the filing guide's steel strips",
-      "The plastic edge is the guide there - file lightly and check with calipers; it wears.",
+      "(Older jobs only - filing guides are all printed now.) The plastic edge is the guide - file lightly and "
+      "check with calipers; it wears.",
       r"no straight edges long enough for steel strips"),
     E("JM-W417", "Nothing to file on that face",
       "The face picked is already the stock's face (nothing sticks out past it). Pick a face the stock is "
@@ -252,6 +253,15 @@ CATALOG = [
       "Less than 1.5 mm of metal between the hole and the edge: spot-drill, feed gently and leave that edge alone "
       "after. Under 0.5 mm it will likely break out - move the hole or drill before cutting that edge.",
       r"of metal between it and the edge"),
+    E("JM-W426", "A lot to file off by hand (Finish: File only)",
+      "Filing more than about 3 mm flat by hand is slow. Set the Saw cut's Finish to Saw then file flush: the block "
+      "saws most of it and you file only the last spacer's worth.", r"to file off by hand - that's a lot of filing"),
+    E("JM-W427", "Too thin to saw - filed instead (Finish: Saw only)",
+      "Under 1 mm to take off, a hacksaw can't bite: that face gets a file-only block (its top is the finished face) "
+      "whatever the Finish says.", r"too thin for a saw to bite"),
+    E("JM-W428", "Can't be filed from a block - sawn instead (Finish: File only)",
+      "A file can't sweep across that face from any side (the part is in the way), so it's sawn in a block and "
+      "filed flush on its spacer.", r"a file can't sweep across it from a block - it's sawn instead"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

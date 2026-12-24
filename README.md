@@ -12,6 +12,33 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9: Auto-program asks, and modelled threads are measured
+
+* **Auto-program is a walk-through.** Instead of programming everything in one click, it asks about each thing in
+  turn in the task panel, and lights up the faces it's asking about on the part:
+  * **each side of the stock and each step:** saw it then file it flush (exact), saw it only (left as sawn), file it
+    down (no saw), or skip it;
+  * **each group of holes:** a plain drilled hole, a threaded hole (pick the tap from a list, closest first), a
+    reamed hole, or skip them;
+  * then cutting to length, flats, the outline and milled holes.
+
+  Back keeps your answers, **Suggested for the rest** takes the suggestion for everything still to come, and the
+  last page sums it all up before **Add operations**. Nothing is generated until you click Generate jigs.
+* **Modelled threads in an imported STEP are measured.** A STEP file has no "threaded hole" feature, only the
+  thread's helical faces. Jig Maker finds them, takes a **2D section through the thread's axis** and measures the
+  pitch and the major and minor diameters from the zigzag, then matches the nearest tap (metric coarse / fine,
+  UNC / UNF). The question for that hole shows the section with the measured sizes and the picked tap's major
+  diameter on top, so you can see they match, or pick another thread. A thread that matches a tap is tapped
+  without asking. An external thread (a stud) is a die's job and is left alone.
+* **Saw cut → Finish.** Saw then file flush (the default), Saw only (the block's top sits 0.15 mm above the line,
+  the hacksaw's set, so the cut lands on it and stays as sawn), or File only (filed flush with the block's top - for
+  a step, one block files the floor and its posts make the wall). Under 1 mm to take off can't be sawn and is
+  filed whatever you pick. New codes JM-W426 (a lot to file by hand), JM-W427 (too thin to saw - filed),
+  JM-W428 (can't be filed from a block - sawn).
+* Fixed: sawing the bar to size now cuts right across the bar. It used to stop short of the far side when the next
+  side's waste was there, which left a lip if that side was skipped and put the stop posts on a 0.6 mm rim.
+* Faster on imported threads: caches key on face corners instead of face areas.
+
 ## What's new in 1.8.1: threads found, both chamfers made
 
 * **Threaded Hole features are tapped automatically.** If you made the hole with FreeCAD's Hole tool and ticked
@@ -425,7 +452,7 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
    * *Custom shape*: block, round, tube, angle or channel, by dimensions
    * *Part – some holes already made*: when you're modifying a part you already have
    * *Existing solid*, *Part (holes filled)*, or an oversize *Bounding box*
-5. **Program it:** **Add suggested operations** reads the part and offers each stage as a group you tick (cut to length, cut to size, holes, threads, milling...). Or add operations yourself: **Cut**, **Drill**, **Tap** on the toolbar, everything else under **More operations...**. Order matters: each operation works on the stock the ones before it leave, and holes drilled earlier become **locating pegs** for later jigs.
+5. **Program it:** **Auto-program** walks through the part one question at a time in the task panel, lighting up the faces it's asking about: for each side and step - saw then file flush, saw only, file it down or skip; for each group of holes - plain, threaded (pick the tap; a modelled thread is measured from a 2D section) or reamed. **Add suggested operations** offers each stage as a group you tick instead. Or add operations yourself: **Cut**, **Drill**, **Tap** on the toolbar, everything else under **More operations...**. Order matters: each operation works on the stock the ones before it leave, and holes drilled earlier become **locating pegs** for later jigs.
 6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, printed holes or steel bushings, pegs, labels, clamp tabs, jig style.
 7. **How to use the jigs (step by step):** every jig and saw block numbered in order, standing as you clamp it,
    with the part in it and what comes off in red. Back / Next walk through them.
@@ -445,7 +472,7 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
 | Hand tools | **Cut to length** | hacksaw / jeweller's saw | **length jig**: a sleeve with a slot at each end of the part - scribe on the inner wall, saw against the outer wall, file to the line |
 | | **Dremel profile** | Dremel or trim-router bit with guide bushing or bearing | **template** shaped like the outline, grown by the bushing offset, pegged into earlier holes |
 | | **Dremel pocket** | the same | cap with an **opening** for everything below the top of the stock: pockets, windows, and **open steps / rebates** (open sides run off the edge) |
-| | **Saw cut** | hacksaw / jeweller's saw | a **fence** for every flat face that runs straight down from that side; the blade runs flat against it. A step usually needs two: one from the top and one from the side. A cut the part blocks part-way stops at a scribed line; one the hacksaw's stroke can't reach is reported |
+| | **Saw cut** | hacksaw / jeweller's saw | with faces picked, a **saw block** per face (Finish: saw then file flush, saw only, or file only); with none, a **fence** for every flat face that runs straight down from that side; the blade runs flat against it. A step usually needs two: one from the top and one from the side. A cut the part blocks part-way stops at a scribed line; one the hacksaw's stroke can't reach is reported |
 | | **Straightedge cut** | angle grinder / jigsaw | template that sets a **steel straightedge** at the tool's offset. The template comes off before you cut; plastic never goes near the wheel |
 | | **Filing guide** | file | all printed: a template whose **edge is the finish line** - file until the file just touches the plastic. With a **floor face** picked (a flat, keyway or step open at both ends): a **cradle whose two rails** stop at the floor's height. (Flat faces are usually easier in Saw cut's blocks.) |
 | | **Sander radius** | disc sander | **pivot plate + setting gauge** for perfect round ends around a hole |
@@ -618,6 +645,9 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W423` | The saw cuts don't free the waste | The cuts picked leave the waste joined to the part, so sawing them doesn't make the step. The message names the face it's still held along: pick it too (a step needs its wall AND its floor). |
 | `JM-W424` | No faces picked - sawing along every face with waste in front of it | Fine for a plain step. To saw only some of them, Ctrl+click those faces in 3D and click Use faces selected. |
 | `JM-W425` | A hole is very close to the edge of the part | Less than 1.5 mm of metal between the hole and the edge: spot-drill, feed gently and leave that edge alone after. Under 0.5 mm it will likely break out - move the hole or drill before cutting that edge. |
+| `JM-W426` | A lot to file off by hand (Finish: File only) | Filing more than about 3 mm flat by hand is slow. Set the Saw cut's Finish to Saw then file flush: the block saws most of it and you file only the last spacer's worth. |
+| `JM-W427` | Too thin to saw - filed instead (Finish: Saw only) | Under 1 mm to take off, a hacksaw can't bite: that face gets a file-only block (its top is the finished face) whatever the Finish says. |
+| `JM-W428` | Can't be filed from a block - sawn instead (Finish: File only) | A file can't sweep across that face from any side (the part is in the way), so it's sawn in a block and filed flush on its spacer. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -631,13 +661,15 @@ Units come from the file, and there's a Scale box for drawings that come out the
 ## Tests
 
 * `PYTHONPATH=tests/occ_shim:. python3 -m pytest tests` - unit tests (drill sets, speeds, catalog, tool
-  library, log, SVG reader, operation metadata) and the operation / jig / stock panels with real Qt offscreen.
+  library, log, SVG reader, operation metadata), the operation / jig / stock panels and the Auto-program walk-through
+  with real Qt offscreen, and `test_threads.py`: real helical threads (M3 to M8, coarse and fine, UNC / UNF, from
+  any side, blind or through, a stud) measured from their sections and matched to the right tap.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/break_body.py` - a user's real job (a 30 x 15 x 10 body: a
-  hole, a step) and 29 variations of it, each run through the whole chain and then through a **shop
+  hole, a step) and 32 variations of it (Finish: saw only, file only, too thin to saw...), each run through the whole chain and then through a **shop
   simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
   what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
   hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 38 complete workflows, and `tests/break_ops.py` (69 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (74 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

@@ -227,7 +227,8 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
             continue                                   # a screw head's counterbore, or the end of a slot / window
         if h.key in modelled:
             t, feat = modelled[h.key]
-            groups.setdefault(("tap", t["name"], side, True), [t, [], True, feat])[1].append(h)
+            # its own group: a hole that's only the same size beside it is still only offered
+            groups.setdefault(("tap", t["name"], side, True, "modelled"), [t, [], True, feat])[1].append(h)
             continue
         if h.flat_bottom and TL.match_diameter(lib, "End mill", h.diameter, tol=0.05) is not None:
             continue                                   # a flat-bottom hole an end mill makes
@@ -245,14 +246,17 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
         else:
             t, sure, kind = ream, False, "ream"
         if t is not None:
-            g = groups.setdefault((kind, t["name"], side, sure), [t, [], sure, None])
+            g = groups.setdefault((kind, t["name"], side, sure, ""), [t, [], sure, None])
             g[1].append(h)
     out = []
-    for (kind, name, side, _s), (t, hs, sure, feat) in sorted(groups.items(),
+    for (kind, name, side, _s, _m), (t, hs, sure, feat) in sorted(groups.items(),
                                                              key=lambda kv: kv[0][:3] + (not kv[0][3],)):
         dia = ", ".join(sorted({"Ø%.2f" % h.diameter for h in hs}))
         chamf = " (their countersinks are the thread's entry chamfer)" if any(h.csinks for h in hs) else ""
-        if kind == "tap" and feat:
+        if kind == "tap" and feat and str(feat).startswith("modelled thread"):
+            text = ("Thread %d hole(s) (%s) %s from %s - a %s: drill %.2f mm and tap in one setup%s"
+                    % (len(hs), dia, t["thread"], side, feat, t["tap_drill"], chamf))
+        elif kind == "tap" and feat:
             text = ("Thread %d hole(s) (%s) %s from %s - modelled threaded (%s): drill %.2f mm and tap in one "
                     "setup%s" % (len(hs), dia, t["thread"], side, feat, t["tap_drill"], chamf))
         elif kind == "tap" and sure:
@@ -467,13 +471,223 @@ def _round_extra(job, rd):
         return 99.0
 
 
+# ====================================================================== the walk-through
+
+# answers for a side / step: how its face is finished (the Saw cut's Finish)
+FINISH_OF = {"saw_file": JSAW.SAW_FILE, "saw": JSAW.SAW_ONLY, "file": JSAW.FILE_ONLY}
+
+
+def _q(key, title, text, options, default, faces=(), extra=None):
+    """One question of the walk-through. options = [(value, label, help)]."""
+    vals = [o[0] for o in options]
+    return dict(key=key, title=title, text=text, options=options,
+                default=default if default in vals else vals[0], faces=list(faces), extra=extra or {})
+
+
+def _finish_options(extra, what):
+    """The choices for taking `extra` mm off a face (a side of the stock, a step)."""
+    ops = []
+    if extra >= JSAW.SAW_THINNEST:
+        ops.append(("saw_file", "Saw it, then file it flush",
+                    "Sawn in a printed block, then filed down to the line on the block's spacer - exact."))
+        ops.append(("saw", "Saw it only",
+                    "Sawn in a printed block right on the line and left as the saw leaves it - quick, a little rough."))
+    ops.append(("file", "File it down",
+                "No saw: filed flush with a printed block's top. Fine for a little; slow for a lot%s."
+                % (" (%.1f mm here)" % extra if extra > JSAW.FILE_LOTS else "")))
+    ops.append(("skip", "Skip it", "Leave %s as it is - nothing is added for it." % what))
+    return ops
+
+
+def _hole_groups(job, pl, lib, units):
+    """Holes asked about together: same side, same size, same modelled thread. [(side, [holes], (tap, how) or
+    None)], in the order they'd be drilled."""
+    allh = [h for hs in pl["holes"].values() for h in hs]
+    milled = {k for x in mill_holes(allh, lib) for k in x[3]}
+    try:
+        modelled, _n = THR.modelled_threads(job, allh, lib)
+    except Exception:
+        modelled = {}
+    groups = {}
+    for h in allh:
+        if h.key in milled:
+            continue
+        side = hole_side(h) or "+Z (Top)"
+        m = modelled.get(h.key)
+        k = (side, round(h.diameter, 2), m[0]["name"] if m else "", bool(h.cbore_info))
+        groups.setdefault(k, [side, [], m])[1].append(h)
+    return [groups[k] for k in sorted(groups)]
+
+
+def questions(job):
+    """Auto-program as a walk-through: one question per thing it would do, in shop order - each side of the stock
+    (saw then file / saw / file / skip), each step or pocket, each group of holes (plain / threaded - which tap /
+    reamed / skip) and the rest (cut to length, flats, outline, milled holes). Each is
+    dict(key, title, text, options [(value, label, help)], default, faces [model face names to show], extra).
+    Answer with add_suggested(job, answers={key: value}); a question left out takes its default."""
+    pl, stock, rework = job_plan(job)
+    units = _units(job)
+    f = _f(units)
+    lib = TL.load()
+    qs = []
+    rd = pl["round"]
+    le = None if rd or rework else length_ends(job)
+    if le is not None:
+        ax, lo, hi = le
+        ends = [("%s off the %s" % (f(x), nm)) for x, nm in ((lo, "-" + "XYZ"[ax] + " end"),
+                                                            (hi, "+" + "XYZ"[ax] + " end")) if x >= 0.05]
+        qs.append(_q("cutoff", "Cut to length", "The bar is longer than the part: %s. The printed length block "
+                     "squares one end in its first socket and the other in its second - each sawn and filed flush "
+                     "with the block's top, so you never measure." % "; ".join(ends),
+                     [("yes", "Cut it to length in the length block", "Saw each end, file it flush with the top."),
+                      ("skip", "Skip it", "The bar is already cut to length (or you'll do it your own way).")],
+                     "yes"))
+    if rd and _round_extra(job, rd) > 2.5:
+        qs.append(_q("cutoff", "Cut to length", "The round bar is longer than the part.",
+                     [("yes", "Cut it to length in the length block", ""), ("skip", "Skip it", "")], "yes"))
+    if not rd:
+        for side, extra, face in _size_plan(job, rework):
+            word = side.split(" ")[1].strip("()").lower()
+            qs.append(_q("size:" + side, "The %s side: %s to come off" % (word, f(extra)),
+                         "The stock is %s bigger than the part on its %s (%s). How do you want it taken off?"
+                         % (f(extra), word, side),
+                         _finish_options(extra, "the %s side" % word),
+                         "saw_file" if extra >= JSAW.FILE_UNDER else "file", faces=[face],
+                         extra=dict(side=side, amount=extra)))
+        by_dir = {}
+        for ft in pl["features"]:
+            by_dir.setdefault((ft["kind"], ft["D"]), []).append(ft)
+        for (kind, d), fs in sorted(by_dir.items()):
+            side = SIDE.get(d, "+Z (Top)")
+            names = [ft["floor"] for ft in fs]
+            if kind == "step":
+                depth = max(ft.get("depth", 0.0) for ft in fs)
+                qs.append(_q("feature:step:" + side, "%d step(s) from the %s" % (len(fs), side),
+                             "A step (a wall and a floor) to cut out from the %s, up to %s deep. Where the saw "
+                             "can't reach it's chain drilled." % (side, f(depth)),
+                             _finish_options(depth, "the step(s)") if depth >= JSAW.SAW_THINNEST else [
+                                 ("file", "File it down", "Filed flush with a printed block's top."),
+                                 ("skip", "Skip it", "")],
+                             "saw_file" if depth >= JSAW.FILE_UNDER else "file", faces=names))
+            else:
+                qs.append(_q("feature:pocket:" + side, "%d pocket(s) from the %s" % (len(fs), side),
+                             "A pocket (closed all round) can't be sawn.",
+                             [("dremel", "Dremel it out", "A Dremel with a carbide cutter in a printed guide "
+                               "(chain drilled first where it's deeper than the bit reaches)."),
+                              ("chain", "Chain drill it, then file", "A row of drilled holes, the webs broken "
+                               "out and filed to the line."),
+                              ("skip", "Skip it", "")], "dremel", faces=names))
+    for side, hs, m in _hole_groups(job, pl, lib, units):
+        d = hs[0].diameter
+        keys = [h.key for h in hs]
+        th = next((h.thread for h in hs if getattr(h, "thread", None)), None)
+        cands = []
+        if th and th.get("pitch"):
+            cands = [t for t, _ep, _ed, ok in THR.match_measured(lib, th, 6)]
+        for t, _how in TL.thread_candidates(lib, d):
+            if t not in cands:
+                cands.append(t)
+        if hs[0].cbore_info or hs[0].open_side:
+            cands = []
+        opts = [("drill", "A plain drilled hole", "Drilled %s through a printed drill guide." % f(d))]
+        tap0 = m[0] if m else (cands[0] if cands else None)
+        if cands or m:
+            opts.append(("tap", "A threaded hole - drill and tap it",
+                         "Drilled at the tap drill size and tapped in the same setup, through printed sleeves. "
+                         "Pick the thread below."))
+        ream = None if (th or m) else TL.match_diameter(lib, "Reamer", d, tol=0.1)
+        if ream is not None and not hs[0].cbore_info:
+            opts.append(("ream", "A reamed hole (an accurate fit)",
+                         "Drilled undersize, then reamed with the %s - for dowel pins or a shaft."
+                         % ream["name"].replace("Reamer ", "")))
+        opts.append(("skip", "Skip them", "Leave these holes out of the program."))
+        bits = []
+        if any(h.csinks for h in hs):
+            bits.append("countersunk")
+        if any(h.cbore_info for h in hs):
+            bits.append("counterbored")
+        kind = "through" if all(h.through for h in hs) else ("blind" if not any(h.through for h in hs) else
+                                                             "through / blind")
+        text = "%d %s hole(s), %s%s, drilled from the %s." % (len(hs), kind, f(d),
+                                                             (" (%s)" % ", ".join(bits)) if bits else "", side)
+        if th:
+            text += " They have a %s." % THR.describe_measured(th, units)
+            if m:
+                text += " That's %s." % m[0]["thread"]
+            else:
+                text += " No tap in the library matches it exactly - pick the closest below."
+        elif m:
+            text += " The model says they're threaded: %s (%s)." % (m[0]["thread"], m[1])
+        elif cands:
+            text += (" That's the tap drill size for %s - but a plain hole can't say if it's threaded." %
+                     " / ".join(t["thread"] for t in cands[:2]))
+        title = ("Threaded hole(s) %s from the %s" % (m[0]["thread"], side) if m else
+                 "Hole(s) %s from the %s" % (f(d), side))
+        qs.append(_q("hole:%s:%.2f:%s" % (side, d, keys[0]), title, text, opts,
+                     "tap" if m else "drill", faces=[fc for h in hs for fc in h.faces[:1]],
+                     extra=dict(holes=keys, taps=[t["name"] for t in cands] or ([m[0]["name"]] if m else []),
+                                tap=(tap0["name"] if tap0 else ""), thread=th,
+                                reamer=ream["name"] if ream is not None else "")))
+    allh = [h for hs in pl["holes"].values() for h in hs]
+    for key, t, side, keys, text, sure in mill_holes(allh, lib):
+        qs.append(_q(key, "Flat-bottom hole(s) from the %s" % side, text,
+                     [("yes", "Mill them with the %s" % t["name"], ""), ("skip", "Skip them", "")],
+                     "yes", extra=dict(holes=keys)))
+    if rd and pl["flats"]:
+        qs.append(_q("flats", "%d flat(s) on the round bar" % len(pl["flats"]),
+                     "Flats are sawn at their walls and filed in a printed cradle.",
+                     [("yes", "Saw and file them", ""), ("skip", "Skip them", "")], "yes",
+                     faces=[fl["face"] for fl in pl["flats"]]))
+    ol = pl.get("outline")
+    if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
+        qs.append(_q("outline", "The plate's outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""),
+                     "Cut round a printed template, then filed to its edge.",
+                     [("yes", "Cut it", ""), ("skip", "Skip it", "")], "yes"))
+    return qs
+
+
+def answer_value(q, answers):
+    """The answer to one question: what was chosen, or its default."""
+    a = (answers or {}).get(q["key"])
+    vals = [o[0] for o in q["options"]]
+    if a is None:
+        return q["default"]
+    base = str(a).split(":", 1)[0]
+    return a if base in vals else q["default"]
+
+
+def summary(job, answers):
+    """[(question title, the choice in words)] - the walk-through's last page."""
+    out = []
+    for q in questions(job):
+        a = answer_value(q, answers)
+        base, _, tool = str(a).partition(":")
+        label = next((o[1] for o in q["options"] if o[0] == base), a)
+        if base == "tap":
+            label += " - " + (tool or q["extra"].get("tap") or "?").replace("Tap ", "")
+        out.append((q["title"], label))
+    return out
+
+
 # ====================================================================== adding them
 
-def add_suggested(job, only=None):
+def add_suggested(job, only=None, answers=None):
     """Add the ticked groups' operations (None = every group ticked by default). Earlier suggested operations of
     those groups are replaced; your own are kept, and a kind of operation you already added isn't added again.
+    answers = the walk-through's {question key: value} (see questions()) - given, it decides instead of `only`:
+    each side / step's finish, each hole group's drill / tap (which) / ream / skip, and what's skipped.
     No jigs are generated. Returns the operations made."""
     pl, stock, rework = job_plan(job)
+    qs, ans = None, {}
+    if answers is not None:
+        qs = questions(job)
+        ans = {q["key"]: answer_value(q, answers) for q in qs}
+        on = lambda pre: any(k.startswith(pre) and v != "skip" for k, v in ans.items())
+        only = [k for k, pre in (("cutoff", "cutoff"), ("size", "size:"), ("shaping", "feature:"),
+                                 ("holes", "hole:"), ("flats", "flats"), ("outline", "outline")) if on(pre)]
+        only += [k for k, v in ans.items() if k.startswith("mill:") and v != "skip"]
+        if any(k.startswith("hole:") for k in ans):
+            only += ["tap:", "ream:"]           # their earlier auto operations make way for the answers'
     if only is None:
         only = [k for k, _, on in groups(job) if on]
     only = list(only)
@@ -503,15 +717,23 @@ def add_suggested(job, only=None):
     if not rd and (want("size") or want("size-file")):
         # square the bar to the part's size first: every jig then fits the finished outline
         for side, extra, face in _size_plan(job, rework):
+            a = ans.get("size:" + side)
+            if a == "skip":
+                continue
+            fin = FINISH_OF.get(a, JSAW.SAW_FILE)
             # a saw block either way: with little to take off it's a file-only block (its top IS the line)
             made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=[face], auto=True))
-            made[-1].Label = made[-1].Label.replace("Saw cut", "Saw to size" if extra >= JSAW.FILE_UNDER
-                                                    else "File to size")
+            try:
+                made[-1].Finish = fin
+            except Exception:
+                pass
+            filed = fin == JSAW.FILE_ONLY or extra < (JSAW.SAW_THINNEST if fin == JSAW.SAW_ONLY else JSAW.FILE_UNDER)
+            made[-1].Label = made[-1].Label.replace("Saw cut", "File to size" if filed else "Saw to size")
         for o in made:
             o.AutoCreated = False                # kept by Auto-program below; marked again at the end
     if not rd and pl["features"] and want("shaping"):
         # steps / pockets: shop_order puts them after the holes, so their templates can pin into the holes
-        made += _add_features(job, pl["features"], mine, saw, lib)
+        made += _add_features(job, pl["features"], mine, saw, lib, ans if answers is not None else None)
         for o in made:
             o.AutoCreated = False
     if pl["holes"] and OPS.Drill not in mine and want("holes"):
@@ -556,13 +778,34 @@ def add_suggested(job, only=None):
                                     holes=keys, auto=True)
                     o.Label = o.Label.replace("Mill (bushing)", "Counterbore (end mill)")
                     made.append(o)
+    if answers is not None:
+        # the walk-through said, for each group of holes: plain, threaded (with this tap), reamed or skipped
+        drop = []
+        for q in qs:
+            if not q["key"].startswith("hole:"):
+                continue
+            base, _, tname = ans[q["key"]].partition(":")
+            keys = q["extra"]["holes"]
+            if base == "skip":
+                drop += keys
+                continue
+            if base not in ("tap", "ream"):
+                continue
+            t = TL.find(lib, tname or (q["extra"]["tap"] if base == "tap" else q["extra"]["reamer"]))
+            if t is None:
+                continue
+            side = hole_side(_hole(allh, keys[0])) or "+Z (Top)"
+            made.append(program.add(job, OPS.Tap if base == "tap" else OPS.Ream, side, tool=t, holes=keys,
+                                    auto=True))
+            drop += keys                         # the tap / ream operation drills its own pilot
+        _drop_from_drills(job, drop, made)
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
     try:
         modelled, _n = THR.modelled_threads(job, allh, lib)
     except Exception:
         modelled = {}
     for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job), modelled)
-                                                  if want(x[0])]:
+                                                  if want(x[0]) and answers is None]:
         made.append(program.add(job, OPS.Tap if kind == "tap" else OPS.Ream, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
             left = [k for k in d.Holes if k not in keys]
@@ -614,6 +857,32 @@ def add_suggested(job, only=None):
     program.renumber(job)
     program.refresh_chain(job)
     return made
+
+
+def _drop_from_drills(job, keys, made):
+    """Take these holes out of the drill operations (a tap / ream drills them itself, or they're skipped); a
+    suggested drill operation left with nothing goes."""
+    keys = set(keys)
+    if not keys:
+        return
+    for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill)]:
+        try:
+            if d.HoleSelection == "Manual":
+                have = list(d.Holes)
+            else:
+                have = [x[0].key for x in d.Proxy.select(d.Proxy.view(d))]
+        except Exception:
+            continue
+        left = [k for k in have if k not in keys]
+        if left == have:
+            continue
+        if left:
+            d.HoleSelection = "Manual"
+            d.Holes = left
+        elif d.AutoCreated:
+            if d in made:
+                made.remove(d)
+            program.remove(job, d)
 
 
 def shop_order(job, plate=False):
@@ -688,8 +957,10 @@ def _countersink(lib, holes):
     return min(c, key=lambda t: (abs(t["angle"] - ang), t["diameter"])) if c else None
 
 
-def _add_features(job, feats, mine, saw, lib):
-    """Saw cuts for steps the saw can reach, chain drill for the rest, Dremel pockets for pockets."""
+def _add_features(job, feats, mine, saw, lib, choice=None):
+    """Saw cuts for steps the saw can reach, chain drill for the rest, Dremel pockets for pockets. choice = the
+    walk-through's answers ("feature:step:<side>": saw_file / saw / file / skip, "feature:pocket:<side>":
+    dremel / chain / skip)."""
     made = []
     bit = _dremel_bit(job, lib)
     stock, shape = job.Stock.Shape, part_shape(job.Model)
@@ -698,6 +969,13 @@ def _add_features(job, feats, mine, saw, lib):
         by_dir.setdefault((ft["kind"], ft["D"]), []).append(ft)
     for (kind, d), fs in sorted(by_dir.items()):
         side = SIDE.get(d, "+Z (Top)")
+        a = (choice or {}).get("feature:%s:%s" % (kind, side))
+        if a == "skip":
+            continue
+        if kind == "pocket" and a == "chain":
+            if OPS.ChainDrill not in mine:
+                made.append(program.add(job, OPS.ChainDrill, side, faces=[ft["floor"] for ft in fs], auto=True))
+            continue
         if kind == "step":
             names = []
             for ft in fs:
@@ -712,6 +990,11 @@ def _add_features(job, feats, mine, saw, lib):
             if ok and OPS.SawCut not in mine:
                 made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=[n for n in names if n in ok],
                                         auto=True))
+                if a in FINISH_OF:
+                    try:
+                        made[-1].Finish = FINISH_OF[a]
+                    except Exception:
+                        pass
             if blocked and OPS.ChainDrill not in mine:
                 made.append(program.add(job, OPS.ChainDrill, side, faces=blocked, auto=True))
         else:

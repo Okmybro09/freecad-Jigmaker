@@ -494,6 +494,70 @@ def blank_tiny(doc):
     return j, {}
 
 
+# ------------------------------------------------------------------------------- 1.9: Finish, measured threads
+def _finish_all(j, fin):
+    for o in jm.operations(j):
+        if isinstance(o.Proxy, OPS.SawCut):
+            o.Finish = fin
+    j.Document.recompute()
+
+
+@case
+def saw_finish_saw_only_step_and_slot_walls(doc):
+    """Saw only on a slot's two walls and floor (closed at neither end): sawn on the line, no spacers anywhere."""
+    s = Part.makeBox(60, 30, 15).cut(Part.makeBox(12, 32, 6, V(24, -1, 9)))
+    j = job_for(doc, "SawOnlySlot", s)
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    o.Faces = [face(s, facing("x", 1, 24)), face(s, facing("x", -1, 36)), face(s, W.up(9))]
+    _finish_all(j, "Saw only")
+    return j, {}
+
+
+@case
+def saw_finish_file_only_thick_step(doc):
+    """File only on an 8 mm step: one file block (the floor), its posts make the wall - and it warns it's a lot."""
+    s = Part.makeBox(50, 20, 20).cut(Part.makeBox(30, 22, 8, V(20, -1, 12)))
+    j = job_for(doc, "FileOnlyThick", s)
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    o.Faces = [face(s, facing("x", 1, 20)), face(s, W.up(12))]
+    _finish_all(j, "File only")
+    return j, {"expect": "a lot of filing"}
+
+
+@case
+def saw_finish_file_only_closed_pocket_wall(doc):
+    """File only on a wall a file can't sweep across from a block (a closed-in shoulder): it says it's sawn."""
+    s = Part.makeBox(60, 30, 15).cut(Part.makeBox(12, 32, 6, V(24, -1, 9)))
+    j = job_for(doc, "FileOnlySlot", s)
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    o.Faces = [face(s, facing("x", 1, 24)), face(s, facing("x", -1, 36)), face(s, W.up(9))]
+    _finish_all(j, "File only")
+    return j, {}
+
+
+@case
+def tap_a_modelled_thread(doc):
+    """An imported part's modelled M6x1 thread, tapped by hand (Tap M6x1, Auto holes): the tap finds it, drills
+    the tap drill, cuts the grooves - nothing left inside the part."""
+    import threadmodel as TM
+    s = TM.threaded_hole(Part.makeBox(40, 20, 10), V(12, 10, 10), V(0, 0, -1), 10.0, 6.0, 1.0)
+    j = job_for(doc, "TapModelled", s)
+    jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    return j, {}
+
+
+@case
+def auto_program_answers_every_skip(doc):
+    """The walk-through with every answer Skip: nothing is added, nothing breaks."""
+    from jigmaker.plan import advisor as AD
+    s = Part.makeBox(30, 11, 7).cut(cyl(10, 5.5, 2.5))
+    j = job_for(doc, "AllSkipped", s)
+    ans = {q["key"]: "skip" for q in AD.questions(j)}
+    AD.add_suggested(j, answers=ans)
+    assert not jm.operations(j), [o.Label for o in jm.operations(j)]
+    return j, {"no_jigs_ok": True}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

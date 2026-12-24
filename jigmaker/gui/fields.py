@@ -8,7 +8,7 @@ import re
 LABELS = {
     # operations
     "Direction": "Work from", "ChainDiameter": "Chain drill", "ChainWeb": "Web between holes",
-    "FinishAllowance": "Leave outside the line", "ClearPockets": "Rough out blind pockets too",
+    "FinishAllowance": "Leave outside the line", "Finish": "Finish each face", "ClearPockets": "Rough out blind pockets too",
     "RailDiameter": "Guide rail / pin", "DrillFirst": "Drill the holes first", "Counterbores": "Mill counterbores too",
     "CsinkDiameter": "Diameter at the surface", "CsinkAngle": "Countersink angle",
     "CboreDiameter": "Counterbore diameter", "CboreDepth": "Counterbore depth",

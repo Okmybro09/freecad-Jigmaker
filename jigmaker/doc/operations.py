@@ -12,6 +12,7 @@ import Part
 from ..geom import base as G
 from ..geom import holes as H
 from ..geom import faces as FACES
+from ..geom import threadsec as TSEC
 from ..geom.faces import describe_face, side_name
 from ..jigs import JigResult
 from ..jigs import blank as JB, chain as JC, cutoff as JCO, filing as JF, outline as JO, pocket as JP
@@ -593,6 +594,30 @@ class Tap(Operation):
 
     def auto_match(self, v, h, tool):
         return tool is not None and TL.match_tap([tool], h.diameter) is not None
+
+    def removed(self, v):
+        """The tap drill, plus - for a modelled thread (an imported STEP's helical faces) - the thread's grooves: the
+        tap cuts what isn't part out to the major diameter."""
+        sh = Operation.removed(self, v)
+        try:
+            zones = [TSEC.zone(h) for h, _e, _d, _dp, _t, _x in self.select(v) if getattr(h, "thread", None)]
+        except Exception:
+            zones = []
+        if not zones or v.model is None:
+            return sh
+        try:
+            z = zones[0].fuse(zones[1:]) if len(zones) > 1 else zones[0]
+            groove = z.cut(v.model)
+            if groove.isNull() or groove.Volume < 1e-6:
+                return sh
+            if sh.isNull():
+                return groove
+            # in the thread the metal ends up as modelled (the tap drill only skims the crests of a thread drawn
+            # at its basic size, within the thread's class); past it, the drill as drilled
+            rest = sh.cut(z)
+            return groove if rest.isNull() or rest.Volume < 1e-6 else rest.fuse(groove)
+        except Exception:
+            return sh
 
     def make_steps(self, v, family):
         t = v.tool
@@ -1256,6 +1281,10 @@ def outer_slab(v):
         return None
 
 
+def _finish(v):
+    return str(getattr(v.obj, "Finish", "") or JSAW.SAW_FILE)
+
+
 class SawCut(TemplateOp):
     KIND = "Saw cut"
     FAMILIES = ("saw",)
@@ -1266,7 +1295,12 @@ class SawCut(TemplateOp):
             "you saw flush along the block's top. Pick the faces of the part to cut along "
             "(for a step: its wall AND its floor) - each cut comes from the side with the shortest cut. With no "
             "faces chosen it makes a fence for every flat face that runs straight down from Direction.")
-    FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Leave this much outside the line to file", 0.5)]
+    FIELDS = [("App::PropertyLength", "FinishAllowance", "Cut", "Leave this much outside the line to file", 0.5),
+              ("App::PropertyEnumeration", "Finish", "Cut",
+               "How each face is finished. Saw then file flush: sawn, then filed down to the line on the block's "
+               "spacer (exact). Saw only: the cut lands on the line and stays as sawn (rough). File only: no saw - "
+               "filed flush with the block's top (slow when there's much to take off). Under %.0f mm to take off "
+               "is filed either way." % JSAW.FILE_UNDER, JSAW.FINISHES)]
     FACES_HELP = ("Cutting along: %s.\nFor a step, pick both its wall and its floor.",
                   "None chosen: every straight cut from the Direction side. Click the faces to cut along on the part.")
 
@@ -1285,7 +1319,7 @@ class SawCut(TemplateOp):
         fs = self.faces(v) if v.ready else []
         if not fs:
             return [], []
-        return JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
+        return JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=_finish(v))
 
     def removed(self, v):
         fs = self.faces(v)
@@ -1295,7 +1329,7 @@ class SawCut(TemplateOp):
         if slab is not None:
             return slab
         try:
-            return JSAW.saw_removal(v.stock, v.model, fs, prefer=G.unit(v.direction))
+            return JSAW.saw_removal(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=_finish(v))
         except Exception:
             return Part.Shape()
 
@@ -1305,7 +1339,8 @@ class SawCut(TemplateOp):
         fs = self.faces(v)
         res = None
         try:
-            res = JSAW.saw_blocks(stock, v.model, v.direction, p, v.num("FinishAllowance"), fs)
+            res = JSAW.saw_blocks(stock, v.model, v.direction, p, v.num("FinishAllowance"), fs,
+                                  finish=_finish(v))
         except Exception:
             res = None
         if res is not None:
@@ -1317,17 +1352,18 @@ class SawCut(TemplateOp):
         fs = self.faces(v)
         if fs:
             try:
-                plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
+                plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=_finish(v))
             except Exception:
                 return []
-            return ["SAW in block %d from the %s, flush along its top%s - %s (%s)"
+            only = " - left as sawn (Saw only: no filing)" if _finish(v) == JSAW.SAW_ONLY else ""
+            return ["SAW in block %d from the %s, flush along its top%s%s - %s (%s)"
                     % (i + 1, side_name(D), (", %.1f mm deep to the posts" % depth)
-                       if JSAW.cut_stop(v.stock, D, depth) is not None else ", right through",
+                       if JSAW.cut_stop(v.stock, D, depth) is not None else ", right through", only,
                        describe_face(v.model, nm), nm)
                     for i, (nm, f, n, D, depth) in enumerate(plan)] + [
                 "FILE in block %d flush with its top - %s (%s)" % (len(plan) + i + 1, describe_face(v.model, nm), nm)
                 for i, (nm, f, n, D, depth) in enumerate(JSAW.file_plan(v.stock, v.model, fs, prefer=G.unit(
-                    v.direction)))] or ["(none of the chosen faces can be sawn)"]
+                    v.direction), finish=_finish(v)))] or ["(none of the chosen faces can be sawn)"]
         return ["(nothing to saw - no face of the part has metal to come off in front of it)"]
 
     def warnings(self, v):
@@ -1335,14 +1371,16 @@ class SawCut(TemplateOp):
         if not fs:
             return []
         try:
-            out = list(JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))[1])
+            out = list(JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=_finish(v))[1])
         except Exception as ex:
             return ["Could not plan the saw cuts: %s" % ex]
         if not v.faces:
             out.append("No faces picked, so it saws along every face with metal to come off in front of it: %s. "
                        "Pick faces (Ctrl+click in 3D, Use faces selected) to choose." % ", ".join(
                            "%s (%s)" % (nm, describe_face(v.model, nm)) for nm in fs))
-        if not any("too thin to saw" in w for w in out):
+        # sawing the bar to size takes the whole slab past the face: nothing there stays held on (what's past the
+        # next side is that side's to cut - or skipped)
+        if not any("too thin to saw" in w for w in out) and outer_slab(v) is None:
             left, missing = JSAW.unfreed(v.stock, v.model, fs, prefer=G.unit(v.direction))
             if left:
                 vol = sum(w.Volume for w in left)

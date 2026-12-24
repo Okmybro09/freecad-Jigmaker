@@ -13,6 +13,17 @@ from .post import COUPON_STEP, guide_length
 from ..doc import props as P
 
 
+def _saw_expect(jig):
+    """What a saw block's face comes out as, by its operations' Finish."""
+    fins = {str(getattr(o, "Finish", "") or "Saw then file flush") for o in (getattr(jig, "Operations", None) or [])
+            if isinstance(getattr(o, "Proxy", None), OPS.SawCut)}
+    if fins == {"Saw only"}:
+        return "the face as sawn, within about 0.3 mm (Saw only - not filed)"
+    if fins == {"File only"}:
+        return "the face within about 0.1 mm: filed flush with the block's top"
+    return "the face within about 0.1 mm: sawn 0.6 mm proud, then filed flush with the top on the spacer"
+
+
 def program_overview(job):
     """[(operation label, tool, [jig labels])] in program order."""
     jigs = tree.jigs(job)
@@ -211,7 +222,7 @@ def _locates(s, has_length):
                 "cut, never anything the cut removes",
                 "the block in the vise by its sides, jaws below the top face",
                 "the part down to the bottom and toward the notched corner",
-                "the face within about 0.1 mm: sawn 0.6 mm proud, then filed flush with the top on the spacer")
+                _saw_expect(s))
     if fam == "saw":
         return ("finished faces on the side of the cut that stays (each fence stops at its cut line)",
                 "the part in the vise, the fence clamped on with a small clamp at each end",

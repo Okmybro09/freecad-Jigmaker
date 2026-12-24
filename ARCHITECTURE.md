@@ -149,3 +149,21 @@ Placement) at the tap drill / minor / major size -> `modelled_threads()` {hole k
 `advisor.tap_ream(modelled=)` taps those for sure; countersunk holes pass when `thread_chamfer()` (every csink
 <= 1.35 x major + 0.5). `csink_sides()` -> one Countersink op per side. Auto drill ops left empty by a tap
 ("nothing left to drill here") are removed. Workflow `threads_detected`.
+
+1.9 (walk-through, measured threads): `advisor.questions(job)` -> [dict(key, title, text, options [(value, label,
+help)], default, faces, extra)] in shop order: "cutoff", "size:<side>" / "feature:step|pocket:<side>" (saw_file /
+saw / file / skip), "hole:<side>:<d>:<key>" (drill / tap:<tool> / ream / skip; extra.thread, extra.taps), "mill:...",
+"flats", "outline". `add_suggested(job, answers=)` derives the groups from the answers, sets SawCut.Finish
+(`FINISH_OF`), adds Tap / Ream ops per hole answer and `_drop_from_drills` (skips + tapped). `summary()` for the last
+page. GUI `gui/autowizard.py` (task panel; `section_pixmap` draws the measured section). `jigs/saw.py`: `finish=`
+on saw_plan / file_plan / saw_removal / saw_blocks (cache key includes it): Saw only -> spacer 0, top = plane +
+SAW_SET; File only -> every open face filed, faces sharing a step's waste dropped but the thinnest; outer (to-size)
+faces prefer a through cut. `geom/threadsec.py`: non-round faces clustered by bbox, axis by circle fit (X / Y / Z),
+the section cut through the faces' mesh (OCC's plane section of helical faces takes seconds), pitch from mid-radius
+crossings, major / minor as medians of per-pitch peaks; `holes._add_threads` puts `h.thread` on the coaxial bore or
+makes a hole at the minor diameter. `threads.match_measured` / `measured_threads` -> modelled taps. `Tap.removed`
+adds the thread grooves (major cylinder minus the model). `holes.shape_key` hashes face corners (no areas).
+Tests: `tests/threadmodel.py` builds real helical threads (two turns per boolean, Frenet sweep - OCC trips on long
+or fine-pitch sweeps); workflows `step_modelled_threads`, `walkthrough_answers`; break_body Finish cases; panel tests
+`auto_program_*`.
+

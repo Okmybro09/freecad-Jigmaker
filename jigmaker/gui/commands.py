@@ -228,21 +228,20 @@ class AddSuggested(Cmd):
 
 
 class AutoProgram(Cmd):
-    ICON, MENU, NEEDS_JOB = "Plan.svg", "Auto-program (cut to size, drill, tap)", True
-    TIP = ("Program the whole part in one click: saw the stock to size, cut steps / pockets, drill every hole, "
-           "tap the threaded ones (drilled and tapped in one setup) and cut off - what Add suggested ticks by "
-           "default. Replaces earlier auto-made operations; yours stay. It doesn't make jigs.")
+    ICON, MENU, NEEDS_JOB = "Plan.svg", "Auto-program (walk through each cut and hole)", True
+    TIP = ("Program the part one question at a time, in the task panel: for each side of the stock and each step - "
+           "saw it then file it flush, saw it only, file it down or skip it; for each group of holes - a plain "
+           "hole, a threaded one (which tap: a modelled thread in a STEP is measured from a 2D section and matched) "
+           "or reamed. The faces it asks about light up on the part. Replaces earlier auto-made operations; yours "
+           "stay. It doesn't make jigs.")
 
     def run(self, job):
-        keys = [k for k, _, ticked in advisor.groups(job) if ticked]
-        if not keys:
+        from . import autowizard
+        if not advisor.questions(job):
             msg("Nothing to program for this part:\n\n" + "\n".join("- " + a for a in advisor.advise(job)))
             return
-        _in_transaction("Auto-program", lambda: advisor.add_suggested(job, only=keys))
-        msg("\n".join("%s: %s" % (o.Label, o.Summary) for o in program.operations(job)) +
-            "\n\nAdd suggested operations shows the optional extras (filing guides, reaming, unsure threads).",
-            "Program")
-        status("Next: check the operations, then Generate jigs.")
+        autowizard.open_panel(job)
+        status("Auto-program: answer each question in the task panel (the faces it's about light up on the part).")
 
 
 MENU_NAMES = {"Saw cut": "Cut (saw)", "Drill": "Drill", "Tap": "Tap (thread)", "Cut-off": "Cut to length",

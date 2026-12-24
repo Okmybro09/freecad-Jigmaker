@@ -5,6 +5,7 @@ import FreeCAD as App
 import Part
 
 from .base import LIN_TOL, vec, unit
+from . import threadsec as TS
 
 
 class Hole(object):
@@ -25,6 +26,8 @@ class Hole(object):
         self.csinks = []          # (max diameter, included angle, t0, t1)
         self.open_side = False    # a U-slot / keyhole end: the drill breaks out of a side face
         self.point_bottom = False  # a blind hole modelled with a drill-point cone at the bottom
+        self.thread = None        # a modelled thread measured from its 2D section (threadsec.measure), t in this
+        #                           hole's own coordinates
 
     @property
     def diameter(self):
@@ -97,23 +100,21 @@ _RAYS = ((1.0, 0.01234, 0.00731), (0.00917, 1.0, 0.01377), (0.01111, 0.00653, 1.
 
 
 def shape_key(shape):
-    """A key for caching per-shape results. Size, volume and face count aren't enough: moving a hole changes none
-    of them (that once left the drill program on the old position) - so every face's area and centre go in too."""
+    """A key for caching per-shape results. Size and face count aren't enough: moving a hole changes neither (that
+    once left the drill program on the old position) - so every face's corners go in too (cheap, unlike areas, which
+    cost milliseconds a face on an imported thread's helical faces)."""
     bb = shape.BoundBox
-    try:
-        vol = round(shape.Volume, 3)
-    except Exception:
-        vol = 0.0
     faces = []
     for f in shape.Faces:
         try:
-            c = f.CenterOfMass
-            faces.append((round(f.Area, 3), round(c.x, 3), round(c.y, 3), round(c.z, 3)))
+            vs = [v.Point for v in f.Vertexes]
+            faces.append((type(f.Surface).__name__, len(vs), round(sum(p.x for p in vs), 3),
+                          round(sum(p.y for p in vs), 3), round(sum(p.z for p in vs), 3)))
         except Exception:
             b = f.BoundBox
-            faces.append((round(b.XMin, 3), round(b.YMin, 3), round(b.ZMin, 3), round(b.XMax + b.YMax + b.ZMax, 3)))
+            faces.append(("?", 0, round(b.XMin + b.XMax, 3), round(b.YMin + b.YMax, 3), round(b.ZMin + b.ZMax, 3)))
     return (len(shape.Faces), round(bb.XMin, 4), round(bb.YMin, 4), round(bb.ZMin, 4),
-            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), vol, hash(tuple(sorted(faces))))
+            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), hash(tuple(sorted(faces))))
 
 
 def inside_test(shape, min_faces=150):
@@ -365,8 +366,45 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
         if h.open_lo or h.open_hi:
             holes.append(h)
 
+    _add_threads(shape, holes, min_d, max_d)
     holes.sort(key=lambda h: (round(h.point(h.t1).z, 2), round(h.point(h.t1).y, 2), round(h.point(h.t1).x, 2)))
     return holes
+
+
+def _add_threads(shape, holes, min_d, max_d):
+    """Modelled threads (an imported STEP's helical faces): measured from a 2D section and put on the hole they're
+    in - or, when there's no plain bore left to find (threaded the whole way), as a hole of their own at the minor
+    diameter. External threads (a stud) are a die's job: left alone."""
+    try:
+        threads = TS.find(shape)
+    except Exception:
+        threads = []
+    for th in threads:
+        if th["external"]:
+            continue
+        c, a = th["center"], th["axis"]
+        host = None
+        for h in holes:
+            if coaxial(h.center, h.axis, c, a) and th["minor"] / 2.0 - 0.4 <= h.radius <= th["major"] / 2.0 + 0.05:
+                host = h
+                break
+        if host is None:
+            h = Hole(th["faces"][0], list(th["faces"]), c, a, th["minor"] / 2.0, th["t0"], th["t1"])
+            if not (min_d - 1e-6 <= h.diameter <= max_d + 1e-6):
+                continue
+            h.open_lo = _is_open(shape, h, h.t0, -1)
+            h.open_hi = _is_open(shape, h, h.t1, +1)
+            if not (h.open_lo or h.open_hi):
+                continue
+            holes.append(h)
+            host = h
+        else:
+            host.faces = list(host.faces) + [f for f in th["faces"] if f not in host.faces]
+        sgn = 1.0 if host.axis.dot(a) > 0 else -1.0
+        off = (c - host.center).dot(host.axis)
+        ta, tb = sorted((off + sgn * th["t0"], off + sgn * th["t1"]))
+        host.thread = dict(th, t0=max(ta, host.t0), t1=min(tb, host.t1),
+                           profile=sorted((off + sgn * t, r) for t, r in th["profile"]))
 
 
 def _circle_void(shape, g):

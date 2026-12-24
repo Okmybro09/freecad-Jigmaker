@@ -1,4 +1,5 @@
-"""Threads the model SAYS are there: FreeCAD PartDesign Hole features with "Threaded" ticked.
+"""Threads the model SAYS are there: FreeCAD PartDesign Hole features with "Threaded" ticked, and modelled threads
+(an imported STEP's helical faces) measured from a 2D section through their axis (geom/threadsec.py).
 
 A plain hole only hints at a thread by its size (a 5.0 mm hole could be an M6 tap drill or a clearance hole), so
 auto-program only offers those, unticked. A Hole feature that's Threaded names its thread (ThreadType + ThreadSize),
@@ -115,6 +116,59 @@ def modelled_threads(job, holes, lib=None):
                 if not any(_inside(sh, p) for sh in shapes):
                     continue
             out.setdefault(h.key, (t, ft.Label))
+    try:
+        got, n2 = measured_threads(holes, lib, getattr(job, "SheetUnits", "mm"))
+    except Exception:
+        got, n2 = {}, []
+    for k, v in got.items():
+        out.setdefault(k, v)
+    return out, notes + n2
+
+
+PITCH_TOL = 0.06          # measured pitch within 6 %
+MAJOR_TOL = 0.04          # measured major within 4 % (0.25 mm at least)
+
+
+def match_measured(lib, th, n=8):
+    """Library taps ranked by how well they fit a thread measured from its section: [(tap, pitch error (fraction),
+    major error (mm), close enough)] - best first."""
+    out = []
+    for t in TL.of_kind(lib, "Tap"):
+        p, d = t.get("pitch") or 0.0, t["diameter"]
+        if p <= 0:
+            continue
+        ep = abs(p - th["pitch"]) / th["pitch"] if th.get("pitch") else 0.0
+        ed = abs(d - th["major"])
+        score = ed / max(th["major"], 1.0) + (2.0 * ep if th.get("pitch") else 0.0)
+        ok = (ep <= PITCH_TOL if th.get("pitch") else True) and ed <= max(0.25, MAJOR_TOL * th["major"])
+        out.append((score, t, ep, ed, ok and bool(th.get("pitch"))))
+    out.sort(key=lambda x: x[0])
+    return [x[1:] for x in out[:n]]
+
+
+def describe_measured(th, units="mm"):
+    f = (lambda x: "%.2f mm" % x) if units == "mm" else (lambda x: '%.4f"' % (x / IN))
+    if not th.get("pitch"):
+        return "modelled thread, major %s (too short to measure the pitch)" % f(th["major"])
+    tpi = IN / th["pitch"]
+    return "modelled thread, measured from a 2D section through it: pitch %.3f mm (%.1f TPI), major %s, minor %s" % (
+        th["pitch"], tpi, f(th["major"]), f(th["minor"]))
+
+
+def measured_threads(holes, lib, units="mm"):
+    """{hole key: (tap, text)} for holes with a modelled thread that matches a library tap; [notes] for those that
+    don't."""
+    out, notes = {}, []
+    for h in holes:
+        th = getattr(h, "thread", None)
+        if not th:
+            continue
+        best = match_measured(lib, th, 1)
+        if best and best[0][3]:
+            out[h.key] = (best[0][0], describe_measured(th, units))
+        else:
+            notes.append("%s: %s - no tap in the library matches; pick one in Auto-program's question for it."
+                         % (h.label(), describe_measured(th, units)))
     return out, notes
 
 

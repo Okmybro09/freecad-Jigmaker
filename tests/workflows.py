@@ -807,16 +807,90 @@ def blocks_ok(job_):
             op = j.Operations[0]
             v = op.Proxy.view(op)
             fs = op.Proxy.faces(v)
-            plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
-            plan = plan + JSAW.file_plan(v.stock, v.model, fs, prefer=G.unit(v.direction))
+            fin = str(getattr(op, "Finish", "") or JSAW.SAW_FILE)
+            plan, _ = JSAW.saw_plan(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=fin)
+            n_saw = len(plan)
+            plan = plan + JSAW.file_plan(v.stock, v.model, fs, prefer=G.unit(v.direction), finish=fin)
             k = [n for n in j.PieceNames if not n.endswith("spacer")].index(j.PieceNames[st.block])
             c = FACES.face_frame(plan[k][1])[0]
             plane = st.frame.multVec(c).z
             top = ST._top_z(blk)
+            if fin == JSAW.SAW_ONLY and k < n_saw:      # saw only: the teeth's set above the line, no spacer
+                out.append(("step %d: saw-only top the teeth's set (%.2f) above the cut face" % (st.number,
+                                                                                            JSAW.SAW_SET),
+                            abs(top - plane - JSAW.SAW_SET) < 0.02 and thick == 0.0,
+                            "top %.3f plane %.3f spacer %.2f" % (top, plane, thick)))
+                continue
             out.append(("step %d: top face one spacer (%.2f) above the cut face" % (st.number, thick),
                         abs(top - plane - thick) < 0.02, "top %.3f plane %.3f" % (top, plane)))
     out.append(("a block was checked", any(x[0].startswith("step") for x in out), ""))
     return out
+
+
+def wf_walkthrough_answers(doc):
+    """Auto-program's walk-through, answered: the back side (1 mm) SAWN ONLY, the top side SKIPPED, the 3.0 hole
+    SKIPPED, the 5.0 hole THREADED M6x1. Exactly that is programmed - and the saw block's top sits the teeth's set
+    above the line (no spacer)."""
+    s = Part.makeBox(30, 11, 7).cut(Part.makeCylinder(2.5, 30, V(10, 5.5, -5))).cut(
+        Part.makeCylinder(1.5, 30, V(22, 5.5, -5)))
+    job = jm.new_job(feature(doc, "Walked", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=0)
+    doc.recompute()
+    qs = {q["key"].split(":")[0] + ":" + q["key"].split(":")[1] + (":" + q["key"].split(":")[2]
+                                                                  if q["key"].startswith("hole") else ""): q
+          for q in AD.questions(job)}
+    ans = {qs["size:+Y (Back)"]["key"]: "saw", qs["size:+Z (Top)"]["key"]: "skip",
+           qs["hole:+Z (Top):3.00"]["key"]: "skip", qs["hole:+Z (Top):5.00"]["key"]: "tap:Tap M6x1"}
+    summ = AD.summary(job, ans)
+    AD.add_suggested(job, answers=ans)
+    doc.recompute()
+
+    def checks(job_):
+        out = []
+        ops = jm.operations(job_)
+        saws = [o for o in ops if isinstance(o.Proxy, OPS.SawCut)]
+        out.append(("one saw cut, the back side, saw only", len(saws) == 1 and saws[0].Direction == "+Y (Back)" and
+                    saws[0].Finish == "Saw only" and saws[0].Label.endswith("Saw to size"),
+                    [(o.Label, o.Direction, o.Finish) for o in saws]))
+        taps = [o for o in ops if isinstance(o.Proxy, OPS.Tap)]
+        out.append(("the 5.0 hole tapped M6x1", len(taps) == 1 and taps[0].ToolName == "Tap M6x1", str(taps)))
+        out.append(("the 3.0 hole skipped: no drill operation", not any(isinstance(o.Proxy, OPS.Drill) for o in ops),
+                    [o.Label for o in ops]))
+        out.append(("the summary says so", ("The back side: 1.00 mm to come off", "Saw it only") in summ and
+                    ("Hole(s) 3.00 mm from the +Z (Top)", "Skip them") in summ, str(summ)))
+        out += blocks_ok(job_)
+        return out
+    return job, dict(min_jigs=2, checks=checks, sheet_has=("Saw only",))
+
+
+def wf_step_modelled_threads(doc):
+    """An imported STEP with MODELLED threads (helical faces, no Hole feature to say so): each thread is sliced
+    through its axis, the 2D section measured (pitch, major, minor) and matched to a tap - an M6x1 through and an
+    M8x1.25 blind are tapped without asking; a plain 5.0 hole beside them is only offered a tap."""
+    import threadmodel as TM
+    s = Part.makeBox(50, 25, 15)
+    s = TM.threaded_hole(s, V(12, 12.5, 15), V(0, 0, -1), 15.0, 6.0, 1.0)
+    s = TM.threaded_hole(s, V(30, 12.5, 15), V(0, 0, -1), 9.0, 8.0, 1.25, through_len=11.0)
+    s = s.cut(Part.makeCylinder(2.5, 25, V(43, 12.5, -5)))
+    job = jm.new_job(feature(doc, "Imported", s), doc)
+    set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=0)
+    AD.add_suggested(job)
+    doc.recompute()
+
+    def checks(job_):
+        out = []
+        hs = jm.holes(job_) if hasattr(jm, "holes") else []
+        from jigmaker.geom import holes as H_
+        from jigmaker.doc.props import part_shape
+        hs = H_.find_holes(part_shape(job_.Model))
+        th = sorted((round(h.thread["pitch"], 2), round(h.thread["major"], 1)) for h in hs if h.thread)
+        out.append(("both threads measured from their sections", th == [(1.0, 6.0), (1.25, 8.0)], str(th)))
+        taps = sorted(o.ToolName for o in jm.operations(job_) if isinstance(o.Proxy, OPS.Tap))
+        out.append(("tapped M6x1 and M8x1.25 without asking", taps == ["Tap M6x1", "Tap M8x1.25"], str(taps)))
+        g = [(k, tk) for k, txt, tk in AD.groups(job_) if k.startswith("tap:")]
+        out.append(("the plain 5.0 hole is only offered", any(not tk for k, tk in g), str(g)))
+        return out
+    return job, dict(min_jigs=1, checks=checks, sheet_has=("TAP",))
 
 
 def wf_threads_detected(doc):

@@ -32,7 +32,7 @@ import workflows as W  # noqa: E402
 from workflows import App, Part, V, jm, OPS, JIG, tool, feature, set_stock, face, facing  # noqa: E402
 from jigmaker.doc.props import part_shape  # noqa: E402
 from jigmaker.geom import base as G  # noqa: E402
-from jigmaker.jigs import flushblock as FB  # noqa: E402
+from jigmaker.jigs import flushblock as FB, saw as JSAW  # noqa: E402
 from jigmaker.output import steps as ST  # noqa: E402
 
 SET = 0.15          # how far a hacksaw's set teeth reach below the blade lying on the top face
@@ -201,6 +201,38 @@ def body_step_1_5mm_filed(doc):
 
 
 @case
+def body_step_saw_only(doc):
+    """Finish: Saw only - the block's top sits the teeth's set above the line, the cut lands on it, nothing filed."""
+    j, x = body_job(doc, "BodySawOnly")
+    _set_finish(j, JSAW.SAW_ONLY)
+    return j, x
+
+
+@case
+def body_step_file_only(doc):
+    """Finish: File only on the 3 mm step - two file-only blocks (the wall, the floor), all filed, no saw. It says
+    that's a lot of filing."""
+    j, x = body_job(doc, "BodyFileOnly", depth=3.5)
+    _set_finish(j, JSAW.FILE_ONLY)
+    return j, dict(x, expect="a lot of filing")
+
+
+@case
+def body_step_saw_only_but_too_thin(doc):
+    """Saw only on a 0.8 mm step: too thin for a saw to bite - it's filed instead, and it says so."""
+    j, x = body_job(doc, "BodySawThin", depth=0.8)
+    _set_finish(j, JSAW.SAW_ONLY)
+    return j, dict(x, expect="too thin for a saw")
+
+
+def _set_finish(job, fin):
+    for o in jm.operations(job):
+        if isinstance(o.Proxy, OPS.SawCut):
+            o.Finish = fin
+    job.Document.recompute()
+
+
+@case
 def body_hole_through_the_step_floor(doc):
     return body_job(doc, "BodyHoleStep", hole=(20.0, 7.5, 2.85))
 
@@ -365,11 +397,13 @@ def _saw(P, top, x_from):
     return _fuse(keep) or P
 
 
-def _file(P, top, sp=0.6, x_from=None):
+def _file(P, top, sp=0.6, x_from=None, stub_h=None):
     """File flush with the top face: thin stubs (what the saw left on: about a spacer; on a file-only block, up to
     the file threshold) go, anything standing taller stops the safe edge. x_from: a file-only block's posts - the
-    file's smooth edge runs along them, so nothing on the far side of them is touched."""
-    stub_h = sp + 0.6 if sp > 0 else 2.3
+    file's smooth edge runs along them, so nothing on the far side of them is touched. stub_h: how tall a stub the
+    file takes (Finish: File only - you file away all of it, however long it takes)."""
+    if stub_h is None:
+        stub_h = sp + 0.6 if sp > 0 else 2.3
     above = P.common(_big(top, top + 1e4, x_from if x_from is not None else -1e4, 1e4))
     if above.Volume < 1e-6:
         return P
@@ -438,6 +472,20 @@ def _length_block(part, st, log):
     return G.xform(P, F.inverse()), P.BoundBox.ZLength
 
 
+def _block_finish(jig, st):
+    """(the saw operation's Finish, is this block sawn?) - the blocks are its saw plan's cuts first, then the filed
+    faces (saw.saw_blocks), named cut1, cut2 ..."""
+    op = next((o for o in jig.Operations if isinstance(o.Proxy, OPS.SawCut)), None)
+    fin = str(getattr(op, "Finish", "") or JSAW.SAW_FILE) if op is not None else JSAW.SAW_FILE
+    try:
+        name = str(jig.PieceNames[st.block])
+        k = int(name[3:].split()[0])
+        n_saw = len(op.Proxy.plan(op)[0])
+        return fin, k <= n_saw
+    except Exception:
+        return fin, _spacer(st) > 0
+
+
 def shop_sim(job, log):
     """(final metal, length after the length block or None)."""
     model = part_shape(job.Model)
@@ -463,11 +511,12 @@ def shop_sim(job, log):
             top = ST._top_z(blk)
             P = G.xform(part, F)
             px = _posts(blk, top)
-            if _spacer(st) > 0:              # a file-only block (no spacer) isn't sawn
+            fin, sawn = _block_finish(j, st)
+            if sawn:                        # a file-only block isn't sawn
                 P = _saw(P, top, px)
             part = G.xform(P, F.inverse())
-            saws.append((st, top, px))
-            log.append("block step %d: %s along z=%.2f %s" % (st.number, "sawn" if _spacer(st) > 0 else "file-only",
+            saws.append((st, top, px, fin, sawn))
+            log.append("block step %d: %s along z=%.2f %s" % (st.number, ("sawn (%s)" % fin) if sawn else "file-only",
                                                                 top, "to the posts" if px is not None else "through"))
         else:
             for o in j.Operations:
@@ -477,12 +526,14 @@ def shop_sim(job, log):
                         part = part.cut(o.Shape)
                 except Exception:
                     pass
-    for st, top, px in saws:        # waste off: each block again on its spacer, file flush
+    for st, top, px, fin, sawn in saws:     # waste off: each block again on its spacer, file flush
+        if sawn and fin == JSAW.SAW_ONLY:
+            continue                            # saw only: left as sawn
         F = st.frame
         P = G.xform(part, F)
         sp = _spacer(st)
         P.translate(V(0, 0, sp))
-        P = _file(P, top, sp, px if sp == 0 else None)
+        P = _file(P, top, sp, px if sp == 0 else None, 1e3 if (fin == JSAW.FILE_ONLY and not sawn) else None)
         P.translate(V(0, 0, -sp))
         part = G.xform(P, F.inverse())
     # any operation the jigs above didn't cover (e.g. a saw op that fell back to fences): as modelled
