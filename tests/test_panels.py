@@ -504,7 +504,8 @@ def test_auto_program_walks_through_each_question():
     _pick(p, "tap")
     assert p.tap.isEnabled() and p.tap.currentText().startswith("M6x1")
     p.next.click()
-    assert "5.70" in p.head.text() and [rb.property("value") for rb in p.radios] == ["drill", "skip"]
+    assert "5.70" in p.head.text() and [rb.property("value") for rb in p.radios] == ["drill", "tap", "skip"]
+    assert p.tap.currentText().startswith('1/4"-28')     # any hole can be tapped: the closest tap drill (5.41) first
     p.back.click()                                                       # back: the answer is kept
     assert p.group.checkedButton().property("value") == "tap" and p.tap.currentText().startswith("M6x1")
     p.next.click()

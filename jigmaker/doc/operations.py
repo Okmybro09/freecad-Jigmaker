@@ -583,8 +583,9 @@ class Tap(Operation):
     HELP = ("Tap threaded holes, square and centred on the drilled hole: drill the tap drill through a printed "
             "drop-in drill sleeve, swap it for the tap sleeve and tap through the same guide hole - without "
             "unclamping. "
-            "Auto picks the holes modelled as this thread (tap drill, minor or major size). One Tap operation per "
-            "thread size, like one tool per operation in CAM.")
+            "Auto picks the holes modelled as this thread (tap drill, minor or major size); untick Auto to tap any "
+            "hole you can drill - it's drilled at the tap drill size and tapped. One Tap operation per thread size, "
+            "like one tool per operation in CAM.")
     FIELDS = [("App::PropertyBool", "DrillFirst", "Tap", "Also drill the tap-drill holes (in the drill guide)", True),
               ("App::PropertyBool", "SameSetup", "Tap",
                "Drill and tap in one setup (recommended): one guide hole, two printed drop-in sleeves - one for the "
@@ -597,8 +598,28 @@ class Tap(Operation):
 
     def removed(self, v):
         """The tap drill, plus - for a modelled thread (an imported STEP's helical faces) - the thread's grooves: the
-        tap cuts what isn't part out to the major diameter."""
+        tap cuts what isn't part out to the major diameter. A plain hole you chose to tap: the hole as modelled
+        (up to the thread's size) - it stands for the threaded hole."""
         sh = Operation.removed(self, v)
+        t = v.tool
+        plain = []
+        if t is not None:
+            for fam in self.FAMILIES:
+                for st in self.make_steps(v, fam):
+                    h = st.hole
+                    if st.kind != "TAP" or getattr(h, "thread", None):
+                        continue
+                    r = min(h.radius, t["diameter"] / 2.0)
+                    d = G.unit(st.direction)
+                    try:
+                        plain.append(Part.makeCylinder(r, st.depth + 0.5, st.entry - d * st.depth, d))
+                    except Exception:
+                        pass
+        if plain:
+            try:
+                sh = plain[0].fuse(plain[1:]) if sh.isNull() else sh.fuse(plain)
+            except Exception:
+                pass
         try:
             zones = [TSEC.zone(h) for h, _e, _d, _dp, _t, _x in self.select(v) if getattr(h, "thread", None)]
         except Exception:
@@ -618,6 +639,25 @@ class Tap(Operation):
             return groove if rest.isNull() or rest.Volume < 1e-6 else rest.fuse(groove)
         except Exception:
             return sh
+
+    def warnings(self, v):
+        """Any hole you can drill can be tapped - these say when the size makes no sense for the thread."""
+        t, out = v.tool, []
+        if t is None:
+            return out
+        for h, _e, _d, _dp, _t, exists in self.select(v):
+            if getattr(h, "thread", None):
+                continue
+            if h.diameter > t["diameter"] - 0.05:
+                out.append("%s: the hole (%.2f mm) is as big as the %s thread (major %.2f mm) - nothing left for the "
+                           "tap to cut. Pick a bigger tap, or make the hole the tap drill size (%.2f mm)."
+                           % (h.key, h.diameter, t["thread"], t["diameter"], t["tap_drill"]))
+            elif h.diameter < t["tap_drill"] - 0.3 and not exists:
+                out.append("%s: the %s tap drill (%.2f mm) is bigger than the hole as modelled (%.2f mm) - it's "
+                           "drilled at the tap drill size, as a %s thread needs." % (h.key, t["thread"],
+                                                                                    t["tap_drill"], h.diameter,
+                                                                                    t["thread"]))
+        return out
 
     def make_steps(self, v, family):
         t = v.tool

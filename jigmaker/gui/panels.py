@@ -425,7 +425,11 @@ class OperationPanel(_Panel, LivePick):
     def _hole_box(self):
         self.box("Holes", "OpDrill.svg")
         hl = self.lay
-        self.auto = QtWidgets.QCheckBox("Auto (every suitable hole on this side)")
+        self.auto = QtWidgets.QCheckBox("Auto (every hole modelled as this thread on this side)" if "Tap" in
+                                        self.cls.TOOL_KINDS else "Auto (every suitable hole on this side)")
+        if "Tap" in self.cls.TOOL_KINDS:
+            self.auto.setToolTip("Untick it to tap ANY hole you can drill: tick it in the list or click it on the "
+                                 "part - it's drilled at the tap drill size and tapped")
         self.auto.setChecked(self.obj.HoleSelection == "Auto")
         self.auto.toggled.connect(lambda *_: self._fill_holes())
         hl.addWidget(self.auto)

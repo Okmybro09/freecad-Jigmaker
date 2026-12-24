@@ -262,6 +262,12 @@ CATALOG = [
     E("JM-W428", "Can't be filed from a block - sawn instead (Finish: File only)",
       "A file can't sweep across that face from any side (the part is in the way), so it's sawn in a block and "
       "filed flush on its spacer.", r"a file can't sweep across it from a block - it's sawn instead"),
+    E("JM-W429", "Hole as big as the thread - nothing to tap",
+      "The hole is modelled at (or over) the thread's major diameter, so a tap has nothing to cut. Pick a bigger "
+      "tap, or model the hole at the tap drill size.", r"nothing left for the tap to cut"),
+    E("JM-W430", "Tap drill bigger than the modelled hole",
+      "You chose to tap a hole modelled smaller than the tap drill: it's drilled at the tap drill size (the thread "
+      "needs it), a little bigger than the model shows.", r"tap drill \(.*\) is bigger than the hole as modelled"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

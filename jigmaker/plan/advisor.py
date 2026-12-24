@@ -584,17 +584,23 @@ def questions(job):
         cands = []
         if th and th.get("pitch"):
             cands = [t for t, _ep, _ed, ok in THR.match_measured(lib, th, 6)]
-        for t, _how in TL.thread_candidates(lib, d):
+        sized = [t for t, _how in TL.thread_candidates(lib, d)]
+        for t in sized:
             if t not in cands:
                 cands.append(t)
-        if hs[0].cbore_info or hs[0].open_side:
+        # any hole you can drill can be threaded: the closest taps first (by tap drill size)
+        for t in sorted((t for t in TL.of_kind(lib, "Tap") if t["diameter"] > d + 0.05),
+                        key=lambda t: abs(t["tap_drill"] - d)):
+            if t not in cands:
+                cands.append(t)
+        if hs[0].open_side:
             cands = []
         opts = [("drill", "A plain drilled hole", "Drilled %s through a printed drill guide." % f(d))]
         tap0 = m[0] if m else (cands[0] if cands else None)
         if cands or m:
             opts.append(("tap", "A threaded hole - drill and tap it",
                          "Drilled at the tap drill size and tapped in the same setup, through printed sleeves. "
-                         "Pick the thread below."))
+                         "Pick the thread below (the closest to this hole come first)."))
         ream = None if (th or m) else TL.match_diameter(lib, "Reamer", d, tol=0.1)
         if ream is not None and not hs[0].cbore_info:
             opts.append(("ream", "A reamed hole (an accurate fit)",
@@ -618,9 +624,9 @@ def questions(job):
                 text += " No tap in the library matches it exactly - pick the closest below."
         elif m:
             text += " The model says they're threaded: %s (%s)." % (m[0]["thread"], m[1])
-        elif cands:
+        elif sized:
             text += (" That's the tap drill size for %s - but a plain hole can't say if it's threaded." %
-                     " / ".join(t["thread"] for t in cands[:2]))
+                     " / ".join(t["thread"] for t in sized[:2]))
         title = ("Threaded hole(s) %s from the %s" % (m[0]["thread"], side) if m else
                  "Hole(s) %s from the %s" % (f(d), side))
         qs.append(_q("hole:%s:%.2f:%s" % (side, d, keys[0]), title, text, opts,

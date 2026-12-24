@@ -29,6 +29,7 @@ from workflows import App, Part, V, jm, OPS, JIG, tool, feature, set_stock, face
 from jigmaker import errors as ERR  # noqa: E402
 from jigmaker.doc import simulation as SIM  # noqa: E402
 from jigmaker.doc.props import part_shape, num as P_num  # noqa: E402
+from jigmaker.geom import holes as H  # noqa: E402
 from jigmaker.plan import shopsteps  # noqa: E402
 from jigmaker.output import post  # noqa: E402
 
@@ -558,6 +559,36 @@ def auto_program_answers_every_skip(doc):
     return j, {"no_jigs_ok": True}
 
 
+# ------------------------------------------------------------------------------- 1.9.2: tap any hole you can drill
+def _tap_manual(doc, name, hole_d, tap_name):
+    s = Part.makeBox(40, 20, 10).cut(cyl(20, 10, hole_d / 2.0))
+    j = job_for(doc, name, s)
+    o = jm.add(j, OPS.Tap, tool=tool(tap_name))
+    hs = H.find_holes(part_shape(j.Model))
+    o.HoleSelection, o.Holes = "Manual", [hs[0].key]
+    j.Document.recompute()
+    return j
+
+
+@case
+def tap_any_hole_bigger_than_the_tap_drill(doc):
+    """A plain 5.7 hole you call an M6x1: drilled 5.0, tapped - and the hole as modelled counts as made."""
+    return _tap_manual(doc, "TapAny57", 5.7, "Tap M6x1"), {}
+
+
+@case
+def tap_any_hole_smaller_than_the_tap_drill(doc):
+    """A 3.0 hole you call an M6x1: it's drilled at the 5.0 tap drill (bigger than modelled) - and it says so."""
+    return _tap_manual(doc, "TapAny30", 3.0, "Tap M6x1"), {"expect": "is bigger than the hole as modelled",
+                                                            "overcut_ok": True}
+
+
+@case
+def tap_a_hole_as_big_as_the_thread(doc):
+    """An 8.0 hole called an M6x1: nothing for the tap to cut - it says so."""
+    return _tap_manual(doc, "TapAny80", 8.0, "Tap M6x1"), {"expect": "nothing left for the tap to cut"}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):
@@ -864,7 +895,7 @@ def run(fn):
         # skins thinner than 0.03 mm are a drill 0.005 mm over the modelled size - no tool holds that
         real = [x for x in cut_in.Solids if x.Volume > 1e-6 and 2 * x.Volume / max(x.Area, 1e-9) > 0.03]
         over = sum(x.Volume for x in real)
-        if over > 1.0:
+        if over > 1.0 and not exp.get("overcut_ok"):
             bad("the program cuts into the part", "%.1f mm3" % over)
     except Exception:
         bad("CRASH simulating", traceback.format_exc())
