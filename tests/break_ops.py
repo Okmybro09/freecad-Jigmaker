@@ -725,6 +725,144 @@ def audit_clearance_hole_never_drilled_undersize(doc):
     return j, {"overcut_ok": True}          # 0.15 mm over the model on purpose
 
 
+# ------------------------------------------------------------------------------- 1.9.5: bug hunt (new features)
+def _ask_all(j, pick):
+    from jigmaker.plan import advisor as AD
+    return {q["key"]: pick(q) for q in AD.questions(j)}
+
+
+@case
+def bug_walkthrough_twice(doc):
+    """Auto-program run twice with the same answers: the same program, not two of everything."""
+    from jigmaker.plan import advisor as AD
+    s = plate(40, 20, 10, [cyl(10, 10, 2.5), cyl(30, 10, 1.65)])
+    j = job_for(doc, "BugTwice", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=3)
+    ans = _ask_all(j, lambda q: "tap:" + q["extra"]["taps"][0] if q["key"].startswith("hole:") else q["default"])
+    AD.add_suggested(j, answers=ans)
+    first = sorted((o.Label, getattr(o, "ToolName", "")) for o in jm.operations(j))
+    AD.add_suggested(j, answers=ans)
+    again = sorted((o.Label, getattr(o, "ToolName", "")) for o in jm.operations(j))
+    assert first == again, (first, again)
+    return j, {}
+
+
+@case
+def bug_walkthrough_nonsense_answers(doc):
+    """Answers that aren't options (a typo, a tap that doesn't exist, None): the suggestion is taken, nothing
+    crashes."""
+    from jigmaker.plan import advisor as AD
+    s = plate(40, 20, 10, [cyl(10, 10, 2.5)])
+    j = job_for(doc, "BugNonsense", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=3)
+    ans = _ask_all(j, lambda q: {"cutoff": "maybe"}.get(q["key"], "tap:Tap M99x9" if q["key"].startswith("hole:")
+                                                                  else None))
+    ans["no such question"] = "yes"
+    AD.add_suggested(j, answers=ans)
+    assert AD.summary(j, ans)
+    return j, {}
+
+
+@case
+def bug_walkthrough_ream_and_chain_pocket(doc):
+    """Reamed hole + a pocket chain drilled instead of Dremelled, from the walk-through."""
+    from jigmaker.plan import advisor as AD
+    s = plate(60, 30, 12, [cyl(10, 15, 3.0)]).cut(Part.makeBox(16, 10, 5, V(30, 10, 7)))
+    j = job_for(doc, "BugReamPocket", s)
+
+    def pick(q):
+        if q["key"].startswith("hole:"):
+            return "ream" if any(o[0] == "ream" for o in q["options"]) else q["default"]
+        if q["key"].startswith("feature:pocket"):
+            return "chain"
+        return q["default"]
+    AD.add_suggested(j, answers=_ask_all(j, pick))
+    kinds = {type(o.Proxy).__name__ for o in jm.operations(j)}
+    assert "Ream" in kinds and "ChainDrill" in kinds and "DremelPocket" not in kinds, kinds
+    return j, {}
+
+
+@case
+def bug_thread_at_an_angle(doc):
+    """A modelled thread on a 30-degree axis: not measured (only X / Y / Z threads are), and nothing breaks."""
+    import threadmodel as TM
+    import math
+    ax = V(math.sin(math.radians(30)), 0, -math.cos(math.radians(30)))
+    s = TM.threaded_hole(Part.makeBox(40, 20, 20), V(15, 10, 20), ax, 10.0, 6.0, 1.0)
+    j = job_for(doc, "BugAngled", s)
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def bug_two_threads_on_one_axis(doc):
+    """An M8 from the top and an M5 from the bottom on the same axis (a stepped hole): two holes, each its tap."""
+    import threadmodel as TM
+    s = Part.makeBox(30, 20, 24)
+    s = TM.threaded_hole(s, V(15, 10, 24), V(0, 0, -1), 10.0, 8.0, 1.25)
+    s = TM.threaded_hole(s, V(15, 10, 0), V(0, 0, 1), 10.0, 5.0, 0.8)
+    s = s.cut(cyl(15, 10, 2.0, z0=9, h=6))
+    j = job_for(doc, "BugTwoThreads", s)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    taps = sorted(o.ToolName for o in jm.operations(j) if isinstance(o.Proxy, OPS.Tap))
+    assert taps == ["Tap M5x0.8", "Tap M8x1.25"], taps
+    return j, {"overcut_ok": True}
+
+
+@case
+def bug_tap_deep_blind_small(doc):
+    """M3 tapped 25 mm deep, blind: a hand tap won't reach (and snaps) - it says so."""
+    j = job_for(doc, "BugDeepTap", plate(30, 20, 30, [cyl(15, 10, 1.25, z0=3)]))
+    jm.add(j, OPS.Tap, tool=tool("Tap M3x0.5"))
+    return j, {"expect": "deeper than a hand tap"}
+
+
+@case
+def bug_countersink_angle_mismatch(doc):
+    """A 90-degree countersink in the model, the 82-degree cutter picked: it says the angle's wrong."""
+    s = plate(40, 20, 10, [cyl(20, 10, 2.5)]).cut(Part.makeCone(0, 5.0, 5.0, V(20, 10, 5.0)))
+    j = job_for(doc, "BugCsinkAngle", s)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Countersink, tool=tool('Countersink 82° 1/2"'))
+    return j, {"expect": "won't sit flush", "overcut_ok": True}    # the wrong cutter cuts a wrong cone
+
+
+@case
+def bug_finish_changed_after_generating(doc):
+    """Saw then file -> generate -> Finish: File only -> generate again: the blocks follow (no spacer now)."""
+    s = Part.makeBox(40, 20, 10).cut(Part.makeBox(16, 22, 3, V(24, -1, 7)))
+    j = job_for(doc, "BugFinish", s)
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    o.Faces = [face(s, W.up(7))]
+    j.Document.recompute()
+    jm.generate(j)
+    o.Finish = "File only"
+    j.Document.recompute()
+    jigs = jm.generate(j)
+    names = [n for jg in jigs for n in getattr(jg, "PieceNames", [])]
+    assert not any(n.endswith("spacer") for n in names), names
+    return j, {}
+
+
+@case
+def bug_modelled_thread_under_a_counterbore(doc):
+    """A modelled M8 thread under a Ø14 counterbore (a recessed stud hole): tapped without asking, from the top,
+    and the counterbore is still a counterbore."""
+    import threadmodel as TM
+    s = Part.makeBox(40, 30, 20).cut(Part.makeCylinder(7.0, 5.0, V(20, 15, 15)))
+    s = TM.threaded_hole(s, V(20, 15, 15), V(0, 0, -1), 12.0, 8.0, 1.25, through_len=15.0)
+    j = job_for(doc, "BugCboreThread", s)
+    hs = [h for h in H.find_holes(part_shape(j.Model)) if h.thread]
+    assert len(hs) == 1 and hs[0].cbore_info, [(h.label(), h.cbore_info) for h in hs]
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    taps = [o for o in jm.operations(j) if isinstance(o.Proxy, OPS.Tap)]
+    assert len(taps) == 1 and taps[0].ToolName == "Tap M8x1.25" and taps[0].Direction == "+Z (Top)", \
+        [(o.Label, o.Direction) for o in jm.operations(j)]
+    return j, {"overcut_ok": True}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

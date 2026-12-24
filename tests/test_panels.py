@@ -588,3 +588,31 @@ def test_tap_panel_shows_the_modelled_thread():
     p2 = PN.OperationPanel(tap2)
     assert p2.thread_pic is None
     p2.reject()
+
+
+def test_auto_program_with_nothing_to_ask_and_cancel():
+    """A part the stock already is (exact bounding-box stock, no holes): the walk-through goes straight to its
+    summary and says there's nothing to ask; Cancel adds nothing."""
+    doc = App.newDocument("walknothing")
+    from workflows import feature
+    job = jm.new_job(feature(doc, "Plain", Part.makeBox(30, 20, 10)), doc)
+    job.Stock.StockType = "Bounding box"
+    doc.recompute()
+    p = AW.AutoProgramPanel(job)
+    assert p.where.text() == "Summary" and "Nothing to ask" in p.text.text()
+    assert p.reject() and not jm.operations(job)
+    import shiboken6
+    shiboken6.delete(p.form)
+
+
+def test_tap_panel_without_a_tool_or_holes():
+    """A Tap operation on a part with no holes and no tool picked: the panel opens, no Thread box, no crash."""
+    from jigmaker.doc import operations as OPS
+    doc = App.newDocument("tapnothing")
+    from workflows import feature
+    job = jm.new_job(feature(doc, "NoHoles", Part.makeBox(30, 20, 10)), doc)
+    o = jm.add(job, OPS.Tap)
+    doc.recompute()
+    p = PN.OperationPanel(o)
+    assert p.thread_pic is None
+    p.reject()

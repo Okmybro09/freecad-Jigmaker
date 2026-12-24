@@ -585,6 +585,9 @@ def bushing_name(t):
     return "sleeves for %s" % t["thread"]
 
 
+TAP_REACH = 3.0        # a hand tap's threaded length, in diameters (DIN 352): past it the shank won't follow
+
+
 def thread_reach(h, entry, d):
     """How deep from the entry a hole's MODELLED thread goes (None: no modelled thread)."""
     th = getattr(h, "thread", None)
@@ -702,6 +705,11 @@ class Tap(Operation):
                 continue
             # what's left in the PART (waste still over its face doesn't hold a screw)
             depth = st.depth - face_gap(st.hole, st.entry, st.direction)
+            if st.depth > TAP_REACH * t["diameter"] + 0.5:
+                out.append("%s: %.1f mm of %s thread is deeper than a hand tap's threaded length reaches (about %g x "
+                           "its diameter, %.0f mm) - its shank won't follow it in. Get a long or reduced-shank "
+                           "(DIN 376) tap, or thread it shallower; go gently, small taps snap."
+                           % (st.hole.key, st.depth, t["thread"], TAP_REACH, TAP_REACH * t["diameter"]))
             turns = depth / t["pitch"]
             if turns < 2.95 or depth < 0.4 * t["diameter"]:
                 out.append("%s: only %.1f mm of %s thread (%.0f threads) - weak: a screw can strip it. A thicker "
@@ -877,6 +885,13 @@ class Countersink(Operation):
                        "it can't be cut through that. It's done by hand once the face is uncovered (see the program)."
                        % (h.key, gap))
         for h, _e, _d, _dp, _t, _x in self.select(v):
+            ang = t["angle"] or 90.0
+            for c in h.csinks:
+                if abs(c[1] - ang) > 2.0 and not v.num("CsinkDiameter"):
+                    out.append("%s: the countersink is %g° in the model but the %s is %g° - a flat-head screw "
+                               "won't sit flush. Pick a %g° countersink (90° for metric screws, 82° for inch)."
+                               % (h.key, c[1], t["name"], ang, c[1]))
+                    break
             dc = v.num("CsinkDiameter") or (max(c[0] for c in h.csinks) if h.csinks else 0.0)
             if dc > t["diameter"] + 0.01:
                 out.append("%s: the countersink is Ø%.2f at the surface but the %s is only Ø%.2f - it can't cut "

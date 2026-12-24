@@ -12,6 +12,21 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.5: bug hunt on the new features
+
+* **Stepped holes with two threads** (an M8 from the top, an M5 up from the bottom, a neck between): both are
+  tapped, each from the end its thread starts at. The M8 bore used to be taken for a counterbore of the M5 hole
+  (a counterbore would have cut the thread), and the M5 was never tapped.
+* **A modelled thread under a counterbore** (a recessed stud hole) is tapped without asking, from the counterbore's
+  side. It used to be skipped.
+* **Too deep for a hand tap** (JM-W437): a hand tap's threads are about 3 x its diameter long, and its shank won't
+  follow into the thread - an M3 tapped 25 mm deep now says to get a long or reduced-shank tap.
+* **Countersink angle** (JM-W438): an 82° cutter on a 90° countersink (or the other way) is flagged - a flat-head
+  screw wouldn't sit flush.
+* Tried and fine: Auto-program run twice (same program, nothing doubled), nonsense answers, a reamed hole plus a
+  chain-drilled pocket from the walk-through, a thread on a 30° axis (left alone), changing a saw cut's Finish
+  after generating, the walk-through with nothing to ask, Cancel, a Tap panel with no tool or holes.
+
 ## What's new in 1.9.4: an audit of the whole chain
 
 I went through every operation looking for logic that's wrong in the shop, with test parts for each. Fixed:
@@ -713,6 +728,8 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W434` | Reamer doesn't match the hole | The reamer makes a different size from the hole in the model. Pick the reamer for the hole. |
 | `JM-W435` | Counterbore pilot won't go into the hole | A counterbore's pilot runs in the drilled hole: this one is bigger than the hole. Pick the counterbore for the screw size, or drill the hole bigger. |
 | `JM-W436` | Counterbore pilot loose in the hole | The pilot is much smaller than the hole, so the counterbore can wander off centre; only the printed guide holds it. |
+| `JM-W437` | Deeper than a hand tap reaches | A hand tap's threads are about 3 x its diameter long, and its shank is too thick to follow into the thread. Get a long or reduced-shank (DIN 376) tap, or make the thread shallower. Go gently: small taps snap. |
+| `JM-W438` | Countersink cutter angle doesn't match the model | The countersink in the model has a different angle from the cutter: a flat-head screw won't sit flush. 90° for metric flat heads, 82° for inch. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |
@@ -734,7 +751,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
   simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
   what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
   hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (88 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (97 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,

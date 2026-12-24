@@ -288,6 +288,13 @@ CATALOG = [
     E("JM-W436", "Counterbore pilot loose in the hole",
       "The pilot is much smaller than the hole, so the counterbore can wander off centre; only the printed guide "
       "holds it.", r"pilot .* is loose in the"),
+    E("JM-W437", "Deeper than a hand tap reaches",
+      "A hand tap's threads are about 3 x its diameter long, and its shank is too thick to follow into the thread. "
+      "Get a long or reduced-shank (DIN 376) tap, or make the thread shallower. Go gently: small taps snap.",
+      r"deeper than a hand tap's threaded length reaches"),
+    E("JM-W438", "Countersink cutter angle doesn't match the model",
+      "The countersink in the model has a different angle from the cutter: a flat-head screw won't sit flush. 90° "
+      "for metric flat heads, 82° for inch.", r"won't sit flush"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

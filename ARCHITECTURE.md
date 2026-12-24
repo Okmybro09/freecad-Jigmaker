@@ -185,3 +185,10 @@ than 0.1 under - next larger up to 0.4 over. `threads` PITCH_TOL 4 %, major 0.15
 skipped holes from Countersink / Counterbore / Mill ops. README bar count: (buy - 3) // (L + 1.5). break_ops:
 `audit_*` cases, `overcut_ok` flag.
 
+1.9.5 (bug hunt): `holes._add_threads` picks the bore by axial overlap and nearest minor size; `_threaded_steps`
+drops "counterbores" that are a threaded bore (another hole's, or the hole's own thread in its wide step);
+`thread_side_vector` (measured at the bore, past counterbores / countersinks) -> `advisor.tap_side` for modelled
+threads (tap_ream, the walk-through's hole groups and answers); tap_ream lets modelled threads under a counterbore
+through. Tap JM-W437 (`TAP_REACH` 3 x D), Countersink JM-W438 (angle off by > 2°). break_ops `bug_*` cases,
+panel tests for an empty walk-through and a Tap with no tool.
+

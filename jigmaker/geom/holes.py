@@ -367,6 +367,7 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             holes.append(h)
 
     _add_threads(shape, holes, min_d, max_d)
+    _threaded_steps(holes)
     holes.sort(key=lambda h: (round(h.point(h.t1).z, 2), round(h.point(h.t1).y, 2), round(h.point(h.t1).x, 2)))
     return holes
 
@@ -383,11 +384,24 @@ def _add_threads(shape, holes, min_d, max_d):
         if th["external"]:
             continue
         c, a = th["center"], th["axis"]
-        host = None
+        # the bore the thread is in: on its axis, along the same stretch, the size nearest its minor diameter (a
+        # smaller hole on past it - a stepped hole - isn't it)
+        host, best = None, None
         for h in holes:
-            if coaxial(h.center, h.axis, c, a) and th["minor"] / 2.0 - 0.4 <= h.radius <= th["major"] / 2.0 + 0.05:
-                host = h
-                break
+            if not (th["minor"] / 2.0 - 0.4 <= h.radius <= th["major"] / 2.0 + 0.05):
+                continue
+            dc = h.center - c
+            if abs(abs(h.axis.dot(a)) - 1.0) > 1e-4 or (dc - a * dc.dot(a)).Length > 0.05:
+                continue
+            sgn = 1.0 if h.axis.dot(a) > 0 else -1.0
+            off = (h.center - c).dot(a)
+            lo, hi = sorted((off + sgn * h.t0, off + sgn * h.t1))
+            overlap = min(hi, th["t1"]) - max(lo, th["t0"])
+            if overlap <= 0.2:
+                continue
+            score = (abs(h.radius - th["minor"] / 2.0), -overlap)
+            if best is None or score < best:
+                host, best = h, score
         if host is None:
             h = Hole(th["faces"][0], list(th["faces"]), c, a, th["minor"] / 2.0, th["t0"], th["t1"])
             if not (min_d - 1e-6 <= h.diameter <= max_d + 1e-6):
@@ -406,6 +420,63 @@ def _add_threads(shape, holes, min_d, max_d):
         ta, tb = sorted((off + sgn * th["t0"], off + sgn * th["t1"]))
         host.thread = dict(th, t0=max(ta, host.t0), t1=min(tb, host.t1),
                            profile=sorted((off + sgn * t, r) for t, r in th["profile"]))
+
+
+def _threaded_steps(holes):
+    """A stepped hole with a thread in its wide part (an M8 over an M5) isn't a screw head's counterbore: the hole
+    finder records the wide bore as a counterbore of the narrow one. Drop those - counterboring would cut the
+    thread."""
+    threaded = [h for h in holes if getattr(h, "thread", None)]
+    for h in holes:
+        if not h.cbore_info:
+            continue
+        keep = []
+        for c in h.cbore_info:
+            dia, c0, c1 = c
+            th = getattr(h, "thread", None)
+            # its own thread sits in that step (an M5 threaded up into a narrower neck): a threaded bore
+            hit = bool(th) and abs(dia - th["minor"]) <= 0.2 and min(th["t1"], c1) - max(th["t0"], c0) > 0.2
+            for o in ([] if hit else threaded):
+                if o is h or abs(abs(o.axis.dot(h.axis)) - 1.0) > 1e-4:
+                    continue
+                dc = o.center - h.center
+                if (dc - h.axis * dc.dot(h.axis)).Length > 0.05 or abs(o.diameter - dia) > 0.15:
+                    continue
+                sgn = 1.0 if o.axis.dot(h.axis) > 0 else -1.0
+                off = (o.center - h.center).dot(h.axis)
+                lo, hi = sorted((off + sgn * o.t0, off + sgn * o.t1))
+                if min(hi, c1) - max(lo, c0) > 0.2:
+                    hit = True
+                    break
+            if not hit:
+                keep.append(c)
+        h.cbore_info = keep
+
+
+def thread_side_vector(h):
+    """For a hole with a modelled thread: the way out of the end the thread starts at (a tap goes in there)."""
+    th = getattr(h, "thread", None)
+    if not th:
+        return None
+    # each end measured at the bore: a counterbore or countersink over the thread is the way in, not more hole
+    lo_end, hi_end = h.t0, h.t1
+    for _d, c0, c1 in h.cbore_info:
+        if c1 >= h.t1 - 1e-3:
+            hi_end = min(hi_end, c0)
+        if c0 <= h.t0 + 1e-3:
+            lo_end = max(lo_end, c1)
+    for _d, _a, c0, c1 in h.csinks:
+        if c1 >= h.t1 - 1e-3:
+            hi_end = min(hi_end, c0)
+        if c0 <= h.t0 + 1e-3:
+            lo_end = max(lo_end, c1)
+    lo_d = abs(th["t0"] - lo_end)
+    hi_d = abs(hi_end - th["t1"])
+    if h.open_hi and (hi_d <= lo_d or not h.open_lo):
+        return h.axis
+    if h.open_lo:
+        return h.axis * -1
+    return None
 
 
 def _merge_coaxial(holes, host):

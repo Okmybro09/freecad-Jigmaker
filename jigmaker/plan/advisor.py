@@ -6,6 +6,7 @@ from ..doc import job as JOB
 from ..doc import operations as OPS
 from ..doc import stock as STK
 from ..geom import base as G
+from ..geom import holes as H
 from ..jigs import saw as JSAW
 from ..jigs import cutoff as JCO
 from ..shop import catalog as CAT, materials, tools as TL
@@ -193,6 +194,15 @@ def hole_side(h):
     return _side(ent[1]) if ent else None
 
 
+def tap_side(h):
+    """The side a hole is tapped from: a modelled thread is tapped from the end it starts at (an M5 threaded up
+    from the bottom of a through hole is tapped from the bottom), anything else like it's drilled."""
+    v = H.thread_side_vector(h)
+    if v is not None:
+        return _side(v)
+    return hole_side(h)
+
+
 def csink_sides(holes):
     """The sides (direction names) the holes' countersinks open to, top / first side first."""
     out = []
@@ -222,9 +232,9 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
     modelled = modelled or {}
     groups = {}
     for h in holes:
-        side = hole_side(h)
-        if side is None or h.cbore_info or h.open_side:
-            continue                                   # a screw head's counterbore, or the end of a slot / window
+        side = tap_side(h) if h.key in modelled else hole_side(h)
+        if side is None or h.open_side or (h.cbore_info and h.key not in modelled):
+            continue                  # a screw head's counterbore (unless it's over a modelled thread), a slot's end
         if h.key in modelled:
             t, feat = modelled[h.key]
             # its own group: a hole that's only the same size beside it is still only offered
@@ -512,8 +522,8 @@ def _hole_groups(job, pl, lib, units):
     for h in allh:
         if h.key in milled:
             continue
-        side = hole_side(h) or "+Z (Top)"
         m = modelled.get(h.key)
+        side = (tap_side(h) if m else hole_side(h)) or "+Z (Top)"
         k = (side, round(h.diameter, 2), m[0]["name"] if m else "", bool(h.cbore_info))
         groups.setdefault(k, [side, [], m])[1].append(h)
     return [groups[k] for k in sorted(groups)]
@@ -801,7 +811,8 @@ def add_suggested(job, only=None, answers=None):
             t = TL.find(lib, tname or (q["extra"]["tap"] if base == "tap" else q["extra"]["reamer"]))
             if t is None:
                 continue
-            side = hole_side(_hole(allh, keys[0])) or "+Z (Top)"
+            side = (tap_side(_hole(allh, keys[0])) if base == "tap" else hole_side(_hole(allh, keys[0]))) or \
+                "+Z (Top)"
             made.append(program.add(job, OPS.Tap if base == "tap" else OPS.Ream, side, tool=t, holes=keys,
                                     auto=True))
             drop += keys                         # the tap / ream operation drills its own pilot
