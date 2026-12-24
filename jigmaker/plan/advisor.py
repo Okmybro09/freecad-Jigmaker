@@ -10,6 +10,7 @@ from ..jigs import saw as JSAW
 from ..jigs import cutoff as JCO
 from ..shop import catalog as CAT, materials, tools as TL
 from . import program
+from . import threads as THR
 from .features import SIDE, plan
 from ..doc.props import part_shape
 
@@ -192,19 +193,47 @@ def hole_side(h):
     return _side(ent[1]) if ent else None
 
 
-def tap_ream(holes, lib=None, units=None):
+def csink_sides(holes):
+    """The sides (direction names) the holes' countersinks open to, top / first side first."""
+    out = []
+    for h in holes:
+        for dmax, ang, t0, t1 in h.csinks:
+            top = abs(t1 - h.t1) <= abs(t0 - h.t0)
+            d = h.axis if top else h.axis * -1
+            nm = G.direction_name(d)
+            if nm and nm not in out:
+                out.append(nm)
+    return out
+
+
+def thread_chamfer(h, t):
+    """Are all this hole's countersinks just a thread's entry chamfer (barely wider than the thread) - not a
+    flat-head screw's seat (about twice the screw)?"""
+    return bool(h.csinks) and all(c[0] <= 1.35 * t["diameter"] + 0.5 for c in h.csinks)
+
+
+def tap_ream(holes, lib=None, units=None, modelled=None):
     """Holes that look threaded or reamed: [(key, kind, tool, side, [hole keys], text, ticked)].
-    Threads are ticked when the hole is modelled at a common thread's tap drill (or as a modelled thread);
-    holes only near a thread's outside size, and reamer sizes, are offered unticked - only you know."""
+    modelled = {hole key: (tap, feature)} from Threaded Hole features (plan/threads): tapped for sure.
+    Otherwise threads are ticked when the hole is modelled at a common thread's tap drill; holes only near a
+    thread's size, and reamer sizes, are offered unticked - only you know. A countersink no wider than a thread
+    chamfer doesn't stop a hole being a thread."""
     lib = lib if lib is not None else TL.load()
+    modelled = modelled or {}
     groups = {}
     for h in holes:
         side = hole_side(h)
-        if side is None or h.cbore_info or h.csinks or h.open_side:
-            continue                                   # a screw head's hole, or the round end of a slot / window
+        if side is None or h.cbore_info or h.open_side:
+            continue                                   # a screw head's counterbore, or the end of a slot / window
+        if h.key in modelled:
+            t, feat = modelled[h.key]
+            groups.setdefault(("tap", t["name"], side, True), [t, [], True, feat])[1].append(h)
+            continue
         if h.flat_bottom and TL.match_diameter(lib, "End mill", h.diameter, tol=0.05) is not None:
             continue                                   # a flat-bottom hole an end mill makes
         hit = TL.likely_thread(lib, h.diameter, units)
+        if h.csinks and (hit is None or not thread_chamfer(h, hit[0])):
+            continue                                   # a countersunk screw's clearance hole
         if hit is not None and not hit[1] and not TL.is_common_thread(hit[0]):
             hit = None                                 # don't guess at rarely used threads
         ream = TL.match_diameter(lib, "Reamer", h.diameter, tol=0.02)
@@ -216,14 +245,21 @@ def tap_ream(holes, lib=None, units=None):
         else:
             t, sure, kind = ream, False, "ream"
         if t is not None:
-            g = groups.setdefault((kind, t["name"], side, sure), [t, [], sure])
+            g = groups.setdefault((kind, t["name"], side, sure), [t, [], sure, None])
             g[1].append(h)
     out = []
-    for (kind, name, side, _s), (t, hs, sure) in sorted(groups.items(), key=lambda kv: kv[0][:3] + (not kv[0][3],)):
+    for (kind, name, side, _s), (t, hs, sure, feat) in sorted(groups.items(),
+                                                             key=lambda kv: kv[0][:3] + (not kv[0][3],)):
         dia = ", ".join(sorted({"Ø%.2f" % h.diameter for h in hs}))
-        if kind == "tap" and sure:
-            text = ("Thread %d hole(s) (%s) %s from %s: drill %.2f mm and tap in one setup, square and centred "
-                    "- untick if they're plain holes" % (len(hs), dia, t["thread"], side, t["tap_drill"]))
+        chamf = " (their countersinks are the thread's entry chamfer)" if any(h.csinks for h in hs) else ""
+        if kind == "tap" and feat:
+            text = ("Thread %d hole(s) (%s) %s from %s - modelled threaded (%s): drill %.2f mm and tap in one "
+                    "setup%s" % (len(hs), dia, t["thread"], side, feat, t["tap_drill"], chamf))
+        elif kind == "tap" and sure:
+            text = ("Thread %d hole(s) (%s) %s from %s? They're the tap drill size%s - tick if they're threaded: "
+                    "drilled %.2f mm and tapped in one setup. (A plain hole can't say; model it with the Hole tool, "
+                    "Threaded ticked, and it's tapped without asking.)" % (len(hs), dia, t["thread"], side, chamf,
+                                                                          t["tap_drill"]))
         elif kind == "tap":
             text = ("Thread %d hole(s) (%s) %s from %s? Their size is close to that thread - tick only if they "
                     "are threaded (they'll be drilled %.2f mm first)" % (len(hs), dia, t["thread"], side,
@@ -234,7 +270,9 @@ def tap_ream(holes, lib=None, units=None):
         key = "%s:%s:%s" % (kind, name, side)
         if any(o[0] == key for o in out):
             key += ":maybe"
-        out.append((key, kind, t, side, [h.key for h in hs], text, sure))
+        # ticked only when the MODEL says threaded (a Threaded Hole feature): a hole's size alone can't tell a
+        # tap drill from a clearance or pin hole, so those are offered for you to tick
+        out.append((key, kind, t, side, [h.key for h in hs], text, bool(kind == "tap" and feat)))
     return out
 
 
@@ -367,14 +405,18 @@ def groups(job):
         out.append(("shaping", "Cut " + "; ".join(bits), True))
     if rd:
         if _round_extra(job, rd) > 2.5:
-            out.append(("cutoff", "Cut the part to length (length jig: scribe both ends, saw, file to the lines)",
+            out.append(("cutoff", "Cut the part to length (length block: each end sawn / filed flush with its top)",
                         True))
         if pl["flats"]:
             out.append(("flats", "Saw and file the %d flat(s)" % len(pl["flats"]), True))
     ol = pl.get("outline")
     if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
         out.append(("outline", "Cut the outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""), True))
-    for key, kind, t, side, keys, text, sure in tap_ream(allh, units=_units(job)):
+    try:
+        modelled, notes = THR.modelled_threads(job, allh)
+    except Exception:
+        modelled, notes = {}, []
+    for key, kind, t, side, keys, text, sure in tap_ream(allh, units=_units(job), modelled=modelled):
         out.append((key, text, sure))
     for key, t, side, keys, text, sure in mill_holes(allh):
         out.append((key, text, sure))
@@ -494,7 +536,9 @@ def add_suggested(job, only=None):
         dirs = [o.Direction for o in program.operations(job) if isinstance(o.Proxy, OPS.Drill)]
         side0 = dirs[0] if dirs else "+Z (Top)"
         if any(h.csinks for h in allh) and OPS.Countersink not in mine:
-            made.append(program.add(job, OPS.Countersink, side0, tool=_countersink(lib, allh), auto=True))
+            # one per side the countersinks open to: a hole chamfered at both ends needs both done
+            for side in csink_sides(allh) or [side0]:
+                made.append(program.add(job, OPS.Countersink, side, tool=_countersink(lib, allh), auto=True))
         if OPS.Counterbore not in mine:
             # one operation per counterbore size: a piloted counterbore if you have one, else an end mill in a
             # steel bushing (Mill)
@@ -513,7 +557,12 @@ def add_suggested(job, only=None):
                     o.Label = o.Label.replace("Mill (bushing)", "Counterbore (end mill)")
                     made.append(o)
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
-    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job)) if want(x[0])]:
+    try:
+        modelled, _n = THR.modelled_threads(job, allh, lib)
+    except Exception:
+        modelled = {}
+    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job), modelled)
+                                                  if want(x[0])]:
         made.append(program.add(job, OPS.Tap if kind == "tap" else OPS.Ream, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
             left = [k for k in d.Holes if k not in keys]
@@ -524,6 +573,16 @@ def add_suggested(job, only=None):
                     if d in made:
                         made.remove(d)
                     program.remove(job, d)
+    if any(isinstance(o.Proxy, (OPS.Tap, OPS.Ream)) for o in made):
+        # a drill op whose every hole a tap / ream now drills itself has nothing left: don't leave it behind
+        try:
+            job.Document.recompute()
+            for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x in made]:
+                if str((d.Program or [""])[0]).startswith("(nothing left to drill here"):
+                    made.remove(d)
+                    program.remove(job, d)
+        except Exception:
+            pass
     ol = pl.get("outline")
     if not rd and pl.get("plate") and ol and want("outline"):
         windows, curved, differs = ol

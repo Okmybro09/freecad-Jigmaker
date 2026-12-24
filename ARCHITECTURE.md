@@ -142,3 +142,10 @@ counts filed faces as cut planes. `filing.floor_file_guide`: cradle rails at the
 "Printed pegs". Advisor: to-size always SawCut (labelled Saw / File to size). `post.post_process` writes
 <folder>/<base>/{sheet, README.txt, STL/} and <folder>/<base>.zip; returned files are relative to folder.
 `output/readme.py` + `shop/prices.py` (estimates; README only). GUI export defaults to ~/Downloads.
+
+1.8.1 (threads): `plan/threads.py` reads PartDesign::Hole features with Threaded (ThreadType / ThreadSize ->
+library tap via `feature_tap`), matches geometric holes inside the feature's AddSubShape (raw or with the body's
+Placement) at the tap drill / minor / major size -> `modelled_threads()` {hole key: (tap, feature)}.
+`advisor.tap_ream(modelled=)` taps those for sure; countersunk holes pass when `thread_chamfer()` (every csink
+<= 1.35 x major + 0.5). `csink_sides()` -> one Countersink op per side. Auto drill ops left empty by a tap
+("nothing left to drill here") are removed. Workflow `threads_detected`.

@@ -1,0 +1,125 @@
+"""Threads the model SAYS are there: FreeCAD PartDesign Hole features with "Threaded" ticked.
+
+A plain hole only hints at a thread by its size (a 5.0 mm hole could be an M6 tap drill or a clearance hole), so
+auto-program only offers those, unticked. A Hole feature that's Threaded names its thread (ThreadType + ThreadSize),
+so its holes are tapped for sure. Each geometric hole is matched to the feature that made it: its axis runs inside
+the feature's cutting tool (AddSubShape) and its diameter is the thread's tap drill, minor or major size (FreeCAD
+cuts a threaded hole at one of those, depending on version and settings)."""
+import re
+
+from ..doc.props import part_shape
+from ..shop import tools as TL
+
+IN = 25.4
+
+
+def hole_features(model):
+    """The PartDesign Hole features of the body the model belongs to (or is)."""
+    body = None
+    try:
+        if getattr(model, "TypeId", "") == "PartDesign::Body":
+            body = model
+        else:
+            for o in getattr(model, "InList", []) or []:
+                if getattr(o, "TypeId", "") == "PartDesign::Body":
+                    body = o
+                    break
+    except Exception:
+        body = None
+    objs = list(getattr(body, "Group", []) or []) if body is not None else [model]
+    return [o for o in objs if getattr(o, "TypeId", "") == "PartDesign::Hole"], body
+
+
+def _pitch_of(size):
+    m = re.search(r"x\s*([\d.]+)", str(size))
+    return float(m.group(1)) if m else None
+
+
+def feature_tap(lib, feat):
+    """The library tap for a Threaded Hole feature, or None (with why)."""
+    size = str(getattr(feat, "ThreadSize", "") or "")
+    kind = str(getattr(feat, "ThreadType", "") or "")
+    taps = TL.of_kind(lib, "Tap")
+    if "metric" in kind.lower() or size.upper().startswith("M"):
+        m = re.match(r"\s*M\s*([\d.]+)", size, re.I)
+        if not m:
+            return None, "can't read the thread size %r" % size
+        d = float(m.group(1))
+        pitch = _pitch_of(size)
+        cands = [t for t in taps if TL.is_metric_thread(t) and abs(t["diameter"] - d) < 0.05]
+        if pitch is not None:
+            cands = [t for t in cands if abs(t["pitch"] - pitch) < 0.01] or cands
+        elif cands:                             # coarse: the biggest pitch of that size
+            cands = [max(cands, key=lambda t: t["pitch"])]
+    else:
+        # UNC / UNF / UNEF: "1/4", "#10", "1/4-20" ...
+        s = size.replace('"', "").strip()
+        m = re.match(r"#?\s*(\d+)\s*/\s*(\d+)", s)
+        if m and not s.startswith("#"):
+            d = IN * float(m.group(1)) / float(m.group(2))
+        else:
+            m2 = re.match(r"#\s*(\d+)", s)
+            if not m2:
+                return None, "can't read the thread size %r" % size
+            d = IN * (0.060 + 0.013 * int(m2.group(1)))       # numbered screw sizes
+        fam = "UNF" if "unf" in kind.lower() else "UNEF" if "unef" in kind.lower() else "UNC"
+        cands = [t for t in taps if not TL.is_metric_thread(t) and abs(t["diameter"] - d) < 0.1 and
+                 fam in t["thread"]]
+        tpi = re.search(r"-\s*(\d+)", s)
+        if tpi and cands:
+            cands = [t for t in cands if ("-%s " % tpi.group(1)) in (t["thread"] + " ")] or cands
+    if not cands:
+        return None, "no %s tap in your tool library" % size
+    return cands[0], ""
+
+
+def modelled_threads(job, holes, lib=None):
+    """{hole key: (tap, feature label)} for holes a Threaded Hole feature made; plus [notes] for features that
+    couldn't be used (a modelled helix, an unknown size)."""
+    lib = lib if lib is not None else TL.load()
+    feats, body = hole_features(job.Model)
+    out, notes = {}, []
+    try:
+        whole = part_shape(job.Model)
+    except Exception:
+        whole = None
+    for ft in feats:
+        if not getattr(ft, "Threaded", False):
+            continue
+        t, why = feature_tap(lib, ft)
+        if t is None:
+            notes.append("%s is threaded (%s), but %s - add the Tap operation by hand."
+                         % (ft.Label, getattr(ft, "ThreadSize", "?"), why))
+            continue
+        if getattr(ft, "ModelThread", False):
+            notes.append("%s has Model thread ticked: Jig Maker reads the thread from the feature, so it's tapped "
+                         "anyway - but untick Model thread if the hole isn't found (a helix isn't a drilled hole)."
+                         % ft.Label)
+        tool_shape = getattr(ft, "AddSubShape", None)
+        shapes = []
+        if tool_shape is not None and not tool_shape.isNull():
+            shapes.append(tool_shape)
+            try:
+                if body is not None:
+                    g = tool_shape.copy()
+                    g.Placement = body.Placement.multiply(g.Placement)
+                    shapes.append(g)
+            except Exception:
+                pass
+        sizes = (t["tap_drill"], TL.minor_diameter(t), t["diameter"])
+        for h in holes:
+            if not any(abs(h.diameter - s) <= 0.16 for s in sizes):
+                continue
+            if shapes:
+                p = h.point(0.5 * (h.t0 + h.t1))
+                if not any(_inside(sh, p) for sh in shapes):
+                    continue
+            out.setdefault(h.key, (t, ft.Label))
+    return out, notes
+
+
+def _inside(shape, p):
+    try:
+        return shape.isInside(p, 0.05, True)
+    except Exception:
+        return False

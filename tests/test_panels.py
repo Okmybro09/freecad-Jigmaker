@@ -378,10 +378,11 @@ def test_motor_mount_cut_to_length_drill_tap_mill():
     j = jm.new_job(p, doc)
     W.set_stock(j, LengthAllowance=4)
     g = {k: ticked for k, _, ticked in advisor.groups(j)}
-    assert g["cutoff"] and g["holes"] and g["tap:Tap M6x1:+Z (Top)"] and g["mill:End mill 8 mm:+Z (Top)"]
+    assert g["cutoff"] and g["holes"] and g["mill:End mill 8 mm:+Z (Top)"]
+    assert g["tap:Tap M6x1:+Z (Top)"] is False        # plain tap-drill holes: the tap is offered, you tick it
     assert not [k for k in g if k.startswith("tap:") and "M6" not in k]     # counterbored / flat holes aren't taps
     assert "size" not in g and "size-file" not in g                       # the bar is the part's section: no rips
-    advisor.add_suggested(j)
+    advisor.add_suggested(j, only=[k for k, t in g.items() if t] + ["tap:Tap M6x1:+Z (Top)"])
     doc.recompute()
     ops = jm.operations(j)
     assert [o.Label for o in ops] == ["01 Cut to length", "02 Drill", "03 Tap", "04 Counterbore", "05 Mill (bushing)"]

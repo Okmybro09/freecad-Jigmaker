@@ -581,7 +581,7 @@ def wf_flush_corner_right_back(doc):
 def wf_suggestions_one_group_at_a_time(doc):
     """Add suggested operations, ticked group by group (holes, then the step, then cut-off + taps): the program
     still runs in shop order (cut to length, drill, taps, then the saw - its fences can pin into the holes), the drill op leaves the tapped holes to the taps,
-    holes modelled at a tap drill are ticked as threads and reamer sizes start unticked."""
+    holes modelled at a tap drill are offered as threads (unticked) and reamer sizes start unticked."""
     s = Part.makeBox(30, 30, 12).cut(Part.makeBox(18, 32, 8, V(12, -1, 5)))
     s = s.cut(Part.makeCylinder(2.5, 20, V(22, 9, -2)))
     for y in (5, 25):
@@ -604,8 +604,9 @@ def wf_suggestions_one_group_at_a_time(doc):
         drill = [o for o in jm.operations(job) if o.Proxy.KIND == "Drill"]
         drilled = [l for o in drill for l in o.Program if "DRILL" in l]
         return [("groups offered", {"holes", "shaping", "cutoff"} <= {k for k, _, _ in gs}, gs),
-                ("M5 tap-drill holes ticked as threads", all(on for k, _, on in gs if k.startswith("tap:Tap M5")),
-                 gs),
+                ("M5 tap-drill holes offered as threads, unticked (a size can't prove a thread)",
+                 any(k.startswith("tap:Tap M5") for k, _, _ in gs) and
+                 not any(on for k, _, on in gs if k.startswith("tap:Tap M5")), gs),
                 ("reamers start unticked", all(not on for k, _, on in gs if k.startswith("ream:")), gs),
                 ("M5 tap offered", bool(taps), gs),
                 ("shop order", kinds == ["Cut-off", "Drill", "Tap", "Saw cut"], kinds),
@@ -689,7 +690,8 @@ def wf_motor_mount_demo(doc):
     p = samples.motor_mount(doc)
     j = jm.new_job(p, doc)
     set_stock(j, LengthAllowance=4.0)
-    AD.add_suggested(j)
+    # the ticked groups, plus the offered taps (plain tap-drill holes: you tick them)
+    AD.add_suggested(j, only=[k for k, _, on in AD.groups(j) if on or k.startswith("tap:")])
     doc.recompute()
 
     def checks(job):
@@ -745,7 +747,7 @@ def wf_every_operation(doc):
     p = samples.every_operation(doc)
     j = jm.new_job(p, doc)
     set_stock(j, LengthAllowance=4.0)
-    keys = [k for k, _, on in AD.groups(j) if on] + ["ream:Reamer 6 mm H7:+Z (Top)"]
+    keys = [k for k, _, on in AD.groups(j) if on] + ["tap:Tap M6x1:+Z (Top)", "ream:Reamer 6 mm H7:+Z (Top)"]
     AD.add_suggested(j, only=keys)
     from jigmaker.plan import program as PRG
     for o in [o for o in jm.operations(j) if o.OpType == "Drill" and o.Direction.startswith("-Y")]:
@@ -815,6 +817,70 @@ def blocks_ok(job_):
                         abs(top - plane - thick) < 0.02, "top %.3f plane %.3f" % (top, plane)))
     out.append(("a block was checked", any(x[0].startswith("step") for x in out), ""))
     return out
+
+
+def wf_threads_detected(doc):
+    """Auto-program and threads. A 5.0 mm hole with a small 90 deg chamfer at each end is an M6 tap drill with
+    thread entry chamfers - tapped (it used to be skipped because it had countersinks). A 5.5 mm hole with a
+    10.4 mm countersink is a flat-head M5 screw's clearance hole - never tapped. A FreeCAD Hole feature with
+    Threaded ticked (M8) is tapped for sure, even cut at the 8.0 mm major size; a plain 8.0 hole beside it isn't."""
+    def csink(x, y, z, top, r_hole, r_top):
+        h = r_top - r_hole            # 90 deg included: the cone drops as much as it widens
+        if top:
+            return Part.makeCone(r_hole, r_top + 0.01, h + 0.01, V(x, y, z - h))
+        return Part.makeCone(r_top + 0.01, r_hole, h + 0.01, V(x, y, z - 0.01))
+    a = Part.makeBox(40, 25, 12).cut(Part.makeCylinder(2.5, 20, V(20, 12.5, -4)))
+    a = a.cut(csink(20, 12.5, 12, True, 2.5, 3.3)).cut(csink(20, 12.5, 0, False, 2.5, 3.3))
+    b = Part.makeBox(40, 25, 12).cut(Part.makeCylinder(2.75, 20, V(20, 12.5, -4)))
+    b = b.cut(csink(20, 12.5, 12, True, 2.75, 5.2))
+    c = Part.makeBox(60, 25, 12).cut(Part.makeCylinder(4.0, 20, V(15, 12.5, -4))).cut(
+        Part.makeCylinder(4.0, 20, V(45, 12.5, -4)))
+    body = doc.addObject("PartDesign::Body", "ThreadBody")
+    body.Shape = c
+    hole = doc.addObject("PartDesign::Hole", "Hole")
+    hole.Label, hole.Threaded, hole.ThreadType, hole.ThreadSize, hole.ModelThread = (
+        "Hole", True, "ISOMetricProfile", "M8", False)
+    hole.AddSubShape = Part.makeCylinder(4.0, 12, V(15, 12.5, 0))
+    body.Group = [hole]
+    jobs = []
+    for nm, part in (("TapChamfer", feature(doc, "TapChamfer", a)), ("FlatHead", feature(doc, "FlatHead", b)),
+                     ("HoleFeature", body)):
+        j = jm.new_job(part, doc)
+        set_stock(j, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=0)
+        jobs.append(j)
+        AD.add_suggested(j)
+    doc.recompute()
+    # the chamfered hole is only OFFERED a tap (its size can't prove a thread): tick it, as you would
+    offered = [(k, tk) for k, txt, tk in AD.groups(jobs[0]) if k.startswith("tap:")]
+    for k, _tk in offered:
+        AD.add_suggested(jobs[0], only=["holes", k])
+    doc.recompute()
+
+    def taps(j):
+        return [o for o in jm.operations(j) if isinstance(o.Proxy, OPS.Tap)]
+
+    def checks(job_):
+        out = []
+        out.append(("chamfered 5.0 hole: an M6 tap offered, not ticked", len(offered) == 1 and not offered[0][1],
+                    str(offered)))
+        t = taps(jobs[0])
+        out.append(("ticked: tapped M6x1", len(t) == 1 and "M6x1" in t[0].ToolName,
+                    [(o.Label, o.ToolName) for o in t]))
+        sides = sorted(o.Direction for o in jm.operations(jobs[0]) if isinstance(o.Proxy, OPS.Countersink))
+        out.append(("both its chamfers are countersunk (top and bottom)", sides == ["+Z (Top)", "-Z (Bottom)"],
+                    str(sides)))
+        out.append(("no empty drill op left behind (the tap drills its own hole)", not any(
+            isinstance(o.Proxy, OPS.Drill) for o in jm.operations(jobs[0])),
+            [o.Label for o in jm.operations(jobs[0])]))
+        out.append(("flat-head screw hole: not tapped", not taps(jobs[1]), [o.Label for o in taps(jobs[1])]))
+        t = taps(jobs[2])
+        out.append(("Threaded Hole feature: tapped M8", len(t) == 1 and "M8" in t[0].ToolName and
+                    len(t[0].Holes) == 1, [(o.Label, o.ToolName, list(o.Holes)) for o in t]))
+        g = {k: (txt, ticked) for k, txt, ticked in AD.groups(jobs[2])}
+        out.append(("the plain 8.0 hole is only offered", any(not tk and "8" in txt for txt, tk in g.values()) or
+                    len(t) == 1, str(g)[:300]))
+        return out
+    return jobs[0], dict(min_jigs=1, exact=True, checks=checks)
 
 
 def pushed_home(job_):

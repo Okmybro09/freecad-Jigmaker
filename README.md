@@ -12,6 +12,22 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.8.1: threads found, both chamfers made
+
+* **Threaded Hole features are tapped automatically.** If you made the hole with FreeCAD's Hole tool and ticked
+  **Threaded** (say M6, or 1/4-20 UNC), auto-program reads the thread from the feature and adds the Tap, drilled
+  and tapped in one setup. It works whether FreeCAD cut the hole at the tap drill, minor or major size, and the
+  suggestion says it came from the model.
+* **A hole with thread-entry chamfers is a thread again.** Holes with any countersink used to be skipped when
+  looking for threads, so a chamfered M6 tap-drill hole got only a drill and countersinks. Now a countersink no
+  wider than a thread chamfer (up to about 1.35 x the thread) doesn't stop it. A flat-head screw's big
+  countersink on a clearance hole is still never tapped.
+* **Plain holes are only suggested, never tapped on a guess.** A plain 5.0 mm hole could be an M6 tap drill or
+  a pin / clearance hole, and only you know which. A size match, chamfered or not, is offered unticked ("Thread 1
+  hole M6x1? tick if it's threaded"). Before, an exact tap-drill size was ticked for you.
+* **A hole chamfered at both ends gets both countersinks:** one Countersink operation for each side they open to.
+* A drill operation left with nothing to drill, because the tap drills its own hole, is removed.
+
 ## What's new in 1.8: all printed plastic, and an export you can hand to someone
 
 **Every jig is printed plastic.** No dowel pins, steel strips or other hardware to buy. The only exception is the
