@@ -199,3 +199,14 @@ saw and file-only candidates. `advisor._all_late` (rank 3.5: after shaping) and 
 recompute in `add_suggested` when a Countersink was made. `post.coupon_sizes` (<= 4 sizes up to 13 mm),
 `COUPON_THICK` 6. `Operation.holes` / `select` cached on the View (`v._holes`, `v._selected`).
 
+1.9.7 (home-shop pass): `Ream.SameSetup` (drill + ream steps share `STEP.shared_guide`; post exports a REAM
+sleeve). `settings.print_grams` (walls `PrintWalls` + `PrintInfill`), `settings.slicer_note` (README, sheet).
+`shop_order(round_bar=True)` ranks a round bar's SawCut/FileGuide 0.5/0.6 (before holes); `features.flats` skips the
+end face (a wall must look back along the flat). `geom.base.analytic`: when a grown stock has spline / offset faces,
+guide cavities are the 2D-offset slices raised by the clearance (`lift`), not the grown solid; `resolve_style` Auto
+-> Clamshell for stock with no flat base. `filing._open` tests the open sides at the floor's height.
+`operations._filed_later` quiets JM-W423 for floors a later FileGuide takes. `features.outline_file_only`
+(`FILE_ONLY_MM3`) -> `pl["outline_file"]` skips Dremel / Straightedge. Slot ends (`Hole.open_side`) asked as slot
+ends; `chain.centre_line` for narrow straight slots; `operations._in_drilled` drops chain holes inside earlier drilled
+holes. `sander.sanded_away` (SanderRadius.removed), plates merged per (R, pin); `advisor.sand_only` -> walk-through
+"sand" answer. `tests/threadmodel` falls back to FreeCAD's own `makeHelix` / `makePipeShell` without OCP.

@@ -422,6 +422,19 @@ class Edge(Shape):
 
 
 class Wire(Shape):
+    def makePipeShell(self, profiles, makeSolid=False, isFrenet=False):
+        """FreeCAD's Wire.makePipeShell: sweep the profile wires along this wire."""
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
+        from OCP.TopoDS import TopoDS
+        ps = BRepOffsetAPI_MakePipeShell(TopoDS.Wire(self.wrapped))
+        ps.SetMode(bool(isFrenet))
+        for pr in profiles:
+            ps.Add(pr.wrapped)
+        ps.Build()
+        if makeSolid:
+            ps.MakeSolid()
+        return Shape(ps.Shape())
+
     def isClosed(self):
         return BRep_Tool.IsClosed_s(self.wrapped)
 
@@ -537,6 +550,22 @@ def makeCone(r1, r2, h, pnt=None, d=None):
     if abs(r1 - r2) < 1e-9:
         return makeCylinder(r1, h, pnt, d)
     return Solid(BRepPrimAPI_MakeCone(_ax2(pnt, d), float(r1), float(r2), float(h)).Shape())
+
+
+def makeHelix(pitch, height, radius, angle=0.0, lefthand=False):
+    """FreeCAD's Part.makeHelix: a right-handed helix round +Z from (radius, 0, 0), `height` tall."""
+    import math as _m
+    from OCP.gp import gp_Pnt2d, gp_Dir2d, gp_Ax3, gp_Pnt, gp_Dir
+    from OCP.Geom import Geom_CylindricalSurface
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.BRepLib import BRepLib
+    from OCP.GeomAbs import GeomAbs_Shape
+    surf = Geom_CylindricalSurface(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)), radius)
+    l2d = Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(-2 * _m.pi if lefthand else 2 * _m.pi, pitch))
+    e = BRepBuilderAPI_MakeEdge(l2d, surf, 0.0, height / pitch * _m.hypot(2 * _m.pi, pitch)).Edge()
+    BRepLib.BuildCurves3d_s(e, 1e-6, GeomAbs_Shape.GeomAbs_C2, 14, 400)
+    return Wire(BRepBuilderAPI_MakeWire(e).Wire())
 
 
 def makePolygon(pts):

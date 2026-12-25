@@ -79,15 +79,19 @@ def flats(shape, c, a, rmax):
         if d >= rmax - 0.02:
             continue
         walls = []
+        ts = [(v.Point - c).dot(a) for v in f.Vertexes]
+        mid = 0.5 * (max(ts) + min(ts))
         for j, g in enumerate(shape.Faces):
             if j == i or not isinstance(g.Surface, Part.Plane):
                 continue
-            _, m = face_frame(g)
+            q0, m = face_frame(g)
             if abs(abs(m.dot(a)) - 1) > 1e-6:
+                continue
+            # a shoulder looks back along the flat; the bar's end face beside it looks away (nothing to saw)
+            if m.dot(a) * (mid - (q0 - c).dot(a)) <= 0:
                 continue
             if any(e1.isSame(e2) for e1 in f.Edges for e2 in g.Edges):
                 walls.append("Face%d" % (j + 1))
-        ts = [(v.Point - c).dot(a) for v in f.Vertexes]
         out.append(dict(face="Face%d" % (i + 1), normal=n, depth=rmax - d, length=max(ts) - min(ts), walls=walls))
     return out
 
@@ -205,6 +209,35 @@ def outline(shape, axis):
     return windows, curved, differs
 
 
+FILE_ONLY_MM3 = 300.0     # a corner radius / chamfer up to this much metal is filed to the template: no router
+
+
+def outline_file_only(shape, axis):
+    """Is everything outside the plate's outline (inside its bounding rectangle) in small pieces - rounded or
+    chamfered corners - that a file takes off in a minute or two? Then routing with a Dremel first is just more
+    work (and another jig)."""
+    try:
+        bb = shape.BoundBox
+        v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
+        thick = dict(X=bb.XLength, Y=bb.YLength, Z=bb.ZLength)[axis]
+        mid = dict(X=0.5 * (bb.XMin + bb.XMax), Y=0.5 * (bb.YMin + bb.YMax), Z=0.5 * (bb.ZMin + bb.ZMax))[axis]
+        wires = shape.slice(v, mid)
+        outer = max((Part.Face(w) for w in wires), key=lambda f_: abs(f_.Area))
+        ob = outer.BoundBox
+        lo = dict(X=bb.XMin, Y=bb.YMin, Z=bb.ZMin)[axis]
+        prof = Part.Face(outer.OuterWire)
+        prof.translate(v * (lo - mid))
+        body = G.extrude(prof, v * thick)
+        box = Part.makeBox(ob.XLength if axis != "X" else thick, ob.YLength if axis != "Y" else thick,
+                           ob.ZLength if axis != "Z" else thick,
+                           App.Vector(ob.XMin if axis != "X" else lo, ob.YMin if axis != "Y" else lo,
+                                      ob.ZMin if axis != "Z" else lo))
+        pieces = [x for x in box.cut(body).Solids if x.Volume > 1e-3]
+        return bool(pieces) and all(x.Volume <= FILE_ONLY_MM3 for x in pieces)
+    except Exception:
+        return False
+
+
 def dedupe(features, stock_shape, shape):
     """A step's wall looks like a floor from the side too: keep one feature per chunk of waste."""
     kept = []
@@ -255,6 +288,7 @@ def plan(shape, stock_shape=None):
         if pa:
             try:
                 out["outline"] = outline(shape, pa)
+                out["outline_file"] = bool(out["outline"] and out["outline"][2]) and outline_file_only(shape, pa)
             except Exception:
                 out["outline"] = None
     try:

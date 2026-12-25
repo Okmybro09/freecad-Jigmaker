@@ -417,8 +417,7 @@ def html_sheet(info, rows, missing, extras=None):
                        if has_blocks else ""))
     out.append("<h2>Before you start</h2><ol class='steps'>"
                "<li>Print every jig listed above. The STL files are already lying the right way up (big flat face "
-               "on the bed) - Thick-plate jigs need no supports. Use 4+ walls / perimeters so the guide holes are "
-               "solid plastic.</li>"
+               "on the bed) - no supports. " + e(settings.slicer_note()) + "</li>"
                "<li>Test-fit: the jig should slide onto the stock without force and without rocking. "
                "Too tight &rarr; raise <i>Clearance</i>. Drill rattles in the guide &rarr; lower <i>HoleCompensation</i>.</li>"
                "%s"

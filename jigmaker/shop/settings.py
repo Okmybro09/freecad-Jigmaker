@@ -10,6 +10,8 @@ DEFAULTS = {
     "Units": "mm",
     "PressSpeeds": "",
     "PrintDensity": "1.24",
+    "PrintInfill": "25",
+    "PrintWalls": "1.6",
     "BedX": "220",
     "BedY": "220",
     "Clearance": "0.25",
@@ -17,6 +19,28 @@ DEFAULTS = {
     "Engrave": "1",
     "Bushings": "Printed guide holes",
 }
+
+
+SLICER = ("Slicer: 4 walls / perimeters (1.6 mm with a 0.4 nozzle), 5 top and 4 bottom layers, %s %% infill "
+          "(gyroid or grid), 0.2 mm layers, PLA or PETG (PETG for jigs you'll use a lot). The guide holes and block "
+          "faces are inside the walls, so they're solid; no supports.")
+
+
+def print_grams(shape):
+    """Filament for a printed piece as the slicer prints it: walls solid, the inside at the infill."""
+    rho = number("PrintDensity", 1.24)
+    infill = max(0.0, min(100.0, number("PrintInfill", 25.0))) / 100.0
+    walls = max(0.4, number("PrintWalls", 1.6))
+    try:
+        vol, area = shape.Volume, shape.Area
+    except Exception:
+        return 0.0
+    shell = min(vol, area * walls * 0.85)       # 0.85: corners and edges count twice in area x thickness
+    return (shell + infill * (vol - shell)) / 1000.0 * rho
+
+
+def slicer_note():
+    return SLICER % ("%.0f" % number("PrintInfill", 25.0))
 
 
 def _param():

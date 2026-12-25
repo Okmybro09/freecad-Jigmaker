@@ -4,14 +4,15 @@ import math
 import FreeCAD as App
 import Part
 
-from ..geom.base import (Z, extrude, fuse2d, grow, has_flat_base, is_boxlike, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
+from ..geom.base import (Z, analytic, extrude, fuse2d, grow, has_flat_base, is_boxlike, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
 
 
 def resolve_style(stock_shape, direction, p):
-    """'Auto' jig style: a Sleeve for bar-like stock drilled from the side, otherwise a Cap."""
+    """'Auto' jig style: a Sleeve for bar-like stock drilled from the side, a Clamshell for stock with nothing flat
+    to stand on, otherwise a Cap."""
     style = p.get("JigStyle", "Cap")
     if style != "Auto":
         return style
@@ -23,6 +24,10 @@ def resolve_style(stock_shape, direction, p):
         if bb.XLength >= 1.5 * max(bb.YLength, 1e-6) and bb.XLength >= bb.ZLength and \
                 bb.YLength <= 4.0 * max(bb.ZLength, 1e-6) and _prismatic_x(S):
             return "Sleeve"
+        if not has_flat_base(S):
+            # round bar with a flat (or any bar with nothing flat underneath): a cap would leave it rocking on
+            # the table - two printed halves round it sit flat, and their cavity holds the flat, so no turning
+            return "Clamshell"
     except Exception:
         pass
     return "Cap"
@@ -356,6 +361,11 @@ def build_one(stock_shape, ops, direction, p):
     cav3d, w = grow(stock, clr)
     if w and style != "Sleeve":           # a sleeve's cavity is made from sections instead
         warnings.append(w)
+    # a grown bar with a flat has spline blends along the flat's edges: cutting with that fails in OCC (the bar is
+    # left solid inside the jig). Then the cavity is the slices grown in 2D, each raised by the clearance too.
+    lift = 0.0
+    if not is_boxlike(stock) and not analytic(cav3d):
+        cav3d, lift = None, clr
 
     # ---- body + cavity per piece: list of (body, cavity, region)
     pieces = []
@@ -372,10 +382,10 @@ def build_one(stock_shape, ops, direction, p):
             body = Part.makeBox(lx, ly, z1 - z0, App.Vector(x0, y0, z0))
             cavity = cav3d
         else:
-            sw = silhouette_sweep(stock, z0, bb.ZMax, +1, clr)
-            cavity = safe_fuse([cav3d, sw])
+            sw = silhouette_sweep(stock, z0, bb.ZMax, +1, clr, lift)
+            cavity = safe_fuse([cav3d, sw]) if cav3d is not None else sw
             outer, w2 = grow(stock, clr + top)
-            if w2:
+            if w2 or not analytic(outer):        # a 2D offset per slice: same outside, no spline blends to slice
                 outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top)
             else:
                 sw2 = silhouette_sweep(outer, z0, outer.BoundBox.ZMax, +1, 0.0)
@@ -496,7 +506,7 @@ def build_one(stock_shape, ops, direction, p):
             cavity = extrude(sec, App.Vector(jx1 + 1.0 - xa, 0, 0))
         else:
             warnings.append("Could not read the stock's cross-section - sleeve made from the stock shape.")
-            cavity = cav3d
+            cavity = cav3d if cav3d is not None else grow(stock, clr)[0]
         pieces.append([body, cavity, region(za - BIG, zb + BIG)])
     else:
         za, zb = bb.ZMin - clr - top, bb.ZMax + clr + top
@@ -505,10 +515,10 @@ def build_one(stock_shape, ops, direction, p):
         if boxlike:
             cav_up = cav_dn = cav3d
         else:
-            s_up = silhouette_sweep(stock, zs, bb.ZMax, +1, clr)
-            s_dn = silhouette_sweep(stock, bb.ZMin, zs, -1, clr)
-            cav_up = safe_fuse([cav3d, s_up])
-            cav_dn = safe_fuse([cav3d, s_dn])
+            s_up = silhouette_sweep(stock, zs, bb.ZMax, +1, clr, lift)
+            s_dn = silhouette_sweep(stock, bb.ZMin, zs, -1, clr, lift)
+            cav_up = safe_fuse([cav3d, s_up]) if cav3d is not None else s_up
+            cav_dn = safe_fuse([cav3d, s_dn]) if cav3d is not None else s_dn
         pieces.append([body.common(r_up), cav_up, r_up])
         pieces.append([body.common(r_dn), cav_dn, r_dn])
 

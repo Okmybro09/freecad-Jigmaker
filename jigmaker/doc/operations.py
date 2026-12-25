@@ -479,7 +479,10 @@ class Drill(Operation):
                 notes.append("drilled from this end only: it breaks through into the hole's far end at %.0f mm"
                              % v.short[h.key])
             if getattr(h, "open_side", False):
-                notes.append("breaks out of the side: clamp hard, ease off as it breaks through")
+                if _solid_round(v.stock, h):
+                    notes.append("a slot's round end - the slot is cut out after")
+                else:
+                    notes.append("breaks out of the side: clamp hard, ease off as it breaks through")
             st = STEP.make(h, entry, d, depth, through, h.diameter, "", "DRILL", family, v.label, notes)
             if tool:
                 st.drill_name, st.drill_d = tool["name"].replace("Drill ", ""), tool["diameter"]
@@ -535,6 +538,7 @@ class ChainDrill(Operation):
             ops = JC.chain_ops(v.model, v.stock, v.direction, p, region=region)
         except Exception:
             return []
+        ops = [st for st in ops if not _in_drilled(v, st)]
         for st in ops:
             st.family, st.op_label = family, v.label
             st.tip_extra = 0.3 * st.drill_d
@@ -823,7 +827,11 @@ class Ream(Operation):
     ALLOW_EXISTING = True
     ICON = "OpReam.svg"
     HELP = "Accurate holes: drills slightly undersize, then reams through a reamer guide."
-    FIELDS = [("App::PropertyBool", "DrillFirst", "Ream", "Also drill the undersize holes (in the drill guide)", True)]
+    FIELDS = [("App::PropertyBool", "DrillFirst", "Ream", "Also drill the undersize holes (in the drill guide)", True),
+              ("App::PropertyBool", "SameSetup", "Ream",
+               "Drill and ream in one setup (recommended): one guide hole, two printed drop-in sleeves - one for the "
+               "undersize drill, one for the reamer - so the reamed hole is where the drill put it. Off: a separate "
+               "reamer guide jig.", True)]
 
     def auto_match(self, v, h, tool):
         return tool is not None and abs(tool["diameter"] - h.diameter) <= 0.05
@@ -843,8 +851,18 @@ class Ream(Operation):
         if t is None:
             return []
         p = v.shop()
+        same = bool(getattr(v.obj, "SameSetup", True))
+        if same and family == "ream":
+            return []                       # reamed in the drill guide (below)
         out = []
         for h, entry, d, depth, through, exists in self.select(v):
+            for st in self._steps(v, p, t, h, entry, d, depth, through, exists, family, same):
+                out.append(st)
+        return out
+
+    def _steps(self, v, p, t, h, entry, d, depth, through, exists, family, same):
+        out = []
+        for family in (("drill", "ream") if same else (family,)):
             if family == "drill":
                 if not v.obj.DrillFirst or exists:
                     continue
@@ -858,6 +876,10 @@ class Ream(Operation):
                 if not through and not getattr(h, "point_bottom", False):
                     tip = 0.5 * dd / math.tan(math.radians(59.0))       # point stops at the modelled floor
                     st.depth, st.tip_extra = max(depth - tip, 0.5), tip
+                if same:
+                    st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["name"].replace("Reamer ", "")
+                    st.notes.append("through the printed drill sleeve - then swap it for the reamer sleeve, don't "
+                                    "unclamp")
                 out.append(st)
             elif family == "ream":
                 notes = ["slow, plenty of oil, don't reverse"]
@@ -867,8 +889,12 @@ class Ream(Operation):
                     rd = max(depth - 1.0, 0.5)
                     notes.append("blind: the last 1 mm stays drill size - model it deeper or use a bottoming "
                                  "reamer if the pin must go right in")
-                out.append(STEP.make(h, entry, d, rd, through, t["diameter"], t["name"].replace("Reamer ", ""),
-                                     "REAM", family, v.label, notes, tip=0.5))
+                st = STEP.make(h, entry, d, rd, through, t["diameter"], t["name"].replace("Reamer ", ""),
+                               "REAM", "drill" if same else family, v.label, notes, tip=0.5)
+                if same:
+                    st.bush_od, st.guide_name = STEP.shared_guide(t["diameter"]), t["name"].replace("Reamer ", "")
+                    st.notes.append("through the reamer sleeve in the same guide hole, still clamped")
+                out.append(st)
         return out
 
 
@@ -1644,6 +1670,8 @@ class SawCut(TemplateOp):
         # next side is that side's to cut - or skipped)
         if not any("too thin to saw" in w for w in out) and outer_slab(v) is None:
             left, missing = JSAW.unfreed(v.stock, v.model, fs, prefer=G.unit(v.direction))
+            if left and missing and set(missing) <= _filed_later(v):
+                left = []                       # the floor is the filing step's (saw the walls, file the floor)
             if left:
                 vol = sum(w.Volume for w in left)
                 if missing:
@@ -1657,6 +1685,56 @@ class SawCut(TemplateOp):
         return out
 
 
+def _in_drilled(v, st):
+    """Is this chain hole (nearly) all inside a hole an earlier operation drilled (a slot's round end)? Drilled
+    holes aren't taken off the in-process stock, so the chain would drill it again."""
+    try:
+        ops = list(tree.operations(v.job))
+        before = ops[:ops.index(v.obj)] if v.obj in ops else []
+        cut = [o.Shape for o in before
+               if getattr(o, "Active", True) and isinstance(o.Proxy, (Drill, Tap, Ream))
+               and o.Shape is not None and not o.Shape.isNull()]
+        if not cut:
+            return False
+        d = G.unit(st.direction)
+        u = d.cross(App.Vector(1, 0, 0)) if abs(d.x) < 0.9 else d.cross(App.Vector(0, 1, 0))
+        u = G.unit(u)
+        w = d.cross(u)
+        c = st.entry - d * (0.5 * st.depth)
+        r = 0.35 * st.drill_d
+        pts = [c] + [c + (u * math.cos(a) + w * math.sin(a)) * r for a in [k * math.pi / 4 for k in range(8)]]
+        inside = sum(1 for q in pts if any(sh.isInside(q, 1e-6, True) for sh in cut))
+        return inside >= 7
+    except Exception:
+        return False
+
+
+def _solid_round(stock, h):
+    """Is there still metal all round this slot end's circle (the slot not cut yet when it's drilled)?"""
+    try:
+        r = h.radius
+        u = h.axis.cross(App.Vector(1, 0, 0)) if abs(h.axis.x) < 0.9 else h.axis.cross(App.Vector(0, 1, 0))
+        u = G.unit(u)
+        w = h.axis.cross(u)
+        t = 0.5 * (h.t0 + h.t1)
+        pts = [h.center + h.axis * t + (u * math.cos(a) + w * math.sin(a)) * (r + 0.5)
+               for a in [2 * math.pi * k / 12.0 for k in range(12)]]
+        return all(stock.isInside(q, 1e-6, True) for q in pts)
+    except Exception:
+        return False
+
+
+def _filed_later(v):
+    """The faces a later Filing guide operation in the same job files down: a saw cut's floor left for it is
+    planned, not forgotten."""
+    try:
+        ops = list(tree.operations(v.job))
+        me = ops.index(v.obj)
+        return {f for o in ops[me + 1:] if isinstance(o.Proxy, FileGuide) for f in (o.Faces or [])}
+    except Exception:
+        return set()
+
+
 class SanderRadius(TemplateOp):
     KIND = "Sander radius"
     FAMILIES = ("sander",)
@@ -1666,7 +1744,7 @@ class SanderRadius(TemplateOp):
             "sets the pivot at the right distance.")
 
     def removed(self, v):
-        return Part.Shape()
+        return JS.sanded_away(v.stock, v.model, v.direction)
 
     def template(self, obj, stock, p):
         v = self.view(obj)
@@ -1674,7 +1752,11 @@ class SanderRadius(TemplateOp):
         return JigResult.of(JS.sander_pivots(v.model, v.direction, p, App.Vector(bb.XMax + 20, bb.YMin, bb.ZMin)))
 
     def describe(self, v):
-        return ["SAND R%.2f round end%s" % (R, "" if h else " (no pivot hole!)")
+        u = v.units
+        fmt = (lambda q: '(%.3f, %.3f, %.3f) in' % (q.x / 25.4, q.y / 25.4, q.z / 25.4)) if u == "inch" else \
+            (lambda q: "(%.2f, %.2f, %.2f) mm" % (q.x, q.y, q.z))
+        return ["SAND R%.2f round end%s" % (R, (" - pivots on the hole at %s" % fmt(G.vec(h.center))) if h
+                                              else " (no pivot hole!)")
                 for R, h in JS.radius_arcs(v.model, v.direction)]
 
 

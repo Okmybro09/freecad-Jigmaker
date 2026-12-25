@@ -12,6 +12,36 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.7: fewer jigs, less plastic, round bar that can't turn
+
+A pass over the whole workbench for home shop sense: how many jigs a part takes, how much filament, how many
+setups, and what the walk-through asks. Three new everyday test parts (a shaft with a D-flat and a cross hole, a
+plate with rounded corners and a slot, a linkage arm with round ends) found most of these.
+
+* **Reamed holes share the drill guide.** Drill and ream in one setup (new *Same setup* setting, on by default): one
+  guide hole, a printed drill sleeve, then a printed reamer sleeve in the same hole without unclamping. It used to
+  make a second jig just for the reamer.
+* **Filament estimate counts your infill.** Jigs print with walls plus infill, not solid: the estimate (and the
+  README's filament total) now uses 4 walls and your infill (new *Infill you print with* setting, 25 % to start).
+  The bracket test part's jigs: about 226 g, not 338 g. The setup sheet and README say the slicer settings.
+* **Round bar: the flat comes first.** A round bar has nothing to stop it turning, so the flat is the first datum:
+  cut to length, then the flat (sawn at its shoulder, filed in the cradle), then the holes. The drill guide's cavity
+  holds the flat, so a cross hole comes out square to it. The drill guide on a bar with a flat is a two-piece
+  clamshell that sits flat (a cap left it rocking on the table).
+* **Flats on round bar:** the bar's end face beside a flat isn't sawn any more ("nothing to saw there"); the saw no
+  longer warns that the floor is still attached when the filing step right after takes it off; the filing cradle no
+  longer calls a flat on round bar "closed in on every side"; and it tells you to turn the bar so the saw cut is on
+  top.
+* **Rounded or chamfered corners go straight to the file template** when each corner is only a little metal (up to
+  about 300 mm³): no Dremel router pass and no router template.
+* **Slots:** the walk-through asks about a slot's round ends as slot ends (drill or skip - not tap or ream), the
+  chain drill runs one row down a narrow slot's middle, and it doesn't drill the already-drilled ends again.
+* **Round ends on holes can be sanded on a pivot:** the walk-through offers *Sand the round ends on a pivot (disc
+  sander)* when every round end has a hole at its centre. Both ends of a linkage arm use one plate and one setting;
+  the sheet says what to use as the pin (the shank of a drill bit that size).
+* **Fixed:** a drill guide on a bar with a flat could take many minutes (or end up with the bar solid inside the
+  jig); the menu's *Run workflow tests* no longer needs anything FreeCAD doesn't ship to build its threaded parts.
+
 ## What's new in 1.9.6: fixes from a full workflow run
 
 A fresh test part run end to end (a bracket with a step, a modelled M6 thread, a countersunk hole in the step's

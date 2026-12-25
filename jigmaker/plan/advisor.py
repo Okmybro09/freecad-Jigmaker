@@ -1,6 +1,7 @@
 """The advisor: reads a part and says, in plain words, which operations it needs - and adds them only when you
 press Add suggested operations (you tick which groups). Nothing is added or generated on its own."""
 import FreeCAD as App
+import Part
 
 from ..doc import job as JOB
 from ..doc import operations as OPS
@@ -334,7 +335,10 @@ def advise(job):
         if windows:
             out.append("%d window(s) through the plate: Chain drill (round the window, from the face), then a Filing "
                        "guide to finish the edges." % windows)
-        if differs:
+        if differs and pl.get("outline_file"):
+            out.append("Rounded / chamfered corners: only a little metal, so straight to a Filing guide (saw the "
+                       "corner off close to the line first if you like).")
+        elif differs:
             out.append("A shaped outline: %s, then a Filing guide (or Sander radius for round ends round holes)." %
                        ("Dremel profile (it has curves)" if curved else "Straightedge cut (all straight edges)"))
     steps, pockets = {}, {}
@@ -611,7 +615,8 @@ def questions(job):
             opts.append(("tap", "A threaded hole - drill and tap it",
                          "Drilled at the tap drill size and tapped in the same setup, through printed sleeves. "
                          "Pick the thread below (the closest to this hole come first)."))
-        ream = None if (th or m) else TL.match_diameter(lib, "Reamer", d, tol=0.1)
+        slot_end = bool(hs[0].open_side)
+        ream = None if (th or m or slot_end) else TL.match_diameter(lib, "Reamer", d, tol=0.1)
         if ream is not None and not hs[0].cbore_info:
             opts.append(("ream", "A reamed hole (an accurate fit)",
                          "Drilled undersize, then reamed with the %s - for dowel pins or a shaft."
@@ -634,11 +639,15 @@ def questions(job):
                 text += " No tap in the library matches it exactly - pick the closest below."
         elif m:
             text += " The model says they're threaded: %s (%s)." % (m[0]["thread"], m[1])
-        elif sized:
+        elif sized and not slot_end:
             text += (" That's the tap drill size for %s - but a plain hole can't say if it's threaded." %
                      " / ".join(t["thread"] for t in sized[:2]))
+        if slot_end:
+            text = ("%d round end(s) of a slot, %s, from the %s: drilled to size first, while the slot is still "
+                    "solid metal - the middle is cut out after, and the drill makes the round ends for you."
+                    % (len(hs), f(d), side))
         title = ("Threaded hole(s) %s from the %s" % (m[0]["thread"], side) if m else
-                 "Hole(s) %s from the %s" % (f(d), side))
+                 ("Slot end(s) %s from the %s" if slot_end else "Hole(s) %s from the %s") % (f(d), side))
         qs.append(_q("hole:%s:%.2f:%s" % (side, d, keys[0]), title, text, opts,
                      "tap" if m else "drill", faces=[fc for h in hs for fc in h.faces[:1]],
                      extra=dict(holes=keys, taps=[t["name"] for t in cands] or ([m[0]["name"]] if m else []),
@@ -656,9 +665,17 @@ def questions(job):
                      faces=[fl["face"] for fl in pl["flats"]]))
     ol = pl.get("outline")
     if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
+        sandable = not ol[0] and sand_only(job, pl)
         qs.append(_q("outline", "The plate's outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""),
-                     "Cut round a printed template, then filed to its edge.",
-                     [("yes", "Cut it", ""), ("skip", "Skip it", "")], "yes"))
+                     ("The corners are only a little metal: filed straight to a printed template's edge (saw "
+                      "each corner off close to the line first if you like)." if pl.get("outline_file") and not ol[0]
+                      else "Cut round a printed template, then filed to its edge."),
+                     [("yes", "File it" if pl.get("outline_file") and not ol[0] else "Cut it", "")] +
+                     ([("sand", "Sand the round ends on a pivot (disc sander)",
+                        "Saw each corner off close to the line, then swing the part on a pin through its hole "
+                        "against the disc: perfectly round and centred on the hole. One printed plate + gauge.")]
+                      if sandable else []) +
+                     [("skip", "Skip it", "")], "yes"))
     return qs
 
 
@@ -851,7 +868,12 @@ def add_suggested(job, only=None, answers=None):
         side = {"X": "+X (Right)", "Y": "+Y (Back)", "Z": "+Z (Top)"}[pl["plate"]]
         if windows and OPS.ChainDrill not in mine:
             made.append(program.add(job, OPS.ChainDrill, side, auto=True))
-        if differs:
+        sand = ans.get("outline") == "sand" and not windows
+        if sand and OPS.SanderRadius not in mine:
+            made.append(program.add(job, OPS.SanderRadius, side, auto=True))
+        if sand and sand_only(job, pl):
+            differs = False                         # the disc finishes every round end: nothing to file
+        if differs and not pl.get("outline_file") and not sand:   # small corners only: the file does them
             cls = OPS.DremelProfile if curved else OPS.Straightedge
             if cls not in mine:
                 th = {"X": stock.BoundBox.XLength, "Y": stock.BoundBox.YLength,
@@ -871,8 +893,7 @@ def add_suggested(job, only=None, answers=None):
                     if d in made:
                         made.remove(d)
                     program.remove(job, d)
-    if not rd:
-        shop_order(job, plate=bool(pl.get("plate")))
+    shop_order(job, plate=bool(pl.get("plate")), round_bar=bool(rd))   # round bar too: cut to length first
     program.renumber(job)
     program.refresh_chain(job)
     if not rd and any(isinstance(o.Proxy, OPS.Countersink) for o in made):
@@ -947,7 +968,26 @@ def _all_late(o):
         return False
 
 
-def shop_order(job, plate=False):
+def sand_only(job, pl):
+    """Are the plate's round ends all on a hole to pivot on, and is that all there is to its outline (straight
+    edges are the bar's own)? Then a disc sander on a pivot does the whole outline."""
+    try:
+        from ..jigs import sander as JS
+        model = part_shape(job.Model)
+        side = {"X": App.Vector(1, 0, 0), "Y": App.Vector(0, 1, 0), "Z": App.Vector(0, 0, 1)}[pl["plate"]]
+        arcs = JS.radius_arcs(model, side)
+        if not arcs or any(h is None for _, h in arcs):
+            return False
+        mb = model.BoundBox
+        st = job.Stock.Shape.common(Part.makeBox(mb.XLength, mb.YLength, mb.ZLength,
+                                                 App.Vector(mb.XMin, mb.YMin, mb.ZMin)))   # cut to length / size
+        waste = st.cut(model).Volume
+        return waste > 1e-3 and waste - JS.sanded_away(st, model, side).Volume < 0.5
+    except Exception:
+        return False
+
+
+def shop_order(job, plate=False, round_bar=False):
     """Suggested operations run in shop order, also when their groups were added one at a time, so that every jig
     locates on something the earlier steps finished and its own cuts don't remove:
       cut to length / to size  - the ends and the factory faces become the datums;
@@ -956,6 +996,8 @@ def shop_order(job, plate=False):
       shaping (steps, pockets, outline, windows, filing) - every template pins into those holes, so it can't
           shift when a cut takes away an edge it would otherwise have sat against;
       sander radius last - it pivots on a hole round the finished outline.
+    On round bar the flats come before the holes: a round bar has no face to stop it turning, so the first flat
+    is the datum - every later jig's cradle is the bar with that flat in it, and the holes come out square to it.
     Only suggested operations move."""
     shaping = (OPS.SawCut, OPS.DremelPocket) + (() if plate else (OPS.ChainDrill,))
     holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore, OPS.Punch)
@@ -976,6 +1018,8 @@ def shop_order(job, plate=False):
                               OPS.Counterbore].index(type(o.Proxy))
         if isinstance(o.Proxy, OPS.MillBushing):
             return 2
+        if isinstance(o.Proxy, shaping + (OPS.FileGuide,)) and round_bar:
+            return 0.5 if isinstance(o.Proxy, OPS.SawCut) else 0.6
         if isinstance(o.Proxy, shaping):
             return 3
         if isinstance(o.Proxy, OPS.SanderRadius):

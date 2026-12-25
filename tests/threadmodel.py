@@ -4,13 +4,17 @@ import math
 
 import FreeCAD as App
 import Part
-from OCP.gp import gp_Pnt2d, gp_Dir2d, gp_Ax3, gp_Pnt, gp_Dir
-from OCP.Geom import Geom_CylindricalSurface
-from OCP.Geom2d import Geom2d_Line
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire, BRepBuilderAPI_MakePolygon
-from OCP.BRepLib import BRepLib
-from OCP.GeomAbs import GeomAbs_Shape
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
+try:                    # the test kernel (OCP); inside FreeCAD (Run workflow tests) FreeCAD's own Part does it
+    from OCP.gp import gp_Pnt2d, gp_Dir2d, gp_Ax3, gp_Pnt, gp_Dir
+    from OCP.Geom import Geom_CylindricalSurface
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire, BRepBuilderAPI_MakePolygon
+    from OCP.BRepLib import BRepLib
+    from OCP.GeomAbs import GeomAbs_Shape
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
+    HAVE_OCP = True
+except ImportError:
+    HAVE_OCP = False
 
 
 def _xdir(d):
@@ -18,6 +22,21 @@ def _xdir(d):
     x = x - d * x.dot(d)
     x.normalize()
     return x
+
+
+def _groove_freecad(origin, d, x, length, r_sp, poly_pts, pitch):
+    """The same sweep with FreeCAD's own Part (no OCP): a helix along +Z, the profile at its start, Frenet, then
+    placed on the axis."""
+    helix = Part.makeHelix(pitch, length, r_sp)
+    prof = Part.makePolygon([App.Vector(*p) for p in poly_pts] + [App.Vector(*poly_pts[0])])
+    solid = helix.makePipeShell([prof], True, True)          # makeHelix gives a Wire
+    z = App.Vector(0, 0, 1)
+    rot = App.Rotation(z, d) if abs(d.dot(z)) < 0.999999 else (App.Rotation() if d.z > 0 else
+                                                               App.Rotation(App.Vector(1, 0, 0), 180))
+    xr = rot.multVec(App.Vector(1, 0, 0))
+    spin = App.Rotation(d, math.degrees(math.atan2(xr.cross(x).dot(d), xr.dot(x))))
+    solid.Placement = App.Placement(origin, spin.multiply(rot))
+    return solid
 
 
 def groove(origin, axis, length, d_minor, d_major, pitch, external=False, phase=0.0):
@@ -31,6 +50,14 @@ def groove(origin, axis, length, d_minor, d_major, pitch, external=False, phase=
     r_out = d_major / 2.0 + (0.05 if external else 0.0)
     r_sp = r_out if external else r_in
     o = App.Vector(origin.x, origin.y, origin.z)
+    if not HAVE_OCP:
+        w_ = 0.86 * pitch
+        fl_ = 0.06 * pitch
+        if external:
+            pts = [(r_out, 0, -w_ / 2), (d_minor / 2.0, 0, -fl_), (d_minor / 2.0, 0, fl_), (r_out, 0, w_ / 2)]
+        else:
+            pts = [(r_in, 0, -w_ / 2), (r_out, 0, -fl_), (r_out, 0, fl_), (r_in, 0, w_ / 2)]
+        return _groove_freecad(o, d, x, length, r_sp, pts, pitch)
     ax3 = gp_Ax3(gp_Pnt(o.x, o.y, o.z), gp_Dir(d.x, d.y, d.z), gp_Dir(x.x, x.y, x.z))
     surf = Geom_CylindricalSurface(ax3, r_sp)
     turns = length / pitch

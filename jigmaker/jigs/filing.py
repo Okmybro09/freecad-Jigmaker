@@ -26,8 +26,20 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
     R_ = G.xform(rem, frame)
     sb, rb = S.BoundBox, R_.BoundBox
     zf = rb.ZMin
-    open_y = rb.YMin <= sb.YMin + 0.05 and rb.YMax >= sb.YMax - 0.05
-    open_x = rb.XMin <= sb.XMin + 0.05 and rb.XMax >= sb.XMax - 0.05
+
+    def _open(S, rb):
+        # open where the waste reaches the bar's sides at the floor's height (on round bar that's the chord, not
+        # the bar's full width: the curve falls away below the flat)
+        try:
+            cap = S.common(Part.makeBox(S.BoundBox.XLength + 2, S.BoundBox.YLength + 2,
+                                        S.BoundBox.ZMax - rb.ZMin + 1,
+                                        App.Vector(S.BoundBox.XMin - 1, S.BoundBox.YMin - 1, rb.ZMin + 0.01)))
+            cb = cap.BoundBox if cap.Volume > 1e-6 else S.BoundBox
+        except Exception:
+            cb = S.BoundBox
+        return (rb.YMin <= cb.YMin + 0.05 and rb.YMax >= cb.YMax - 0.05,
+                rb.XMin <= cb.XMin + 0.05 and rb.XMax >= cb.XMax - 0.05)
+    open_y, open_x = _open(S, rb)
     turn = None
     if not open_y and open_x:
         # stroke along X instead: turn the frame a quarter round so the stroke is along Y
@@ -59,6 +71,14 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
     back = frame.inverse()
     sh = G.xform(body, back)
     notes.append("All printed - nothing to buy: the cradle's two side rails stop exactly at the flat's height.")
+    try:
+        rnd = any(isinstance(f.Surface, Part.Cylinder) and f.Surface.Radius >= 0.45 * min(sb.YLength, sb.ZLength)
+                  for f in S.Faces)
+    except Exception:
+        rnd = False
+    if rnd:
+        notes.append("Round bar can turn in the cradle: before you file, turn it until the saw cut (or the flat "
+                     "you've started) is straight up, square to the rails - then hold it down while you file.")
     width = rb.XLength
     if rb.XMin > sb.XMin + 0.05 or rb.XMax < sb.XMax - 0.05:
         notes.append("Then square the end wall(s) of the flat to the line with the file's toothed edge, safe edge "

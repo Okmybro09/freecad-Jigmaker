@@ -157,6 +157,16 @@ def as_solid(shape, probe=None):
     return big if not others else Part.makeCompound([big] + others)
 
 
+def analytic(shape):
+    """Every face a plane, cylinder, cone, sphere or torus. A grown bar with a flat gets offset / spline blends
+    along the flat's edges; slicing those over and over (silhouette_sweep) can take OCC many minutes."""
+    kinds = tuple(getattr(Part, n) for n in ("Plane", "Cylinder", "Cone", "Sphere", "Toroid") if hasattr(Part, n))
+    try:
+        return all(isinstance(f.Surface, kinds) for f in shape.Faces)
+    except Exception:
+        return False
+
+
 def grow(shape, clearance):
     """Offset a solid outward by clearance (fit gap). Returns (solid, warning)."""
     if clearance <= 1e-6:

@@ -912,6 +912,103 @@ def run_countersink_on_a_step_floor_goes_after_the_saw(doc):
     return j, {}
 
 
+@case
+def run_round_bar_flat_then_cross_hole(doc):
+    """A shaft with a D-flat at one end and a cross hole: cut to length, then the flat (sawn at its shoulder, filed
+    in the cradle - the bar's end face is no wall to saw), THEN the hole, so the drill guide's cavity holds the flat
+    and the hole comes out square to it. The drill guide sits flat (a clamshell, not a cap that rocks)."""
+    s = Part.makeCylinder(5, 60, V(0, 0, 0), V(1, 0, 0))
+    s = s.cut(Part.makeBox(20, 12, 5, V(40, -6, 3.5))).cut(Part.makeCylinder(1.5, 20, V(15, 0, -10)))
+    j = job_for(doc, "RunShaftFlat", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Round bar",
+                LengthAllowance=3)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j, answers={q["key"]: q["default"] for q in AD.questions(j)})
+    j.Document.recompute()
+    ops = jm.operations(j)
+    kinds = [type(o.Proxy) for o in ops]
+    assert kinds == [OPS.Cutoff, OPS.SawCut, OPS.FileGuide, OPS.Drill], [o.Label for o in ops]
+    assert list(ops[1].Faces) == ["Face4"], list(ops[1].Faces)
+    assert not any("free the waste" in w or "no stock in front" in w for w in ops[1].Warnings), list(ops[1].Warnings)
+    jigs = jm.generate(j)
+    j.Document.recompute()
+    fg = [x for x in jigs if "Filing" in x.Label][0]
+    assert not any("closed in" in w for w in fg.Warnings), list(fg.Warnings)
+    dg = [x for x in jigs if "Drill guide" in x.Label][0]
+    assert not any("rock" in w for w in dg.Warnings), list(dg.Warnings)
+    dg.ExplodeDistance = 0.0
+    j.Document.recompute()
+    st = OPS.View(ops[3]).stock.copy()
+    st.Placement = App.Placement(V(), App.Rotation(V(1, 0, 0), 8)).multiply(st.Placement)
+    assert dg.Shape.common(st).Volume > 0.5, "the drill guide lets the bar turn"
+    return j, {}
+
+
+@case
+def run_rounded_plate_with_a_slot(doc):
+    """R5 corners and a 6 mm slot with round ends: the slot ends are asked about as slot ends (no tap / ream), the
+    chain drill puts one row down the slot's middle and doesn't drill the ends again, and the corners - a few mm3
+    each - go straight to the filing template (no Dremel router)."""
+    b = Part.makeBox(50, 30, 4)
+    b = b.makeFillet(5, [e for e in b.Edges if abs(e.BoundBox.ZLength - 4) < 1e-6])
+    slot = Part.makeBox(14, 6, 10, V(18, 12, -3)).fuse([Part.makeCylinder(3, 10, V(18, 15, -3)),
+                                                        Part.makeCylinder(3, 10, V(32, 15, -3))])
+    b = b.cut(slot).removeSplitter().cut([Part.makeCylinder(2.25, 10, V(x, 15, -3)) for x in (7, 43)])
+    j = job_for(doc, "RunSlotPlate", b, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=3)
+    from jigmaker.plan import advisor as AD
+    qs = AD.questions(j)
+    se = [q for q in qs if q["title"].startswith("Slot end")]
+    assert se and [o[0] for o in se[0]["options"]] == ["drill", "skip"], [q["title"] for q in qs]
+    AD.add_suggested(j, answers={q["key"]: q["default"] for q in qs})
+    j.Document.recompute()
+    ops = jm.operations(j)
+    assert not any(isinstance(o.Proxy, (OPS.DremelProfile, OPS.Straightedge)) for o in ops), [o.Label for o in ops]
+    ch = [o for o in ops if isinstance(o.Proxy, OPS.ChainDrill)][0]
+    pts = [l for l in ch.Program if l.startswith("CHAIN")]
+    assert len(pts) == 2 and all("15.00, 4.00" in l for l in pts), list(ch.Program)
+    return j, {}
+
+
+@case
+def run_arm_round_ends_sanded_on_pivots(doc):
+    """A linkage arm (R10 ends round its two holes): the walk-through offers the disc sander on a pivot; chosen, it
+    does the whole outline - one pivot plate for both ends (same radius, same pin), nothing left to file."""
+    arm = Part.makeBox(60, 20, 6, V(10, 0, 0)).fuse([Part.makeCylinder(10, 6, V(10, 10, 0)),
+                                                    Part.makeCylinder(10, 6, V(70, 10, 0))]).removeSplitter()
+    arm = arm.cut([Part.makeCylinder(3, 10, V(x, 10, -2)) for x in (10, 70)])
+    j = job_for(doc, "RunArm", arm, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=3)
+    from jigmaker.plan import advisor as AD
+    qs = AD.questions(j)
+    q = [q for q in qs if q["key"] == "outline"][0]
+    assert "sand" in [o[0] for o in q["options"]], q["options"]
+    AD.add_suggested(j, answers={q["key"]: ("sand" if q["key"] == "outline" else q["default"]) for q in qs})
+    j.Document.recompute()
+    ops = jm.operations(j)
+    assert [type(o.Proxy) for o in ops] == [OPS.Cutoff, OPS.Drill, OPS.SanderRadius], [o.Label for o in ops]
+    jigs = jm.generate(j)
+    j.Document.recompute()
+    sp = [x for x in jigs if "Sander" in x.Label][0]
+    assert len(sp.Shape.Solids) == 2, "one plate + one gauge for both ends: %d pieces" % len(sp.Shape.Solids)
+    return j, {}
+
+
+@case
+def run_ream_shares_the_drill_guide(doc):
+    """A reamed dowel hole: drilled and reamed in one setup through printed sleeves in the same guide hole - one
+    drill guide, no second jig for the reamer; turned off, the reamer gets its own guide again."""
+    s = Part.makeBox(40, 20, 10).cut(cyl(20, 10, 3.0))
+    j = job_for(doc, "RunReamShared", s, StockType="Bounding box")
+    jm.add(j, OPS.Ream, tool=tool("Reamer 6 mm H7"))
+    j.Document.recompute()
+    jigs = jm.generate(j)
+    j.Document.recompute()
+    assert len(jigs) == 1 and "Drill guide" in jigs[0].Label, [x.Label for x in jigs]
+    r = jm.operations(j)[0]
+    assert any("REAM" in l for l in r.Program) and any("DRILL" in l for l in r.Program), list(r.Program)
+    return j, {}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

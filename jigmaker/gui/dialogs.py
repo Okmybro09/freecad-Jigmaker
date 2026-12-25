@@ -55,12 +55,15 @@ def settings_dialog():
     w_speeds = QtWidgets.QLineEdit(s["PressSpeeds"])
     w_speeds.setPlaceholderText("e.g. 620, 1100, 1720, 2340, 3100  (empty = show calculated rpm)")
     w_dens = QtWidgets.QLineEdit(s["PrintDensity"])
+    w_infill = _spin(0.0, 100.0, settings.number("PrintInfill", 25.0), " %", decimals=0, step=5,
+                     tip="The infill you slice the jigs with - for the filament estimate and the slicer note on the "
+                         "sheet. 20-30 % is plenty: the walls carry the guide holes.")
     w_bed = QtWidgets.QLineEdit("%s x %s" % (s["BedX"], s["BedY"]))
     w_bed.setToolTip("Your printer's bed in mm, e.g. 220 x 220. Bigger jigs print as tiles that peg together.")
     for label, w in (("Drill set I own", w_set), ("Match holes to", w_match), ("My drills", w_mine),
                      ("Default material", w_mat), ("Setup sheet units", w_units),
                      ("Drill press speeds (rpm)", w_speeds), ("Filament density (g/cm³)", w_dens),
-                     ("Printer bed (mm)", w_bed)):
+                     ("Infill you print with", w_infill), ("Printer bed (mm)", w_bed)):
         fl.addRow(label, w)
     fit = QtWidgets.QLabel("<b>Your printer's fit</b> (from the fit-test coupon) - used for every new jig:")
     fit.setWordWrap(True)
@@ -91,7 +94,7 @@ def settings_dialog():
         return False
     settings.save(dict(DrillSet=w_set.currentText(), DrillMatch=w_match.currentText(), MyDrills=w_mine.text(),
                        Material=w_mat.currentText(), Units=w_units.currentText(), PressSpeeds=w_speeds.text(),
-                       PrintDensity=w_dens.text(), HoleCompensation="%.3f" % w_comp.value(),
+                       PrintDensity=w_dens.text(), PrintInfill="%.0f" % w_infill.value(), HoleCompensation="%.3f" % w_comp.value(),
                        Clearance="%.3f" % w_clr.value(), Engrave="1" if w_eng.isChecked() else "0",
                        Bushings=w_bush.currentText(), **bed_values(w_bed.text())))
     bad = [t for t in w_mine.text().split(",") if t.strip() and drills.parse(t) is None]

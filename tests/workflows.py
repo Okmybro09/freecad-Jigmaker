@@ -323,7 +323,7 @@ def wf_ream_dowel(doc):
     set_stock(job, StockType="Bounding box")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Ream, tool=tool("Reamer 6 mm H7"))
-    return job, dict(min_jigs=2, sheet_has=("REAM",))
+    return job, dict(min_jigs=1, sheet_has=("REAM",))      # drilled and reamed in one guide since 1.9.7
 
 
 def wf_bracket_rework_existing(doc):
@@ -774,7 +774,7 @@ def wf_every_operation(doc):
                 ("later guides pin into the reamed holes",
                  all(any("6.00 mm hole" in pg for pg in x.PegInfo) for x in late), [list(x.PegInfo) for x in late]),
                 ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")]
-    return j, dict(min_jigs=14, checks=checks, expect_warn="measure your angle grinder", exact=True,
+    return j, dict(min_jigs=13, checks=checks, expect_warn="measure your angle grinder", exact=True,
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
 

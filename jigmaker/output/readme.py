@@ -8,6 +8,7 @@ from ..doc import tree
 from ..plan import shopping as SH
 from ..plan import shopsteps
 from ..shop import prices as PR
+from ..shop import settings as ST
 
 W = 72
 
@@ -76,6 +77,11 @@ def _len(mm, inch):
 
 def _size(a, b, inch):
     return ('%.2f" x %.2f"' % (a / 25.4, b / 25.4)) if inch else "%.0f x %.0f mm" % (a, b)
+
+
+def _wrap(text, width=100):
+    import textwrap
+    return textwrap.wrap(text, width)
 
 
 def readme(job, rows, files, base, folder_name):
@@ -183,5 +189,5 @@ def readme(job, rows, files, base, folder_name):
     for f in extra:
         out.append("  extra: %s" % f)
     out += ["", "Every jig is printed plastic - no dowel pins, strips or other hardware - except a mill guide's",
-            "steel bushing. Use 4+ walls / perimeters; no supports needed.", ""]
+            "steel bushing."] + _wrap(ST.slicer_note()) + [""]
     return "\n".join(out) + "\n"

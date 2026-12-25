@@ -73,7 +73,31 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
                 return
         pts.append((x, y, kind, ps))
 
+    def centre_line(w):
+        """A narrow straight slot: its chain loop is a thin racetrack - one row of holes down the middle (end to
+        end, a pitch apart) instead of two rows hugging its sides. None if the loop isn't one."""
+        try:
+            fb = Part.Face(w).BoundBox
+        except Exception:
+            return None
+        long_x = fb.XLength >= fb.YLength
+        L, wd = (fb.XLength, fb.YLength) if long_x else (fb.YLength, fb.XLength)
+        if wd > 0.5 * pitch or L < pitch:
+            return None
+        n = max(1, int(round(L / pitch)))
+        cx, cy = 0.5 * (fb.XMin + fb.XMax), 0.5 * (fb.YMin + fb.YMax)
+        out = []
+        for k in range(n + 1):
+            t = -0.5 * L + L * k / n
+            out.append(App.Vector(cx + t, cy, 0) if long_x else App.Vector(cx, cy + t, 0))
+        return out
+
     for w in wires:
+        line = centre_line(w) if w.isClosed() else None
+        if line:
+            for i, q in enumerate(line):
+                add(q.x, q.y, "CHAIN", "A" if i % 2 == 0 else "B")
+            continue
         try:
             n = max(2, int(math.ceil(w.Length / pitch)))
             if w.isClosed() and n % 2:

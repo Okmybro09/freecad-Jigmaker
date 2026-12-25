@@ -344,17 +344,17 @@ def make_extras(job, rows, folder, base):
     for r in rows:      # drop-in sleeves: a drill (and a tap) through the same guide hole without unclamping
         s = r["setup"]
         for op in r["ops"]:
-            if op.kind not in ("DRILL", "TAP") or getattr(op, "bush_od", 0) <= 0:
+            if op.kind not in ("DRILL", "TAP", "REAM") or getattr(op, "bush_od", 0) <= 0:
                 continue
             comp = s.HoleCompensation.Value
             g = guide_length(s, op) or max(12.0, s.GuideLength.Value)
             steel = getattr(op, "steel", None)
             # in a steel bushing the sleeve slides into the bushing's ground bore; otherwise into the printed hole
             od = steel.bore - 0.15 if steel is not None else op.bush_od + 2 * comp - 0.25
-            idia = op.drill_d + 2 * comp + (0.1 if op.kind == "TAP" else 0.0)
+            idia = op.drill_d + 2 * comp + {"TAP": 0.1, "REAM": 0.05}.get(op.kind, 0.0)
             if od - idia < 0.3:
                 continue                # the tool fills the guide itself (an end mill's shank): no sleeve
-            what = "tap" if op.kind == "TAP" else "drill"
+            what = {"TAP": "tap", "REAM": "reamer"}.get(op.kind, "drill")
             key = (round(od, 2), round(idia, 2), round(g, 1))
             if key not in made:
                 fn = "%s_sleeve_%s_%s_for_%s.stl" % (base, what, _safe("%.2f" % op.bush_od), _safe(op.drill_name))
