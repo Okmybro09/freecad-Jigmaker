@@ -626,8 +626,11 @@ def audit_countersink_on_a_step_floor(doc):
     s = s.cut(cyl(10, 10, 2.25)).cut(Part.makeCylinder(4.0, 4.0, V(10, 10, 11)))
     j = job_for(doc, "AuditCsinkFloor", s, StockType="Standard stock (catalog)", Catalog="Metric",
                 Profile="Flat bar", LengthAllowance=0)
-    from jigmaker.plan import advisor as AD
-    AD.add_suggested(j)
+    # in this order by hand (Auto-program puts the countersink after the saw cut, where it's guided)
+    jm.add(j, OPS.Drill)
+    jm.add(j, OPS.Countersink, tool=tool("Countersink 90° 12.4 mm"))
+    o = jm.add(j, OPS.SawCut, tool=tool("Hacksaw"))
+    o.Faces = [face(s, facing("x", 1, 20)), face(s, W.up(8))]
     return j, {"expect": "still covered by waste"}
 
 
@@ -861,6 +864,52 @@ def bug_modelled_thread_under_a_counterbore(doc):
     assert len(taps) == 1 and taps[0].ToolName == "Tap M8x1.25" and taps[0].Direction == "+Z (Top)", \
         [(o.Label, o.Direction) for o in jm.operations(j)]
     return j, {"overcut_ok": True}
+
+
+# ------------------------------------------------------------------------------- 1.9.6: from the full workflow run
+@case
+def run_hole_breaks_into_another_hole(doc):
+    """A hole from the left end that breaks into a vertical hole inside the part: drilled from the left only, just
+    through into it - never from the right end through 50 mm of the part."""
+    s = plate(60, 24, 14, [cyl(12, 12, 3.0)]).cut(Part.makeCylinder(1.65, 10, V(0, 12, 7), V(1, 0, 0)))
+    j = job_for(doc, "RunBreakIn", s)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    sides = sorted(o.Direction for o in jm.operations(j) if isinstance(o.Proxy, OPS.Drill))
+    assert "+X (Right)" not in sides and "-X (Left)" in sides, sides
+    return j, {}
+
+
+@case
+def run_file_to_size_no_thin_posts(doc):
+    """1 mm off the back and 1 mm off the top of a flat bar: each filed right across the bar - no stop posts on a
+    0.6 mm rim (it used to print weak)."""
+    s = Part.makeBox(60, 24, 14)
+    j = job_for(doc, "RunFileThin", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=0)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    return j, {}
+
+
+@case
+def run_countersink_on_a_step_floor_goes_after_the_saw(doc):
+    """A countersink in a step's floor: Auto-program puts the Countersink after the Saw cut that uncovers the
+    floor, so it's guided like any other - no hand step."""
+    s = Part.makeBox(60, 24, 14).cut(Part.makeBox(21, 26, 4, V(40, -1, 10)))
+    s = s.cut(cyl(50, 12, 3.3)).cut(Part.makeCone(0, 6.4, 6.4, V(50, 12, 10 - 6.4)))
+    j = job_for(doc, "RunCsinkOrder", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar",
+                LengthAllowance=0)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j)
+    j.Document.recompute()
+    labels = [o.Label for o in jm.operations(j)]
+    cs = [i for i, o in enumerate(jm.operations(j)) if isinstance(o.Proxy, OPS.Countersink)]
+    sw = [i for i, o in enumerate(jm.operations(j)) if isinstance(o.Proxy, OPS.SawCut) and "to size" not in o.Label]
+    assert cs and sw and cs[0] > sw[0], labels
+    o = jm.operations(j)[cs[0]]
+    assert not any("still covered by waste" in w for w in o.Warnings), list(o.Warnings)
+    return j, {}
 
 
 # ------------------------------------------------------------------------------- mixed / whole-job abuse

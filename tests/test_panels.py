@@ -616,3 +616,17 @@ def test_tap_panel_without_a_tool_or_holes():
     p = PN.OperationPanel(o)
     assert p.thread_pic is None
     p.reject()
+
+
+def test_fit_coupon_keeps_to_a_few_sizes():
+    """The coupon tests one hole oversize for every size: up to 4 sizes spread over the range (big countersink
+    bodies left off), near-equal sizes once - not a hole for every guide."""
+    from jigmaker.output import post
+    many = [("3.3", 3.3), ("3.4", 3.45), ("5.0", 5.0), ("5.8", 5.8), ("6.0", 6.0), ("6.6", 6.6), ("8.5", 8.5),
+            ("csink", 16.5)]
+    got = post.coupon_sizes(many)
+    assert len(got) == 4 and got[0][1] == 3.3 and got[-1][1] == 8.5, got
+    assert post.coupon_sizes([("csink", 16.5)]) == [("csink", 16.5)]
+    c = post.fit_coupon(got, 0.1, post.COUPON_THICK, 0.25)
+    bb = c.BoundBox
+    assert bb.ZLength == post.COUPON_THICK and bb.XLength < 110 and bb.YLength < 60, (bb.XLength, bb.YLength)

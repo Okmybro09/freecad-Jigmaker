@@ -192,7 +192,12 @@ class Operation(P.Proxy):
         return View(obj)
 
     def holes(self, v):
-        return H.find_holes(v.model)
+        # once per run: an operation asks for its holes from its program, warnings, removal and steps, and on a
+        # part with a modelled thread every look is slow
+        got = getattr(v, "_holes", None)
+        if got is None:
+            got = v._holes = H.find_holes(v.model)
+        return got
 
     def auto_match(self, v, h, tool):
         """Auto selection: does this hole suit this operation?"""
@@ -206,6 +211,12 @@ class Operation(P.Proxy):
         return self.select(v)
 
     def select(self, v):
+        got = getattr(v, "_selected", None)
+        if got is None:
+            got = v._selected = self._select(v)
+        return list(got)
+
+    def _select(self, v):
         obj = v.obj
         D = v.direction
         lim = math.cos(math.radians(v.num("MaxAngle")))

@@ -21,6 +21,8 @@ class Hole(object):
         self.t1 = t1
         self.open_lo = False
         self.open_hi = False
+        self.reach_lo = None      # a drill can get to that end (None: as open) - an end opening into another
+        self.reach_hi = None      # hole inside the part is open (the drill breaks into it) but no way in
         self.counterbores = []    # larger coaxial diameters (cbore / csink steps)
         self.cbore_info = []      # (diameter, t0, t1) of each counterbore step
         self.csinks = []          # (max diameter, included angle, t0, t1)
@@ -53,11 +55,17 @@ class Hole(object):
     def entries(self):
         """Possible (entry point, outward direction, bottom point) triples."""
         out = []
-        if self.open_hi:
+        if self.open_hi and self.reach_hi is not False:
             out.append((self.point(self.t1), vec(self.axis), self.point(self.t0)))
-        if self.open_lo:
+        if self.open_lo and self.reach_lo is not False:
             out.append((self.point(self.t0), -vec(self.axis), self.point(self.t1)))
         return out
+
+    def far_reachable(self, d):
+        """Entered going against d (d = outward at the entry): is the far end a way out too (air to the outside),
+        or does the hole break into a cavity inside the part there?"""
+        up = d.dot(self.axis) > 0          # entered at the hi end: the far end is lo
+        return (self.reach_lo is not False) if up else (self.reach_hi is not False)
 
     def best_entry(self, pref):
         cands = self.entries()
@@ -352,7 +360,9 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             continue
         h.open_lo = _is_open(shape, h, h.t0, -1)
         h.open_hi = _is_open(shape, h, h.t1, +1)
-        if h.open_lo or h.open_hi:
+        h.reach_lo = h.open_lo and _reachable(shape, h, h.t0, -1)
+        h.reach_hi = h.open_hi and _reachable(shape, h, h.t1, +1)
+        if h.reach_lo or h.reach_hi:
             holes.append(h)
 
     for g in open_groups:                       # never stacked: drilled on their own
@@ -472,9 +482,11 @@ def thread_side_vector(h):
             lo_end = max(lo_end, c1)
     lo_d = abs(th["t0"] - lo_end)
     hi_d = abs(hi_end - th["t1"])
-    if h.open_hi and (hi_d <= lo_d or not h.open_lo):
+    hi_ok = h.open_hi and h.reach_hi is not False
+    lo_ok = h.open_lo and h.reach_lo is not False
+    if hi_ok and (hi_d <= lo_d or not lo_ok):
         return h.axis
-    if h.open_lo:
+    if lo_ok:
         return h.axis * -1
     return None
 
@@ -548,6 +560,18 @@ def _is_open(shape, hole, t, sign):
             except Exception:
                 return False
     return True
+
+
+def _reachable(shape, hole, t, sign):
+    """An open end is only a way in if a drill can get to it: straight on out along the axis there must be no
+    more of the part (a hole that breaks into another hole inside the part opens into it, but past that is solid
+    metal - drilling from that side would go through the part). A coaxial hole further along (both flanges of a
+    channel) is air on the axis, so that's fine."""
+    try:
+        start = hole.point(t + sign * 0.3)
+        return not [sg for sg in ray_segments(shape, start, hole.axis * sign) if sg[1] - max(sg[0], 0.0) > 0.05]
+    except Exception:
+        return True
 
 
 def ray_segments(shape, start, d, maxlen=None):
@@ -661,6 +685,10 @@ def hole_step(h, stock_shape, D):
         entry, depth = bottom + d * (1e-3 + far), far
     else:
         entry, depth = e_part, h.length
+    if h.through and not h.far_reachable(d):
+        # it breaks into a hole / cavity inside the part: drill until the full diameter is through, no further
+        # (the stock is solid on past it, but the part isn't)
+        return entry, d, depth + 0.5 * h.diameter / math.tan(math.radians(59.0)) + 0.5, True, False
     if h.through:
         back = [s_ for s_ in ray_segments(stock_shape, bottom - d * 1e-3, -d) if s_[1] > 1e-6]
         first_back = first_segment(stock_shape, bottom - d * 1e-3, -d, 0.05)

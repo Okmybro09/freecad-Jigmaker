@@ -222,6 +222,25 @@ def depth_stop_shapes(drill_d, set_length):
 COUPON_STEP = 0.1
 
 
+COUPON_THICK = 6.0       # thick enough to feel a drill bind or rattle; the guides' full length isn't needed
+COUPON_SIZES = 4         # one hole oversize is set for every size: a few sizes across the range test it
+COUPON_BIGGEST = 13.0    # bigger guide holes (a countersink's body) fit the same way - not worth the plastic
+
+
+def coupon_sizes(drills):
+    """The guide sizes to put on the fit coupon: at most COUPON_SIZES, spread from the smallest to the biggest
+    (up to COUPON_BIGGEST mm), sizes within 0.3 mm of each other counted once."""
+    pick = []
+    for n, d in drills:
+        if not pick or d - pick[-1][1] > 0.3:
+            pick.append((n, d))
+    small = [x for x in pick if x[1] <= COUPON_BIGGEST] or pick[:1]
+    if len(small) <= COUPON_SIZES:
+        return small
+    idx = sorted({round(i * (len(small) - 1) / (COUPON_SIZES - 1)) for i in range(COUPON_SIZES)})
+    return [small[i] for i in idx]
+
+
 def fit_coupon(drills, comp, thickness, clr):
     """Test piece with three rows of guide holes - one per drill - at HoleCompensation minus 0.1,
     as set, and plus 0.1 (1, 2 and 3 dots on the left), plus a 20 mm square pocket at the jig's
@@ -391,14 +410,15 @@ def make_extras(job, rows, folder, base):
             pass
     if getattr(job, "FitCoupon", True) and rows:
         # a tool that runs in a steel bushing doesn't touch the plastic - only printed guide holes are tested
-        drills = sorted({(op.drill_name, op.drill_d) for r in rows for op in r["ops"]
-                         if getattr(op, "steel", None) is None and op.kind != "MILL"}, key=lambda x: x[1])
+        drills = coupon_sizes(sorted({(op.drill_name, op.drill_d) for r in rows for op in r["ops"]
+                                      if getattr(op, "steel", None) is None and op.kind != "MILL"},
+                                     key=lambda x: x[1]))
         if drills:
             s0 = rows[0]["setup"]
             fn = "%s_fit_test_coupon.stl" % base
             try:
-                export_stl(fit_coupon(drills, s0.HoleCompensation.Value, max(8.0, s0.GuideLength.Value),
-                                      s0.Clearance.Value), os.path.join(folder, fn))
+                export_stl(fit_coupon(drills, s0.HoleCompensation.Value, COUPON_THICK, s0.Clearance.Value),
+                           os.path.join(folder, fn))
                 out["files"].append(fn)
                 out["coupon"] = dict(file=fn, drills=[n for n, _ in drills], comp=s0.HoleCompensation.Value)
             except Exception:

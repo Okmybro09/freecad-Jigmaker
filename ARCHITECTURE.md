@@ -192,3 +192,10 @@ threads (tap_ream, the walk-through's hole groups and answers); tap_ream lets mo
 through. Tap JM-W437 (`TAP_REACH` 3 x D), Countersink JM-W438 (angle off by > 2°). break_ops `bug_*` cases,
 panel tests for an empty walk-through and a Tap with no tool.
 
+1.9.6 (full workflow run): `Hole.reach_lo/reach_hi` (`holes._reachable`: straight on out along the axis must be
+clear of the part) - `entries()` use them; `Hole.far_reachable(d)`; `hole_step` drills a through hole whose far end
+breaks into a cavity just through (depth + point + 0.5), not on through the stock. `saw._through_first` key for both
+saw and file-only candidates. `advisor._all_late` (rank 3.5: after shaping) and a second `shop_order` after a
+recompute in `add_suggested` when a Countersink was made. `post.coupon_sizes` (<= 4 sizes up to 13 mm),
+`COUPON_THICK` 6. `Operation.holes` / `select` cached on the View (`v._holes`, `v._selected`).
+

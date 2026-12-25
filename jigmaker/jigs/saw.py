@@ -143,6 +143,23 @@ SAW_THINNEST = 1.0     # less than this to take off can't be sawn at all - it's 
 FILE_LOTS = 3.0        # more than this to file off by hand: sawing it first is quicker
 
 
+def _through_first(stock_shape, M, c, n):
+    """Sort key for the ways into a face: for a face on the part's outside (sawing / filing the bar to size)
+    everything past its plane is waste, so a cut right across the bar comes first - one that stops short of the
+    far side leaves a lip if the next side is skipped, and puts its stop posts on a thin rim. Then the shortest."""
+    try:
+        outer = abs(c.dot(n) - span(M, n)[1]) < 1e-3
+    except Exception:
+        outer = False
+
+    def key(c_):
+        if not outer:
+            return (0, c_[1])
+        sl, sh = span(stock_shape, c_[2])
+        return (0 if c_[1] >= (sh - sl) - 0.05 else 1, c_[1])
+    return key
+
+
 def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
     """For each selected flat face of the part: which side the saw comes from and how deep it cuts.
     The saw runs in the face's plane, so it comes from a side square to the face's normal; of the
@@ -215,7 +232,8 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
         if thick < limit:
             open_f = [c_ for c_ in cands if not c_[0]]
             if open_f:          # a file-only block: sweep in from the side with the shortest reach
-                _, depth, D, _ = min(open_f, key=lambda c_: c_[1])
+                # - but a face on the part's outside is filed right across the bar (no stop posts on a thin rim)
+                _, depth, D, _ = min(open_f, key=_through_first(stock_shape, M, c, n))
                 filed.append((name, f, n, D, depth))
                 if finish == SAW_ONLY:
                     warnings.append("%s: only %.1f mm to take off - too thin for a saw to bite, so it's filed in "
@@ -242,17 +260,7 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
             # a face on the part's outside (sawing the bar to size): everything past its plane is waste, so the
             # blade goes right across the bar - a shorter cut that stops short of the far side would leave a lip
             # there if the next side isn't cut (skipped), and its stop posts would stand on a thin rim
-            try:
-                outer = abs(c.dot(n) - span(M, n)[1]) < 1e-3
-            except Exception:
-                outer = False
-
-            def _key(c_):
-                if not outer:
-                    return (0, c_[1])
-                sl, sh = span(stock_shape, c_[2])
-                return (0 if c_[1] >= (sh - sl) - 0.05 else 1, c_[1])
-            _, depth, D, _ = min(open_, key=_key)
+            _, depth, D, _ = min(open_, key=_through_first(stock_shape, M, c, n))
             # the operation's own side can't take the whole face but can saw most of it: add that cut
             # as well (a wall beside a lip: two short cuts from the sides free the corners, one from
             # the bottom up to the lip frees the middle)

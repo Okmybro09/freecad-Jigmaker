@@ -875,6 +875,17 @@ def add_suggested(job, only=None, answers=None):
         shop_order(job, plate=bool(pl.get("plate")))
     program.renumber(job)
     program.refresh_chain(job)
+    if not rd and any(isinstance(o.Proxy, OPS.Countersink) for o in made):
+        # whether a countersink's face is still under waste shows only once the chain is worked out: if one
+        # is, it moves after the shaping that uncovers it
+        try:
+            job.Document.recompute()
+            if any(isinstance(o.Proxy, OPS.Countersink) and _all_late(o) for o in program.operations(job)):
+                shop_order(job, plate=bool(pl.get("plate")))
+                program.renumber(job)
+                program.refresh_chain(job)
+        except Exception:
+            pass
     return made
 
 
@@ -927,6 +938,15 @@ def _drop_from_drills(job, keys, made):
             program.remove(job, d)
 
 
+def _all_late(o):
+    """A Countersink with a countersink on a face still under waste: it goes after the shaping that uncovers it
+    (the others on it don't mind waiting) - then it's guided like any other."""
+    try:
+        return bool(o.Proxy._late(o.Proxy.view(o)))
+    except Exception:
+        return False
+
+
 def shop_order(job, plate=False):
     """Suggested operations run in shop order, also when their groups were added one at a time, so that every jig
     locates on something the earlier steps finished and its own cuts don't remove:
@@ -947,6 +967,8 @@ def shop_order(job, plate=False):
             return -1                   # cut to length: every later jig stops on a finished end
         if "to size" in o.Label:
             return 0
+        if isinstance(o.Proxy, OPS.Countersink) and _all_late(o):
+            return 3.5                  # countersunk by hand once the saw cut has uncovered its face
         if isinstance(o.Proxy, holes):
             # drill, then ream (the reamed holes are the best pins for every later jig), tap, then the
             # countersinks / counterbores, which pin into the reamed holes

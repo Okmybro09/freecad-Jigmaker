@@ -12,6 +12,25 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.6: fixes from a full workflow run
+
+A fresh test part run end to end (a bracket with a step, a modelled M6 thread, a countersunk hole in the step's
+floor, a reamed dowel hole and an M4 tapped hole in the end): walk-through, jigs, export, and every check on the
+jigs and the finished part.
+
+* **A hole that breaks into another hole inside the part** (the M4 from the end ran into the M6) was taken as open
+  at both ends: it was programmed from the *other* end of the part, drilling 50 mm through solid metal. An end now
+  only counts as a way in if a drill can reach it from outside; from the side that can, it's drilled just deep
+  enough to break through.
+* **Filing the bar to size** now files right across the bar, like sawing to size since 1.9 - a filed side's stop
+  posts used to stand on a 0.6 mm rim that prints weak.
+* **A countersink in a step's floor** is put after the saw cut that uncovers the floor, so it's guided like any
+  other (it used to be a "countersink by hand" step listed before the saw cut).
+* **The fit-test coupon is small now:** up to 4 hole sizes spread over the range, 6 mm thick (it had a hole for
+  every guide, the 16.5 mm countersink body too: 160 x 75 x 12 mm, about 155 g).
+* **Faster:** an operation looks up its holes once per recompute (on a part with a modelled thread, a countersink
+  looked them up again and again - the run took over 20 minutes before it got anywhere).
+
 ## What's new in 1.9.5: bug hunt on the new features
 
 * **Stepped holes with two threads** (an M8 from the top, an M5 up from the bottom, a neck between): both are
@@ -751,7 +770,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
   simulation** that ignores what the workbench thinks each operation removes. It takes the rough blank and does
   what the sheet says, using only the printed jigs' own geometry: saws along each block's top face (with a
   hacksaw's set), lifts the part on the spacer, files flush, and drills. The metal left must be the part.
-* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (97 cases trying to break every operation) on real OpenCASCADE
+* `PYTHONPATH=tests/occ_shim:. python3 tests/workflows.py` - 41 complete workflows, and `tests/break_ops.py` (100 cases trying to break every operation) on real OpenCASCADE
   geometry (needs `pip install cadquery-ocp`). Every jig is checked valid, clear of the stock, printable
   without supports and on the bed; STLs and sheets go to `tests/test_output/`.
 * `PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py` - every workflow in mm and inch: restore,
