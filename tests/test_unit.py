@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import fake_freecad  # noqa: E402,F401  (installs stand-ins when real FreeCAD is missing)
 
 from jigmaker.shop import drills as DR, materials as MAT, units as U, catalog as CAT, tools as TL  # noqa: E402
+from jigmaker.shop import bushings as BU  # noqa: E402
 from jigmaker import log, paths  # noqa: E402
 
 IN = 25.4
@@ -381,3 +382,17 @@ def test_part_shape_includes_the_containers_placement():
     assert s is not b and abs(s.Placement.Base.x - 101) < 1e-9
     assert P.part_shape(types.SimpleNamespace(Shape=b, Placement=own, getGlobalPlacement=lambda: own)) is b
     assert P.part_shape(types.SimpleNamespace(Shape=b)) is b        # no getGlobalPlacement: as it is
+
+
+def test_bushings_link_to_mcmaster_by_bore():
+    """Every steel bushing names the McMaster-Carr family, the bore / OD / length to pick, and links to McMaster's
+    listing of that bore (their own filter: inch 0.2500" -> id~0-25, metric 6.05 mm -> id~6-05-mm)."""
+    m = BU.choose(6.05, "")
+    assert m.mcmaster_url() == "https://www.mcmaster.com/products/bearings/id~6-05-mm/"
+    assert "Metric Press-Fit" in m.mcmaster_pick() and "12 mm OD" in m.mcmaster_pick()
+    assert m.mcmaster_catalog().endswith("/metric-drill-bushings/")
+    i = BU.choose(6.35, 'End mill 1/4"')
+    assert i.mcmaster_url() == "https://www.mcmaster.com/products/drill-bushings/id~0-25/"
+    assert 'type P' in i.mcmaster_pick() and '0.406" OD' in i.mcmaster_pick()
+    assert BU.choose(3.4544, "#29").mcmaster_url().endswith("id~0-136/")
+    assert BU.choose(25.4, 'End mill 1"').mcmaster_url() == BU.MCMASTER_INCH

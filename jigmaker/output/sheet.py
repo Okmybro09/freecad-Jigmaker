@@ -331,15 +331,18 @@ def html_sheet(info, rows, missing, extras=None):
         out.append("</table>")
     sh = info.get("shopping")
     if sh is not None and sh.bushings:
-        out.append("<h2>Steel drill bushings</h2><p>Hardened, ground press-fit drill bushings (headless). Search a "
-                   "supplier (McMaster-Carr, MSC, Misumi, Fibro...) for the text in the last column. Check the OD "
+        out.append("<h2>Steel drill bushings</h2><p>Hardened, ground press-fit drill bushings (headless). Each "
+                   "McMaster-Carr link lists the bushings with that bore - pick the OD and length in the table "
+                   "(MSC, Misumi or Fibro sell the same ones: search for the text under the link). Check the OD "
                    "with calipers when they arrive - the press-fit coupon is printed for these sizes.</p>"
                    "<table><tr><th class='l'>Bushing</th><th>Bore (%s)</th><th>OD (%s)</th><th>Length (%s)</th>"
-                   "<th>How many</th><th class='l'>Search for</th><th class='c'>Got</th></tr>" % (ul, ul, ul))
+                   "<th>How many</th><th class='l'>Where to buy</th><th class='c'>Got</th></tr>" % (ul, ul, ul))
         for b, n in sh.bushings:
-            out.append("<tr><td class='l'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td class='l'>%s</td>"
+            out.append("<tr><td class='l'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td class='l'>"
+                       "<a href='%s'>%s</a><br><small>%s</small></td>"
                        "<td class='c'><span class='box'></span></td></tr>"
-                       % (e(b.standard), _u(b.bore, units), _u(b.od, units), _u(b.length, units), n, e(b.search())))
+                       % (e(b.standard), _u(b.bore, units), _u(b.od, units), _u(b.length, units), n,
+                          e(b.mcmaster_url()), e(b.mcmaster_pick()), e(b.search())))
         out.append("</table>")
     if sh is not None and sh.end_mills:
         out.append("<h2>End mills</h2><table><tr><th class='l'>End mill</th><th>Shank (%s)</th><th>Holes</th>"

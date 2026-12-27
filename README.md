@@ -12,6 +12,16 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.8: steel bushings sourced from McMaster-Carr
+
+* Every steel bushing (the mill guide's insert, and steel drill bushings if you choose them) now says which
+  McMaster-Carr family to buy from - *Press-Fit Drill Bushings* (headless, type P) for inch tools, *Metric Press-Fit
+  Drill Bushings* (headless, DIN 179) for metric - with the bore, OD and length to pick, and a link to McMaster's
+  listing of that bore. In the README's buy list and as a link in the setup sheet's bushing table.
+* The README says to buy exactly the OD listed: the jig's press-fit hole is made for it. If a link ever shows
+  nothing, the family's catalogue page is listed too.
+* Part numbers aren't stored (McMaster changes them); their bore filter stays put, and shows the price.
+
 ## What's new in 1.9.7: fewer jigs, less plastic, round bar that can't turn
 
 A pass over the whole workbench for home shop sense: how many jigs a part takes, how much filament, how many

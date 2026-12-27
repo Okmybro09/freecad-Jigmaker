@@ -131,10 +131,16 @@ def readme(job, rows, files, base, folder_name):
             nm = name if "end mill" in name.lower() else name + " end mill"
             cut.append(_line(" ", "%s + a set-screw shaft collar for its shank" % nm, PR.END_MILL + PR.COLLAR))
     if s.bushings:
-        cut.append("Steel drill bushings (the mill guide's insert)")
+        cut.append("Steel drill bushings (the mill guide's insert) - headless press-fit, from McMaster-Carr")
         for b, n in s.bushings:
             total_job += n * PR.BUSHING
             cut.append(_line(" ", "%d x %s" % (n, b.describe()), n * PR.BUSHING))
+            cut.append("        %s" % b.mcmaster_pick())
+            cut.append("        %s" % b.mcmaster_url())
+        cut.append("      Each link lists McMaster's bushings with that bore. Pick exactly the OD above - the jig's")
+        cut.append("      press-fit hole is made for it - and the length. If a link shows nothing:")
+        for u in sorted({b.mcmaster_catalog() for b, _ in s.bushings}):
+            cut.append("      %s" % u)
     if cut:
         out += [""] + cut
     hand = ["deburring tool"]

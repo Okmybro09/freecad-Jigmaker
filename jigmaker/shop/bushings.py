@@ -54,11 +54,39 @@ class Bushing(object):
         return "ANSI type P press-fit drill bushing, %s ID x %s OD x %s long%s" % (
             self.bore_name, self.od_name, self.length_name, (" (for %s)" % self.for_name) if self.for_name else "")
 
+    def mcmaster_pick(self):
+        """Which McMaster-Carr family to buy from and what to pick in it (headless press-fit, this bore, OD and
+        length)."""
+        if self.standard == "DIN 179":
+            return ("McMaster-Carr Metric Press-Fit Drill Bushings (headless, DIN 179): %s mm ID, %s mm OD, "
+                    "%s mm long" % (self.bore_name, self.od_name, self.length_name))
+        return ('McMaster-Carr Press-Fit Drill Bushings (headless, type P): %s ID, %s OD, %s long'
+                % (self.bore_name, self.od_name, self.length_name))
+
+    def mcmaster_url(self):
+        """McMaster-Carr's listing of the bushings with this bore: every OD and length, part numbers and prices.
+        (Their own filter links; the part numbers aren't kept here - they change, the bore filter doesn't.)"""
+        if self.standard == "DIN 179":
+            mm = ("%.2f" % self.bore).rstrip("0").rstrip(".")
+            return "https://www.mcmaster.com/products/bearings/id~%s-mm/" % mm.replace(".", "-")
+        bi = self.bore / IN
+        if bi >= 1.0:
+            return MCMASTER_INCH
+        return "https://www.mcmaster.com/products/drill-bushings/id~0-%s/" % ("%.4f" % bi)[2:].rstrip("0")
+
+    def mcmaster_catalog(self):
+        """The whole family, if the bore link shows nothing."""
+        return MCMASTER_METRIC if self.standard == "DIN 179" else MCMASTER_INCH
+
     def search(self):
         """What to type into a supplier's search box."""
         if self.standard == "DIN 179":
             return "DIN 179 drill bushing %s x %s x %s" % (self.bore_name, self.od_name, self.length_name)
         return "press-fit drill bushing %s ID %s OD %s long" % (self.bore_name, self.od_name, self.length_name)
+
+
+MCMASTER_INCH = "https://www.mcmaster.com/drill-bushings/"
+MCMASTER_METRIC = "https://www.mcmaster.com/products/metric-drill-bushings/"
 
 
 def is_inch(name):

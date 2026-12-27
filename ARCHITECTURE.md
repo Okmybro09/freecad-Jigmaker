@@ -210,3 +210,7 @@ guide cavities are the 2D-offset slices raised by the clearance (`lift`), not th
 ends; `chain.centre_line` for narrow straight slots; `operations._in_drilled` drops chain holes inside earlier drilled
 holes. `sander.sanded_away` (SanderRadius.removed), plates merged per (R, pin); `advisor.sand_only` -> walk-through
 "sand" answer. `tests/threadmodel` falls back to FreeCAD's own `makeHelix` / `makePipeShell` without OCP.
+
+1.9.8: `shop/bushings.Bushing.mcmaster_pick / mcmaster_url / mcmaster_catalog` (inch: /products/drill-bushings/id~0-XXXX/,
+metric: /products/bearings/id~X-YY-mm/, the family page as the fallback) - used by `output/readme.py` and the
+sheet's bushing table.
