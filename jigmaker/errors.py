@@ -295,6 +295,18 @@ CATALOG = [
     E("JM-W438", "Countersink cutter angle doesn't match the model",
       "The countersink in the model has a different angle from the cutter: a flat-head screw won't sit flush. 90° "
       "for metric flat heads, 82° for inch.", r"won't sit flush"),
+    E("JM-W439", "A printed locating peg had nothing to hang from",
+      "The jig had no plastic over that hole, so a printed peg would have printed as a loose pin that locates "
+      "nothing. It was left off: set Peg style to a loose pin (a drill shank through the jig), or make the jig "
+      "thicker there.", r"printed locating peg had no plastic to hang from"),
+    E("JM-W440", "Hole deeper than the end mill's flutes",
+      "Past its flutes an end mill is a plain shank the same size as the hole: it rubs instead of cutting. Use an "
+      "end mill with longer flutes (enter its flute length as Max cutting depth in the Tool library), or make the "
+      "hole shallower.", r"deeper than the .* flutes cut"),
+    E("JM-W441", "End mill too short to reach",
+      "From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have "
+      "about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set "
+      "the jig's Bushing length to Short.", r"is too short to reach: the bushing"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",

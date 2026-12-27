@@ -729,9 +729,10 @@ def build_one(stock_shape, ops, direction, p):
         else:
             printed = printed and d.z > 0.9995
         if printed:
-            L = max(1.5, min(p.get("PegLength", 6.0), pg["depth"] - 0.5))
+            skip = pg.get("skip", 0.0)          # down through a counterbore first, then L into the hole itself
+            L = max(1.5, min(p.get("PegLength", 6.0), pg["depth"] - skip - 0.5))
             r = pg["radius"] - p.get("PegClearance", 0.15)
-            loc_pegs.append((make_peg(r, e + d * (lo + 0.5), -d, lo + 0.5 + L), d))
+            loc_pegs.append((make_peg(r, e + d * (lo + 0.5), -d, lo + 0.5 + skip + L), d))
             peg_notes.append("printed peg into %s" % pg["label"])
         else:
             r = pg["radius"] + p.get("HoleCompensation", 0.1)
@@ -779,11 +780,19 @@ def build_one(stock_shape, ops, direction, p):
                     warnings.append("Clamp tab skipped - nothing to attach it to on this side.")
         j = j.cut(tools_of(c_))
         if i == 0 and len(pieces) == 1 and style == "Cap" and thick_grown and boxlike and p.get("Hollow", True):
-            j = _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings)
+            j = _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings,
+                        pegs=[pg for pg, d_ in loc_pegs if d_.z > 0])
         # locating pegs: on the piece whose side they come from
         for peg, d in loc_pegs:
             if len(pieces) == 1 or (i == 0) == (d.z > 0):
-                j = j.fuse(peg)
+                n0 = len(j.Solids)
+                jf = j.fuse(peg)
+                if len(jf.Solids) > n0:
+                    # nothing for it to hang from: a loose printed pin locates nothing - leave it off and say so
+                    warnings.append("A printed locating peg had no plastic to hang from, so it was left off - "
+                                    "use a loose pin (Peg style) or a thicker jig there.")
+                else:
+                    j = jf
         if half_pegs and i == 1:
             j = j.fuse(half_pegs)
         if sockets and i == 0:
@@ -838,7 +847,7 @@ RIB = 2.4           # ribs between the hollows (6 lines of a 0.4 mm nozzle)
 RIB_PITCH = 30.0
 
 
-def _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings):
+def _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings, pegs=()):
     """A thick plate only needs to be thick round its guides: hollow it from the stock side, leaving a solid skin
     on top (the face it prints on - so it still prints flat with no supports), a rim where it sits on the stock's
     edges, a pad round every guide and pin, and ribs to keep it stiff. Saves most of the plastic."""
@@ -857,6 +866,10 @@ def _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings):
         for b in loc_bores:
             c = b.BoundBox.Center
             keep.append(Part.makeCylinder(0.5 * b.BoundBox.XLength + 3.0, top + 20.0, App.Vector(c.x, c.y, zl - 10.0)))
+        for pg in pegs:                 # a printed peg hangs from the skin: keep a solid pad above it
+            c = pg.BoundBox.Center
+            keep.append(Part.makeCylinder(0.5 * pg.BoundBox.XLength + 3.0, top + 20.0,
+                                          App.Vector(c.x, c.y, zl - 10.0)))
         n = max(1, int((x1 - x0) / RIB_PITCH))
         for k in range(1, n + 1):
             xr = x0 + (x1 - x0) * k / (n + 1)

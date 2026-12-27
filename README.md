@@ -12,6 +12,37 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.9: milling, gone through end to end
+
+A full workflow and a bug hunt on Mill (bushing) - a motor-mount plate with counterbored screws and two pockets,
+plus deep, shallow, tiny, side-on, step-floor and pocket-over-a-thread parts.
+
+* **Mill guide pegs fixed.** A thick, hollowed cap (every mill guide - the bushings make it tall) lost the plastic
+  over its printed locating pegs, so they printed as loose pins that located nothing. Now they hang from a solid
+  pad; a peg that ever has nothing to hang from is left off with a warning (JM-W439). This was true of any thick
+  cap jig with printed pegs, not only mill guides.
+* **Pegs reach past counterbores.** A peg into a counterbored hole stopped 0.5 mm into the hole under the
+  counterbore; it now reaches its full length into the hole itself.
+* **The mill steps say what to do at the bench, in order:** the jig and part move together from hole to hole (and
+  how to re-line each bushing up with the spindle), motor off while setting the depth, the collar goes on the
+  shank before the end mill goes down through the bushing, unlock the quill before plunging, lift out to clear
+  chips.
+* **End mill lengths.** The tool library now has each end mill's flute length and overall length (standard short
+  end mills filled in; enter your own). A hole deeper than the flutes (JM-W440) or deeper than the end mill can
+  reach past the bushing, collar and chuck (JM-W441) says so.
+* **Drilling out stops 0.4 mm short of the floor**, so a depth stop that's a little off can't leave a drill-point
+  mark below the finished floor; a shallow spot face isn't drilled out at all (the drill would have gone through
+  its floor).
+* **Common-sense order:** a pocket in a step floor is milled after the saw uncovers the floor (4 mm from the
+  floor, not 12 mm from the top of the uncut stock); a pocket over a tapped hole is milled first - drilled out,
+  since nothing's drilled there yet - and then the hole is drilled and tapped from the pocket's floor, with only
+  the real thread counted for the tap's reach.
+* **No counterbore whose pilot won't fit.** A pocket over a tap drill hole no longer gets a screw counterbore
+  whose pilot is too big for the hole; it goes to the end mill.
+* **A mill with nothing to do from its side** says which side the matching hole is on ("there is one from +X
+  (Right)").
+* **Shaft collars from McMaster-Carr** in the README buy list, next to each end mill.
+
 ## What's new in 1.9.8: steel bushings sourced from McMaster-Carr
 
 * Every steel bushing (the mill guide's insert, and steel drill bushings if you choose them) now says which
@@ -789,6 +820,9 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W436` | Counterbore pilot loose in the hole | The pilot is much smaller than the hole, so the counterbore can wander off centre; only the printed guide holds it. |
 | `JM-W437` | Deeper than a hand tap reaches | A hand tap's threads are about 3 x its diameter long, and its shank is too thick to follow into the thread. Get a long or reduced-shank (DIN 376) tap, or make the thread shallower. Go gently: small taps snap. |
 | `JM-W438` | Countersink cutter angle doesn't match the model | The countersink in the model has a different angle from the cutter: a flat-head screw won't sit flush. 90° for metric flat heads, 82° for inch. |
+| `JM-W439` | A printed locating peg had nothing to hang from | The jig had no plastic over that hole, so a printed peg would have printed as a loose pin that locates nothing. It was left off: set Peg style to a loose pin (a drill shank through the jig), or make the jig thicker there. |
+| `JM-W440` | Hole deeper than the end mill's flutes | Past its flutes an end mill is a plain shank the same size as the hole: it rubs instead of cutting. Use an end mill with longer flutes (enter its flute length as Max cutting depth in the Tool library), or make the hole shallower. |
+| `JM-W441` | End mill too short to reach | From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set the jig's Bushing length to Short. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New jig job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New jig job. |
 | `JM-U503` | The SVG couldn't be read | Save it again as plain SVG and try again. |

@@ -23,6 +23,9 @@ def _version():
         return ""
 
 
+COLLARS_URL = "https://www.mcmaster.com/products/set-collars/"
+
+
 def _line(box, what, price, note=""):
     p = PR.money(price) if price is not None else "  -"
     s = "  [%s] %s" % (box, what)
@@ -130,6 +133,10 @@ def readme(job, rows, files, base, folder_name):
             total_job += PR.END_MILL + PR.COLLAR
             nm = name if "end mill" in name.lower() else name + " end mill"
             cut.append(_line(" ", "%s + a set-screw shaft collar for its shank" % nm, PR.END_MILL + PR.COLLAR))
+            inch = '"' in name
+            sz = ('%.3f"' % (shank / 25.4)).rstrip("0") if inch else ("%g mm" % round(shank, 2))
+            cut.append("        collar: McMaster-Carr Set Screw Shaft Collars, steel, for %s shafts -" % sz)
+            cut.append("        %s" % COLLARS_URL)
     if s.bushings:
         cut.append("Steel drill bushings (the mill guide's insert) - headless press-fit, from McMaster-Carr")
         for b, n in s.bushings:

@@ -797,11 +797,16 @@ def add_suggested(job, only=None, answers=None):
         if OPS.Counterbore not in mine:
             # one operation per counterbore size: a piloted counterbore if you have one, else an end mill in a
             # steel bushing (Mill)
-            sizes = sorted({round(max(h.cbore_info, key=lambda c: c[0])[0], 2) for h in allh if h.cbore_info})
-            for dcb in sizes:
-                cb = TL.match_diameter(lib, "Counterbore", dcb, tol=0.3)
+            # (a piloted counterbore only if its pilot fits the hole: one for the screw's clearance hole won't go
+            # into a tap drill hole - a pocket over a threaded hole is the end mill's)
+            sizes = sorted({(round(max(h.cbore_info, key=lambda c: c[0])[0], 2), round(h.diameter, 2))
+                            for h in allh if h.cbore_info})
+            for dcb, dh in sizes:
+                cbs = [t for t in TL.of_kind(lib, "Counterbore") if abs(t["diameter"] - dcb) <= 0.3 and
+                       (not t.get("pilot") or dh - 0.5 <= t["pilot"] <= dh + 0.05)]
+                cb = min(cbs, key=lambda t: abs(t["diameter"] - dcb)) if cbs else None
                 em = TL.match_diameter(lib, "End mill", dcb, tol=0.05)
-                keys = [h.key for h in allh if h.cbore_info and
+                keys = [h.key for h in allh if h.cbore_info and abs(h.diameter - dh) < 0.01 and
                         abs(max(h.cbore_info, key=lambda c: c[0])[0] - dcb) < 0.01]
                 if cb is not None or em is None:
                     made.append(program.add(job, OPS.Counterbore, hole_side(_hole(allh, keys[0])) or side0,
@@ -968,6 +973,25 @@ def _all_late(o):
         return False
 
 
+def _mill_over_tap(o, ops):
+    """Does this Mill make a pocket / counterbore over a hole a Tap operation threads?"""
+    try:
+        mine = {x[0].key for x in o.Proxy.select(o.Proxy.view(o))}
+        for t in ops:
+            if isinstance(t.Proxy, OPS.Tap) and mine & {x[0].key for x in t.Proxy.select(t.Proxy.view(t))}:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _mill_late(o):
+    try:
+        return bool(o.Proxy.under_waste(o.Proxy.view(o)))
+    except Exception:
+        return False
+
+
 def sand_only(job, pl):
     """Are the plate's round ends all on a hole to pivot on, and is that all there is to its outline (straight
     edges are the bar's own)? Then a disc sander on a pivot does the whole outline."""
@@ -999,6 +1023,7 @@ def shop_order(job, plate=False, round_bar=False):
     On round bar the flats come before the holes: a round bar has no face to stop it turning, so the first flat
     is the datum - every later jig's cradle is the bar with that flat in it, and the holes come out square to it.
     Only suggested operations move."""
+    ops = program.operations(job)
     shaping = (OPS.SawCut, OPS.DremelPocket) + (() if plate else (OPS.ChainDrill,))
     holes = (OPS.Drill, OPS.Tap, OPS.Ream, OPS.Countersink, OPS.Counterbore, OPS.Punch)
 
@@ -1017,7 +1042,10 @@ def shop_order(job, plate=False, round_bar=False):
             return 1 + 0.1 * [OPS.Drill, OPS.Ream, OPS.Tap, OPS.Punch, OPS.Countersink,
                               OPS.Counterbore].index(type(o.Proxy))
         if isinstance(o.Proxy, OPS.MillBushing):
-            return 2
+            # after the drilled / reamed holes it pins into, before the taps (a pocket over a tapped hole is milled
+            # first: then the tap only threads the part below its floor); a pocket on a face still under waste
+            # waits for the shaping that uncovers it
+            return 3.5 if _mill_late(o) else (1.15 if _mill_over_tap(o, ops) else 2)
         if isinstance(o.Proxy, shaping + (OPS.FileGuide,)) and round_bar:
             return 0.5 if isinstance(o.Proxy, OPS.SawCut) else 0.6
         if isinstance(o.Proxy, shaping):

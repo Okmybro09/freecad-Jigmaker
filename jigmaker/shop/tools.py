@@ -22,10 +22,11 @@ KINDS = {
                           "from the cutting edge of the wheel / blade to the edge of the guard / shoe that rides the "
                           "straightedge (measure yours!)."),
     "Sander": ([], "Disc or belt sander (for radius pivot jigs)."),
-    "End mill": (["diameter", "shank"],
+    "End mill": (["diameter", "shank", "max_depth", "length"],
                  "Centre-cutting end mill (2 or 4 flute, HSS or carbide). In a drill press it only PLUNGES straight "
                  "down - for flat-bottom holes and counterbores - with its shank running in a steel bushing in the "
-                 "jig. Never push it sideways: a drill chuck isn't made for side loads."),
+                 "jig. Never push it sideways: a drill chuck isn't made for side loads. Max cutting depth = its "
+                 "flute length; overall length = tip to end of the shank (0 = a standard short end mill's)."),
 }
 KIND_NAMES = list(KINDS)
 FIELD_INFO = {
@@ -33,7 +34,7 @@ FIELD_INFO = {
     "pitch": ("Pitch", "mm"), "angle": ("Angle", "deg"), "pilot": ("Pilot diameter", "mm"),
     "bushing_od": ("Guide bushing / bearing OD", "mm"), "max_depth": ("Max cutting depth", "mm"),
     "kerf": ("Kerf", "mm"), "insert": ("Steel insert thickness", "mm"), "offset": ("Straightedge offset", "mm"),
-    "shank": ("Shank diameter", "mm"),
+    "shank": ("Shank diameter", "mm"), "length": ("Overall length", "mm"),
 }
 # Every standard thread you can buy a tap for (McMaster-Carr / any industrial supplier), with the usual tap drill
 # (~75 % thread). (name, major mm, tap drill mm, pitch mm)
@@ -127,7 +128,7 @@ PATTERN = 'Pattern bit 1/2" (top bearing, trim router - aluminium / brass)'
 
 def tool(kind, name, **kw):
     t = dict(kind=kind, name=name, diameter=0.0, thread="", tap_drill=0.0, pitch=0.0, angle=0.0, pilot=0.0,
-             bushing_od=0.0, max_depth=0.0, kerf=0.0, insert=0.0, offset=0.0, shank=0.0)
+             bushing_od=0.0, max_depth=0.0, kerf=0.0, insert=0.0, offset=0.0, shank=0.0, length=0.0)
     t.update(kw)
     return t
 
@@ -163,13 +164,44 @@ def defaults():
           tool("Straightedge tool", "Jigsaw, metal blade (measure offset!)", offset=0.0, kerf=1.5),
           tool("Sander", "Disc sander")]
     # the shank sizes the bushing: small metric end mills have a 6 mm shank, small inch ones 3/8"
-    L += [tool("End mill", "End mill %g mm" % d, diameter=float(d), shank=float(max(d, 6)))
-          for d in (2, 3, 4, 5, 6, 8, 10, 12, 16)]
-    L += [tool("End mill", 'End mill %s' % n, diameter=round(d * IN, 3), shank=round(sh * IN, 3))
+    L += [tool("End mill", "End mill %g mm" % d, diameter=float(d), shank=float(max(d, 6)),
+               max_depth=end_mill_size(d)[0], length=end_mill_size(d)[1]) for d in (2, 3, 4, 5, 6, 8, 10, 12, 16)]
+    L += [tool("End mill", 'End mill %s' % n, diameter=round(d * IN, 3), shank=round(sh * IN, 3),
+               max_depth=end_mill_size(d * IN, True)[0], length=end_mill_size(d * IN, True)[1])
           for n, d, sh in (('1/8"', .125, .375), ('3/16"', .1875, .375), ('1/4"', .25, .375), ('5/16"', .3125, .375),
                            ('3/8"', .375, .375), ('7/16"', .4375, .5), ('1/2"', .5, .5), ('5/8"', .625, .625),
                            ('3/4"', .75, .75))]
     return L
+
+
+# Standard short HSS end mills - flute length and overall length (mm), by cutter diameter: metric DIN 844 K
+# (stub-ish "short"), inch the usual regular-length catalogue sizes. Used when a tool doesn't say its own.
+END_MILL_METRIC = [(2, 7, 51), (3, 8, 52), (4, 11, 55), (5, 13, 57), (6, 13, 57), (8, 19, 63), (10, 22, 72),
+                   (12, 26, 83), (14, 26, 83), (16, 32, 92), (18, 32, 92), (20, 38, 104)]
+END_MILL_INCH = [(.125, .375, 2.3125), (.1875, .5, 2.375), (.25, .625, 2.4375), (.3125, .75, 2.5), (.375, .75, 2.5),
+                 (.4375, 1.0, 3.0), (.5, 1.0, 3.0), (.625, 1.625, 3.75), (.75, 1.625, 3.875), (1.0, 2.0, 4.5)]
+
+
+def end_mill_size(d, inch=False):
+    """(flute length, overall length) in mm of a standard short end mill of cutter diameter d (mm): the nearest
+    catalogue size at or above it."""
+    if inch:
+        for di, fl, ol in END_MILL_INCH:
+            if d / IN <= di + 1e-3:
+                return round(fl * IN, 1), round(ol * IN, 1)
+        return round(END_MILL_INCH[-1][1] * IN, 1), round(END_MILL_INCH[-1][2] * IN, 1)
+    for dm, fl, ol in END_MILL_METRIC:
+        if d <= dm + 1e-3:
+            return float(fl), float(ol)
+    return float(END_MILL_METRIC[-1][1]), float(END_MILL_METRIC[-1][2])
+
+
+def end_mill_reach(t):
+    """(flute length, overall length, estimated?) for an end mill tool - its own numbers, or a standard one's."""
+    inch = '"' in t.get("name", "")
+    fl, ol = end_mill_size(t.get("diameter", 0.0), inch)
+    own_f, own_l = t.get("max_depth", 0.0) or 0.0, t.get("length", 0.0) or 0.0
+    return (own_f or fl, own_l or ol, not (own_f and own_l))
 
 
 def drill_tools(set_name, custom=""):
@@ -228,7 +260,7 @@ def validate(t):
         return ["Unknown tool kind %r" % k]
     errs = [] if t.get("name") else ["Give the tool a name"]
     for f in KINDS[k][0]:
-        if f in ("thread", "max_depth", "pilot"):
+        if f in ("thread", "max_depth", "pilot", "length"):
             continue
         if f == "offset":
             if t.get(f, 0) <= 0:

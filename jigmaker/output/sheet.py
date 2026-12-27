@@ -568,12 +568,10 @@ def html_sheet(info, rows, missing, extras=None):
         spacers = [x for x in extras.get("spacers", []) if x["setup"] == s.Label]
         if spacers:
             out.append("<p><b>Depth spacers</b> - printed a little thick: sand each one on a flat sheet of sandpaper "
-                       "to the thickness below, checking with calipers. Setting the depth: end mill in the chuck, "
-                       "lower it through the bushing onto the part, lock the quill; spacer on the bushing, shaft "
-                       "collar down the shank onto it, tighten; spacer away; plunge until the collar sits on the "
-                       "bushing. (No room for a collar? Set the drill press's depth-stop nut on the spacer the same "
-                       "way.)</p><table><tr><th>N</th><th class='l'>End mill</th><th>Sand to (%s)</th>"
-                       "<th class='l'>Print</th></tr>" % ul)
+                       "to the thickness below, checking with calipers. Setting the depth: %s; then plunge until the "
+                       "collar lands on the bushing. (No room for a collar? Set the drill press's depth-stop nut on "
+                       "the spacer the same way.)</p><table><tr><th>N</th><th class='l'>End mill</th>"
+                       "<th>Sand to (%s)</th><th class='l'>Print</th></tr>" % (e(shopsteps.MILL_SET_DEPTH), ul))
             for x in spacers:
                 out.append("<tr><td>N%02d</td><td class='l'>%s</td><td><b>%s</b></td><td class='l'><code>%s</code>"
                            "</td></tr>" % (x["number"], e(x["tool"]), _u(x["depth"], units), e(x["file"])))

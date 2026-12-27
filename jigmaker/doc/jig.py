@@ -426,7 +426,17 @@ def pegs(jig, steps):
             seg = H.first_segment(jig_stock(jig), bottom + d * 1e-3, d, 0.05)
             if seg:
                 entry = bottom + d * (1e-3 + seg[1])
-        cands.append(dict(key=h.key, entry=entry, dir=d, radius=h.radius, depth=h.length,
+        # a counterbore (or a countersink) on the side the peg comes in from is air: the peg has to reach past it
+        # to locate in the hole itself
+        skip = 0.0
+        try:
+            te = (entry - h.center).dot(h.axis)
+            for dcb, c0, c1 in getattr(h, "cbore_info", []) or []:
+                if min(abs(te - c0), abs(te - c1)) < 0.1:
+                    skip = max(skip, abs(c1 - c0))
+        except Exception:
+            skip = 0.0
+        cands.append(dict(key=h.key, entry=entry, dir=d, radius=h.radius, depth=h.length, skip=skip,
                           label=peg_label(h, src, job), pin_name=DR.snap(h.diameter, dset, "Next smaller",
                                                                          s["MyDrills"])[0],
                           reamed=bool(getattr(h, "reamed", False)),

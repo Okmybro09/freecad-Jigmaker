@@ -18,7 +18,7 @@ from ..jigs import JigResult
 from ..jigs import blank as JB, chain as JC, cutoff as JCO, filing as JF, outline as JO, pocket as JP
 from ..jigs import sander as JS, saw as JSAW
 from ..jigs import steps as STEP
-from ..shop import drills as DR, materials, settings, tools as TL
+from ..shop import bushings as BU, drills as DR, materials, settings, tools as TL
 from . import props as P
 from . import tree
 from .props import part_shape
@@ -622,6 +622,20 @@ def face_point(h, d):
     return h.point(max(ends) if up else min(ends))
 
 
+def _entry_cbore(h, entry, d):
+    """The depth of a counterbore at the end of h it's entered from (0 if none)."""
+    try:
+        te = (entry - h.center).dot(h.axis)
+        best = 0.0
+        for dcb, c0, c1 in getattr(h, "cbore_info", []) or []:
+            near = c1 if G.unit(d).dot(h.axis) > 0 else c0
+            if abs(te - near) < 0.6 or abs(face_point(h, d).dot(h.axis) - h.point(near).dot(h.axis)) < 0.1:
+                best = max(best, abs(c1 - c0))
+        return best
+    except Exception:
+        return 0.0
+
+
 def face_gap(h, entry, d):
     """How far the stock surface (where the tool enters) stands above the part's own face at the hole's end -
     waste still to come off there (a step floor sawn later): depths of countersinks / counterbores count from the
@@ -720,11 +734,13 @@ class Tap(Operation):
                 continue
             # what's left in the PART (waste still over its face doesn't hold a screw)
             depth = st.depth - face_gap(st.hole, st.entry, st.direction)
-            if st.depth > TAP_REACH * t["diameter"] + 0.5:
+            # the tap threads metal: a counterbore / pocket over the hole made before it is air
+            cut = st.depth - (_entry_cbore(st.hole, st.entry, st.direction) if _cbored_before(v, st.hole) else 0.0)
+            if cut > TAP_REACH * t["diameter"] + 0.5:
                 out.append("%s: %.1f mm of %s thread is deeper than a hand tap's threaded length reaches (about %g x "
                            "its diameter, %.0f mm) - its shank won't follow it in. Get a long or reduced-shank "
                            "(DIN 376) tap, or thread it shallower; go gently, small taps snap."
-                           % (st.hole.key, st.depth, t["thread"], TAP_REACH, TAP_REACH * t["diameter"]))
+                           % (st.hole.key, cut, t["thread"], TAP_REACH, TAP_REACH * t["diameter"]))
             turns = depth / t["pitch"]
             if turns < 2.95 or depth < 0.4 * t["diameter"]:
                 out.append("%s: only %.1f mm of %s thread (%.0f threads) - weak: a screw can strip it. A thicker "
@@ -1065,6 +1081,11 @@ class Counterbore(Operation):
         return Operation.nothing_reason(self, v)
 
 
+DRILL_OUT_LEAVE = 0.4      # the drill-out's point stops this far above a milled floor
+COLLAR_WIDTH = 10.0        # a set-screw shaft collar, roughly, on the shank above the bushing
+CHUCK_GRIP = 15.0          # least shank a drill chuck should hold
+
+
 class MillBushing(Operation):
     KIND = "Mill (bushing)"
     FAMILIES = ("mill",)
@@ -1089,8 +1110,20 @@ class MillBushing(Operation):
 
     def nothing_reason(self, v):
         d = v.tool["diameter"] if v.tool else 0.0
+        other = []
+        try:                         # the same size from another side: say which, so Direction can be set
+            for h in self.holes(v):
+                if self.auto_match(v, h, v.tool):
+                    for _e, dd, _b in h.entries():
+                        nm = G.direction_name(G.unit(dd)) or side_name(G.unit(dd))
+                        if nm not in other and nm != v.obj.Direction:
+                            other.append(nm)
+        except Exception:
+            other = []
+        more = (" There is one from %s - set this operation's Direction to it." % " / ".join(other[:2])
+                if other else " Pick the end mill that matches the hole.")
         return ("Nothing for this %s to do from %s: no flat-bottom hole or counterbore of %.2f mm (the end mill's "
-                "size) there. Pick the end mill that matches the hole." % (self.KIND, v.obj.Direction, d))
+                "size) there.%s" % (self.KIND, v.obj.Direction, d, more))
 
     def _sizes(self, v):
         t = v.tool
@@ -1117,10 +1150,15 @@ class MillBushing(Operation):
                 # the pre-drill runs in a printed sleeve inside the shank's bushing: leave the sleeve a wall the
                 # printer can make (the end mill takes out the rest)
                 biggest = min(d - 0.3, shank - 2 * STEP.SLEEVE_WALL - 0.35)
+                name, dd = None, 0.0
                 if v.obj.DrillFirst and not exists and biggest >= 1.0:
                     name, dd, _ = DR.snap(biggest, p["DrillSet"], "Next smaller", p["MyDrills"])
-                    tip = 0.5 * dd / math.tan(math.radians(59.0))
-                    st = STEP.make(h, entry, dirn, max(floor - tip, 0.5), False, dd, name, "DRILL", family, v.label,
+                tip = 0.5 * dd / math.tan(math.radians(59.0))
+                if name and floor - tip - DRILL_OUT_LEAVE >= 0.5:      # a shallow spot face: nothing to drill out
+                    # the drill's point stops DRILL_OUT_LEAVE short of the floor: a depth stop a little off can't
+                    # put a point mark below the finished floor (the end mill takes the rest)
+                    st = STEP.make(h, entry, dirn, floor - tip - DRILL_OUT_LEAVE, False, dd, name, "DRILL",
+                                   family, v.label,
                                    ["drill out first, through the printed sleeve in the bushing - then lift the "
                                     "sleeve out, don't unclamp"], tip=tip)
                     st.bush_od, st.guide_name = shank, t["name"]
@@ -1132,6 +1170,18 @@ class MillBushing(Operation):
                 dcb, c0, c1 = cb[0]
                 te = (entry - h.center).dot(h.axis)
                 floor = abs(te - (c0 if dirn.dot(h.axis) > 0 else c1))
+                # no hole under it yet (it's drilled - or tapped - later): drill the counterbore out first, as a
+                # flat-bottom hole - an end mill plunging into solid steel in a drill press chatters
+                biggest = min(d - 0.3, shank - 2 * STEP.SLEEVE_WALL - 0.35)
+                if v.obj.DrillFirst and not exists and biggest >= 1.0 and not _drilled_before(v, h):
+                    name, dd, _ = DR.snap(biggest, p["DrillSet"], "Next smaller", p["MyDrills"])
+                    tip = 0.5 * dd / math.tan(math.radians(59.0))
+                    if floor - tip - DRILL_OUT_LEAVE >= 0.5:
+                        st = STEP.make(h, entry, dirn, floor - tip - DRILL_OUT_LEAVE, False, dd, name, "DRILL",
+                                       family, v.label, ["drill out first, through the printed sleeve in the bushing "
+                                                         "- then lift the sleeve out, don't unclamp"], tip=tip)
+                        st.bush_od, st.guide_name = shank, t["name"]
+                        out.append(st)
             st = STEP.make(h, entry, dirn, floor, False, d, t["name"], "MILL", family, v.label,
                            ["plunge to the depth collar, a little at a time, plenty of cutting fluid"], tip=0.0)
             st.bush_od, st.guide_name = shank, t["name"]
@@ -1145,6 +1195,49 @@ class MillBushing(Operation):
         return ["The end mill runs in a steel bushing for its %.2f mm shank - buy it (the sheet lists it) and press "
                 "it into the jig before use." % self._sizes(v)[1]]
 
+    def under_waste(self, v):
+        """Holes whose face is still under waste in the stock as bought (a pocket in a step floor that a saw cut
+        uncovers): they're milled after the shaping, from the finished face. Measured against the raw stock, so
+        the answer doesn't change with where the operation sits in the program."""
+        out = []
+        try:
+            raw = v.job.Stock.Shape
+        except Exception:
+            return out
+        d0 = G.unit(self.direction(v.obj))
+        for h in self.holes(v):
+            if not self.auto_match(v, h, v.tool):
+                continue
+            dd = h.axis if d0.dot(h.axis) > 0 else h.axis * -1
+            q = face_point(h, dd)
+            try:
+                if raw.isInside(q + dd * 0.5, 1e-6, True):
+                    out.append(h)
+            except Exception:
+                pass
+        return out
+
+    def reach(self, v):
+        """(needed, overall length, deepest step, flute length, estimated?) for this end mill in its guide: the
+        bushing's top stands BushingLength + its ledge above the part, then the hole's depth, the collar on the
+        bushing and the chuck's grip on the shank."""
+        t = v.tool
+        fl, ol, est = TL.end_mill_reach(t)
+        d, shank = self._sizes(v)
+        blen = "Medium"
+        try:                                # the bushing length the jig that does this operation is set to
+            for jg in tree.jigs(v.job):
+                if v.obj in (getattr(jg, "Operations", []) or []) and getattr(jg, "BushingLength", ""):
+                    blen = jg.BushingLength
+                    break
+        except Exception:
+            pass
+        b = BU.choose(shank, t["name"], blen)
+        above = (b.length if b is not None else 16.0) + 3.0 + 0.5      # the bushing + its printed ledge + clearance
+        mills = [st for st in self.make_steps(v, "mill") if st.kind == "MILL"]
+        deep = max([st.depth for st in mills] or [0.0])
+        return above + deep + COLLAR_WIDTH + CHUCK_GRIP, ol, deep, fl, est, above
+
     def warnings(self, v):
         mat = materials.get(v.shop()["Material"])
         out = []
@@ -1153,6 +1246,23 @@ class MillBushing(Operation):
             out.append("A %.0f mm end mill plunging into %s is a lot for a drill press - drill out first (DrillFirst) "
                        "and take it slowly, or use a smaller end mill." % (t["diameter"], mat.name.split(" (")[0]
                                                                             .lower()))
+        if t:
+            try:
+                need, ol, deep, fl, est, above = self.reach(v)
+            except Exception:
+                need = 0.0
+            if need:
+                guess = (" (a standard short end mill's - enter yours in the Tool library)" if est else "")
+                if deep > fl - 0.3:
+                    out.append("A hole here is %.1f mm deep - deeper than the %s's flutes cut (%.0f mm%s): its plain "
+                               "shank would rub the hole's wall. Use a longer-flute end mill or make the hole "
+                               "shallower." % (deep, t["name"], fl, guess))
+                if need > ol:
+                    out.append("The %s is too short to reach: the bushing's top stands %.0f mm above the part, the "
+                               "deepest hole is %.1f mm, and the collar and the chuck's grip need about %.0f mm more - "
+                               "%.0f mm in all, but it is %.0f mm long%s. Use a long end mill, or set the jig's "
+                               "Bushing length to Short." % (t["name"], above, deep, COLLAR_WIDTH + CHUCK_GRIP, need,
+                                                             ol, guess))
         return out
 
 
@@ -1683,6 +1793,35 @@ class SawCut(TemplateOp):
                     out.append("These cuts don't free the waste (%.0f mm3 stays held on) - no saw cut can reach "
                                "what holds it. File, chain-drill or Dremel the rest." % vol)
         return out
+
+
+def _ops_before(v):
+    try:
+        ops = list(tree.operations(v.job))
+        return ops[:ops.index(v.obj)] if v.obj in ops else []
+    except Exception:
+        return []
+
+
+def _covers(o, h, kinds):
+    """Does operation o (one of these kinds, active) work on hole h?"""
+    try:
+        if not getattr(o, "Active", True) or not isinstance(o.Proxy, kinds):
+            return False
+        ov = o.Proxy.view(o)
+        return any(x[0].key == h.key for x in o.Proxy.select(ov))
+    except Exception:
+        return False
+
+
+def _drilled_before(v, h):
+    """Is the hole under a counterbore drilled (or tapped, reamed) by an earlier operation?"""
+    return any(_covers(o, h, (Drill, Tap, Ream)) for o in _ops_before(v))
+
+
+def _cbored_before(v, h):
+    """Is the counterbore / pocket over this hole made by an earlier operation (so a tap only threads below it)?"""
+    return any(_covers(o, h, (Counterbore, MillBushing)) for o in _ops_before(v))
 
 
 def _in_drilled(v, st):

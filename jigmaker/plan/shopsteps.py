@@ -23,8 +23,9 @@ JIG_STEP = {
     "ream": "%(j)s: ream %(what)s through the reamer guide.",
     "countersink": "%(j)s: countersink %(what)s - stop at the depth on the sheet.",
     "counterbore": "%(j)s: counterbore %(what)s - stop at the depth on the sheet.",
-    "mill": "%(j)s: with its steel bushing(s) pressed in, %(fit)s and clamp it to the drill press table - drop the end mill through a bushing before you tighten the clamps, so "
-            "it lines up with the spindle. %(mill)s",
+    "mill": "%(j)s: with its steel bushing(s) pressed in, %(fit)s. The jig and part move together on the drill "
+            "press table from hole to hole, so keep the part pushed into the jig (pegs seated, or a small clamp "
+            "holding the two together). %(mill)s",
     "dremel-pocket": "%(j)s: clamp the template on and route the pocket(s) with the bushing against the opening, "
                      "in shallow passes%(start)s.",
     "dremel-profile": "%(j)s: route round the outline with the bushing (or the bit's bearing) against the template, "
@@ -38,10 +39,18 @@ BLANK_ON_BAR = ("%(j)s: hook it over the end and a factory edge of the long bar,
                 "edge, then saw the blank off just outside the line. It only has to be a little long - the length "
                 "jig sets the real length.")
 LEAVES_ALLOWANCE = ("saw", "straightedge")
-MILL_HOW = ("For each hole: %sput the end mill in the chuck, lower it through the bushing onto the part and lock "
-            "the quill; lay the printed depth spacer on the bushing, slide the shaft collar down the shank onto it "
-            "and tighten it; take the spacer away and plunge until the collar sits on the bushing - a little at a "
-            "time, plenty of cutting fluid. Only ever straight down.")
+MILL_SET_DEPTH = ("motor off: slip the shaft collar loosely onto the end mill's shank, put the end mill in the "
+                  "chuck and lower it through the bushing until it touches the part; lock the quill. Lay the "
+                  "printed depth spacer for that hole round the shank on the bushing, slide the collar down onto it "
+                  "and tighten it; take the spacer away and unlock the quill")
+MILL_HOW = ("One hole at a time: %s" + MILL_SET_DEPTH + ". Motor on: plunge until the collar lands on the bushing - "
+            "a little at a time, lifting out to clear the chips, with cutting fluid. Only ever straight down. Then "
+            "unclamp the jig (not the part) and move on to the next hole.")
+MILL_ALIGN_DRILL = ("slide the jig until the tool drops through that hole's bushing and clamp it to the table "
+                    "there - for a hole that's drilled out first, that's the drill through the printed sleeve: drill "
+                    "it to the drill's depth stop and lift the sleeve out (the jig stays clamped); then ")
+MILL_ALIGN_MILL = ("slide the jig until the end mill drops through that hole's bushing and clamp it to the table "
+                   "there; ")
 STAGES = ("Buy", "Print", "Cut to length", "Cut to size", "Shape", "Drill and tap", "Mill", "Finish and check")
 
 
@@ -258,8 +267,7 @@ def stages(job):
         start = ("; drill a start hole in the middle of each through window first"
                  if any("right through" in l for o in j.Operations for l in o.Program) else "")
         pre = any(len(x) > 2 and x[1] == "DRILL" for x in lines)
-        mill = MILL_HOW % ("drill it out through the printed sleeve in the bushing and lift the sleeve out; "
-                           if pre else "")
+        mill = MILL_HOW % (MILL_ALIGN_DRILL if pre else MILL_ALIGN_MILL)
         tpl = JIG_STEP.get(fam, "%(j)s: see its section below.")
         if fam == "blank" and STK.is_cut_from_bar(st) and getattr(st, "Profile", "") != "Plate / sheet":
             tpl = BLANK_ON_BAR

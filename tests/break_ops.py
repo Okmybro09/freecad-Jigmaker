@@ -1009,6 +1009,108 @@ def run_ream_shares_the_drill_guide(doc):
     return j, {}
 
 
+def _mill_plate():
+    b = Part.makeBox(80, 50, 12)
+    for x in (15, 65):
+        b = b.cut(Part.makeCylinder(2.75, 30, V(x, 12, -5))).cut(Part.makeCylinder(5.0, 10, V(x, 12, 6.5)))
+    return b.cut(Part.makeCylinder(4.0, 10, V(40, 30, 6))).cut(Part.makeCylinder(6.0, 10, V(20, 36, 8)))
+
+
+@case
+def run_mill_guide_one_piece_pegs_reach_past_counterbores(doc):
+    """A motor-mount plate (2 counterbored M5, an Ø8 and an Ø12 pocket) through the walk-through: the mill guide is
+    a thick, hollowed cap - its printed pegs must still hang from it (they used to print as loose pins) and reach
+    6 mm into the Ø5.5 hole BELOW each counterbore (they used to stop 0.5 mm in). The sheet says to move the jig
+    from hole to hole, to unlock the quill, and the drill-outs stop short of the floor."""
+    j = job_for(doc, "RunMillPlate", _mill_plate(), StockType="Standard stock (catalog)", Catalog="Metric",
+                Profile="Flat bar", LengthAllowance=3)
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j, answers={q["key"]: q["default"] for q in AD.questions(j)})
+    j.Document.recompute()
+    jigs = jm.generate(j)
+    j.Document.recompute()
+    mj = [x for x in jigs if "Mill guide" in x.Label][0]
+    assert len(mj.Shape.Solids) == 1, "%d pieces" % len(mj.Shape.Solids)
+    assert mj.Shape.isInside(V(15, 12, 3.0), 1e-6, True), "the peg doesn't reach into the hole under the counterbore"
+    for o in jm.operations(j):
+        if isinstance(o.Proxy, OPS.MillBushing):
+            sts = o.Proxy.make_steps(o.Proxy.view(o), "mill")
+            for a, b in zip(sts, sts[1:]):
+                if a.kind == "DRILL" and b.kind == "MILL":
+                    assert a.depth + a.tip_extra <= b.depth - 0.35, (a.depth, a.tip_extra, b.depth)
+    from jigmaker.plan import shopsteps as SS
+    assert "unlock the quill" in SS.MILL_SET_DEPTH and "next hole" in SS.MILL_HOW
+    return j, {}
+
+
+@case
+def run_mill_deep_holes_warn_flutes_and_reach(doc):
+    """An Ø8 pocket 32 mm deep: past a short end mill's 19 mm flutes, and too deep for its 63 mm to reach through
+    the bushing, collar and chuck - both say so (JM-W440, JM-W441); a 0.5 mm spot face isn't drilled out first."""
+    s = Part.makeBox(60, 40, 40).cut(Part.makeCylinder(4, 40, V(30, 20, 8)))
+    s = s.cut(Part.makeCylinder(6, 5, V(12, 20, 39.5)))
+    j = job_for(doc, "RunMillDeep", s, StockType="Bounding box")
+    o = jm.add(j, OPS.MillBushing, tool=tool("End mill 8 mm"))
+    o2 = jm.add(j, OPS.MillBushing, tool=tool("End mill 12 mm"))
+    j.Document.recompute()
+    w = " ".join(o.Warnings)
+    assert "flutes cut" in w and "too short to reach" in w, list(o.Warnings)
+    assert [st.kind for st in o2.Proxy.make_steps(o2.Proxy.view(o2), "mill")] == ["MILL"]
+    return j, {}
+
+
+@case
+def run_mill_from_the_wrong_side_names_the_right_one(doc):
+    s = Part.makeBox(60, 40, 30).cut(Part.makeCylinder(4, 20, V(54, 20, 15), V(1, 0, 0)))
+    j = job_for(doc, "RunMillSide", s, StockType="Bounding box")
+    o = jm.add(j, OPS.MillBushing, tool=tool("End mill 8 mm"))
+    j.Document.recompute()
+    assert any("+X (Right)" in x for x in o.Warnings), list(o.Warnings)
+    return j, {"expect": "Nothing for this Mill"}
+
+
+@case
+def run_mill_pocket_in_a_step_floor_after_the_saw(doc):
+    """A pocket in a step floor: the walk-through saws the step first, then mills 4 mm from the floor (not 12 mm
+    from the top of the uncut stock)."""
+    s = Part.makeBox(60, 40, 20).cut(Part.makeBox(30, 41, 8, V(30, -0.5, 12)))
+    s = s.cut(Part.makeCylinder(4, 10, V(45, 20, 8)))
+    j = job_for(doc, "RunMillStep", s, StockType="Bounding box")
+    from jigmaker.plan import advisor as AD
+    AD.add_suggested(j, answers={q["key"]: q["default"] for q in AD.questions(j)})
+    j.Document.recompute()
+    ops = jm.operations(j)
+    kinds = [type(x.Proxy) for x in ops]
+    assert kinds.index(OPS.SawCut) < kinds.index(OPS.MillBushing), [x.Label for x in ops]
+    m = ops[kinds.index(OPS.MillBushing)]
+    mills = [st for st in m.Proxy.make_steps(m.Proxy.view(m), "mill") if st.kind == "MILL"]
+    assert abs(mills[0].depth - 4.0) < 0.05, mills[0].depth
+    return j, {}
+
+
+@case
+def run_pocket_over_a_tapped_hole_milled_first(doc):
+    """An Ø8 x 5 pocket over an M5 tapped hole: no piloted counterbore whose pilot won't go into the tap drill hole -
+    the end mill does the pocket, drilled out first (nothing's drilled there yet), BEFORE the tap, and the tap's
+    reach counts only the 15 mm of thread below the pocket."""
+    s = Part.makeBox(60, 40, 20).cut(Part.makeCylinder(2.1, 30, V(30, 20, -5))).cut(
+        Part.makeCylinder(4, 10, V(30, 20, 15)))
+    j = job_for(doc, "RunPocketTap", s, StockType="Bounding box")
+    from jigmaker.plan import advisor as AD
+    qs = AD.questions(j)
+    ans = {q["key"]: q["default"] for q in qs}
+    for q in qs:
+        if q["key"].startswith("hole:"):
+            ans[q["key"]] = "tap:" + [t for t in q["extra"]["taps"] if "M5" in t][0]
+    AD.add_suggested(j, answers=ans)
+    j.Document.recompute()
+    ops = jm.operations(j)
+    assert [type(x.Proxy) for x in ops] == [OPS.MillBushing, OPS.Tap], [x.Label for x in ops]
+    assert [st.kind for st in ops[0].Proxy.make_steps(ops[0].Proxy.view(ops[0]), "mill")] == ["DRILL", "MILL"]
+    assert not any("deeper than a hand tap" in w for w in ops[1].Warnings), list(ops[1].Warnings)
+    return j, {}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

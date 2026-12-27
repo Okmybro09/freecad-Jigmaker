@@ -214,3 +214,13 @@ holes. `sander.sanded_away` (SanderRadius.removed), plates merged per (R, pin); 
 1.9.8: `shop/bushings.Bushing.mcmaster_pick / mcmaster_url / mcmaster_catalog` (inch: /products/drill-bushings/id~0-XXXX/,
 metric: /products/bearings/id~X-YY-mm/, the family page as the fallback) - used by `output/readme.py` and the
 sheet's bushing table.
+
+1.9.9 (milling pass): `guide._hollow(pegs=)` keeps a pad over printed pegs; a peg that adds a solid is left off
+(JM-W439). `jig.pegs` gives each peg `skip` (an entry-side counterbore's depth) and the peg reaches skip + L.
+`shopsteps.MILL_SET_DEPTH / MILL_HOW / MILL_ALIGN_*` (also the sheet's spacer note). `tools` end mills carry
+`max_depth` (flutes) + `length`; `tools.end_mill_size / end_mill_reach` (DIN 844 K / inch regular tables).
+`MillBushing.reach` -> JM-W440 / JM-W441 (`COLLAR_WIDTH`, `CHUCK_GRIP`, the jig's BushingLength);
+`DRILL_OUT_LEAVE`; counterbores drilled out when `_drilled_before` is false; `under_waste` (raw stock) ->
+`advisor._mill_late` rank 3.5; `advisor._mill_over_tap` rank 1.15 (else 2); Tap's JM-W437 subtracts an entry
+counterbore made earlier (`_cbored_before`, `_entry_cbore`); counterbore choice needs a fitting pilot;
+`MillBushing.nothing_reason` names the side with a match. `readme.COLLARS_URL`.
