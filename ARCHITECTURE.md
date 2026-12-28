@@ -224,3 +224,17 @@ sheet's bushing table.
 `advisor._mill_late` rank 3.5; `advisor._mill_over_tap` rank 1.15 (else 2); Tap's JM-W437 subtracts an entry
 counterbore made earlier (`_cbored_before`, `_entry_cbore`); counterbore choice needs a fitting pilot;
 `MillBushing.nothing_reason` names the side with a match. `readme.COLLARS_URL`.
+
+1.9.10 (bench simulation pass): `guide.datum_fill` / `apply_fill` - for non-box stock (and along the pins' axis
+when pinned) the cavity runs on by the clearance on the far side, then is filled in beyond the stock's extreme on
+the datum side (Sleeve: datum Y side + floor; Cap: datum X / Y). `guide.round_axis` / `key_pin` -> a "key pin: ..."
+line in `PegInfo` (shown on the sheet as a Key pin tip and in the shop steps; not a locating peg). `ROOF_SAG` 0.3
+under a sleeve roof wider than `ROOF_BRIDGE` 20. `printing.CEIL_BRIDGE` 45: flat ceilings 20-45 mm are bridges
+(`support_report()["bridge"]`), scored after sag, so big guide holes print upright. `outline._tie_pads` ring +
+straps + datum lips for straightedge templates. `operations._guided_after`: a Punch step whose hole a later Drill /
+Tap / Ream takes says so and isn't in `Punch.removed`. Tests: `workflows.pushed_home` in the jig's own frame for
+any drill guide; `key_pin_and_pushed`, `straightedge_located`. `filing.floor_file_guide` seats the bar with
+`apply_fill` (floor + end stop). `outline._side_lips` for unpegged profile templates (sides the waste never
+touches). A non-box Cap whose shell splits falls back to a box body (same bbox, `DatumEdgesOnly` walls cut).
+Only pegs whose ray meets a piece's body count for `datum_shift` / `datum_fill`.
+

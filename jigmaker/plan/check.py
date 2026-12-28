@@ -237,7 +237,7 @@ def waste_contact(j):
         return None
     waste = ws[0] if len(ws) == 1 else ws[0].fuse(ws[1:])
     tot, wa = contact_report(j.Shape, JIG.jig_stock(j), waste, P.num(j.Clearance))
-    if tot > 1.0 and wa > 0.25 * tot and len(getattr(j, "PegInfo", []) or []) < 2:
+    if tot > 1.0 and wa > 0.25 * tot and len([x for x in (getattr(j, "PegInfo", []) or []) if not x.startswith("key pin")]) < 2:
         return ("%s sits on metal its own cut removes (%.0f%% of where it touches the part) - it will shift as "
                 "the cut goes. Drill / ream two holes before this step so it pins into them, or cut in an order "
                 "that leaves its seat until last." % (j.Label, 100.0 * wa / tot))

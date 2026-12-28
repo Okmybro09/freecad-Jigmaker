@@ -12,6 +12,36 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.10: jigs put the part where the model has it
+
+Every jig was set up on a simulated bench - the part as it is at that point of the job, pushed home the way the
+sheet says, the real tools, bushings, sleeves and pins - and moved until something touched. What it found, fixed:
+
+* **Angle, channel, tube and round bar are pushed home too.** A sleeve or cap on anything but a plain rectangular
+  bar used to grow its cavity evenly, so the part could sit anywhere in 0.5 mm and the holes came out up to
+  0.25 mm off. Now the datum walls touch the part's own outermost face (or a round bar's side) and the clearance
+  is all on the far side - the same as a rectangular bar. The same for a plate already sawn, and for jigs pinned
+  into earlier holes: along the pins' own axis the part still slides, so that way is pushed home too.
+* **Round parts get a key pin.** A round bar in its sleeve, or a disc in its cap, can turn: with two or more holes
+  off its axis nothing held the angle between them. The sheet now says: drill N01 first and leave a drill shank in
+  it while you drill the rest (if that hole is tapped too, pull the shank to tap it last).
+* **Straightedge templates locate.** The outline cut used to leave loose corner pads with nothing to locate them.
+  Each pad now has lips down the stock's edges it reaches (only the factory edges on a hand-cut blank), and where
+  it prints cleanly they're tied into one piece by a ring above the plate (a steel straightedge lying on the part
+  passes under it). A pad that reaches no edge it may locate on is named on the sheet: line it up by eye.
+* **Punch template + drill guide for the same holes:** the punch marks only start them - the drill guide drills
+  them (the in-process part no longer shows them drilled freehand, which left the guide drilling air).
+* **Filing cradles seat the bar.** The cradle's cavity was grown evenly, so a bar lay a clearance low and the
+  flat came out 0.25 mm too deep; it now sits on the floor and against the end stop where the model has it.
+* **Filing and Dremel templates with no holes to peg into** get lips on the part's sides that the cut never
+  touches (a slot in the middle of a bar leaves all four), instead of only a warning.
+* **A cap that came apart.** A cap following the stock's shape round a step or boss could split into its plate
+  and four loose walls (a chain-drill guide from the side of a stepped block printed as 5 pieces per pass). It
+  now falls back to a plain box round the same area, in one piece; the workflow tests check one solid per piece.
+* **Big guide holes print upright.** Sleeves used to print on their side to avoid bridging the roof, so bushing
+  pockets and counterbore guides of 12 mm and up came out sagged. They now print standing: the roof bridges
+  (up to 45 mm, fine with the fan on) and gets 0.3 mm of room to sag into.
+
 ## What's new in 1.9.9: milling, gone through end to end
 
 A full workflow and a bug hunt on Mill (bushing) - a motor-mount plate with counterbored screws and two pockets,

@@ -1278,15 +1278,22 @@ class Punch(Operation):
         if family != "punch":
             return []
         dia = v.tool["diameter"] if v.tool else 6.35
-        return [STEP.make(h, entry, d, 0.0, True, dia, "punch", "PUNCH", family, v.label,
-                          ["then drill %.2f %s on the drill press, no guide" % (
-                              h.diameter, "through" if through else "x %.1f deep" % depth)], tip=0.0)
-                for h, entry, d, depth, through, exists in self.select(v)]
+        out = []
+        for h, entry, d, depth, through, exists in self.select(v):
+            later = _guided_after(v, h)
+            note = ("the punch mark only starts it - op %s drills it through its guide" % later.Label) if later else \
+                ("then drill %.2f %s on the drill press, no guide" % (
+                    h.diameter, "through" if through else "x %.1f deep" % depth))
+            out.append(STEP.make(h, entry, d, 0.0, True, dia, "punch", "PUNCH", family, v.label, [note], tip=0.0))
+        return out
 
     def removed(self, v):
-        """The holes, as drilled freehand from the punch marks (what the sheet tells you to do next)."""
+        """The holes, as drilled freehand from the punch marks (what the sheet tells you to do next) - not the ones a
+        later operation drills through a guide."""
         bodies = []
         for h, entry, d, depth, through, exists in self.select(v):
+            if _guided_after(v, h):
+                continue
             try:
                 st = STEP.make(h, entry, d, depth, through, h.diameter, "", "DRILL", "punch", v.label)
                 st.tip_extra = 0.3 * h.diameter
@@ -1812,6 +1819,16 @@ def _covers(o, h, kinds):
         return any(x[0].key == h.key for x in o.Proxy.select(ov))
     except Exception:
         return False
+
+
+def _guided_after(v, h):
+    """The first later operation that drills / taps / reams this hole through a guide, or None."""
+    try:
+        ops = list(tree.operations(v.job))
+        after = ops[ops.index(v.obj) + 1:] if v.obj in ops else []
+    except Exception:
+        return None
+    return next((o for o in after if _covers(o, h, (Drill, Tap, Ream))), None)
 
 
 def _drilled_before(v, h):

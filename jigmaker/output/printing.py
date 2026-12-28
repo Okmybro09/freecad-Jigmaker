@@ -26,6 +26,8 @@ MIN_WALL = 1.0      # mm
 MIN_FACE = 2.0      # mm2: smaller downward bits are ignored (edge chamfers, slicer handles them)
 STRIP = 10.0        # mm: a ceiling narrower than this is a strip, bridged along its length
 LONG_BRIDGE = 60.0  # mm: longest strip bridge an ordinary printer manages
+CEIL_BRIDGE = 45.0  # mm: a flat ceiling this wide still bridges (fan on) - it sags a few tenths, so only over a gap
+                    # that allows for it (a guide's tunnel roof); worth it to keep big guide holes upright
 NARROW = 2.0        # mm: faces narrower than this (engraving walls, feather edges) don't count as walls
 
 
@@ -91,8 +93,8 @@ def _concave_cyl(f):
 
 def support_report(s):
     """For a piece lying on the bed (z = 0): what would need support.
-    Returns dict(contact, support=[(area, why)], sag=[dia])."""
-    contact, support, sag = 0.0, [], []
+    Returns dict(contact, support=[(area, why)], sag=[dia], bridge=[(area, span, z)])."""
+    contact, support, sag, bridge = 0.0, [], [], []
     for f in s.Faces:
         b = f.BoundBox
         surf = f.Surface
@@ -113,8 +115,10 @@ def support_report(s):
                     span = max(b.XLength, b.YLength) if width < 0.5 * span else span
                     if span > LONG_BRIDGE and f.Area > MIN_FACE:
                         support.append((f.Area, "a %.0f mm bridge at %.1f mm up" % (span, b.ZMin)))
-                elif span > BRIDGE and f.Area > MIN_FACE:
+                elif span > CEIL_BRIDGE and f.Area > MIN_FACE:
                     support.append((f.Area, "a flat ceiling %.0f mm across at %.1f mm up" % (span, b.ZMin)))
+                elif span > BRIDGE and f.Area > MIN_FACE:
+                    bridge.append((f.Area, span, b.ZMin))
             elif n.z < -OVERHANG and f.Area > MIN_FACE and b.ZMin > 0.02:
                 ang = math.degrees(math.acos(max(-1.0, min(1.0, -n.z))))
                 support.append((f.Area, "a face sloping %.0f deg past vertical at %.1f mm up" % (90 - ang, b.ZMin)))
@@ -122,7 +126,7 @@ def support_report(s):
             a = surf.Axis
             if abs(a.z) < 0.3 and 2 * surf.Radius > SAG_D and _concave_cyl(f):
                 sag.append(2 * surf.Radius)
-    return dict(contact=contact, support=support, sag=sag)
+    return dict(contact=contact, support=support, sag=sag, bridge=bridge)
 
 
 def _score(s, bed):
@@ -132,7 +136,8 @@ def _score(s, bed):
     fits = fits and bb.ZLength <= bed[2] + 1e-6
     r = support_report(s)
     sup = sum(a for a, _ in r["support"])
-    return ((0 if fits else 1), round(sup, 1), len(r["sag"]), -round(r["contact"], 0), bb.ZLength), r
+    br = sum(a for a, _, _ in r["bridge"])
+    return ((0 if fits else 1), round(sup, 1), len(r["sag"]), round(br, 0), -round(r["contact"], 0), bb.ZLength), r
 
 
 def orient(shape, bed=None, prefer=None):
@@ -219,6 +224,10 @@ def check(s, bed=None, name="", walls=True):
         worst = max(r["support"])[1]
         out.append(("warn", who + "needs supports under %.0f mm2 (e.g. %s). Print it with supports, or report it "
                     "(this should not happen)." % (sup, worst)))
+    if r["bridge"]:
+        span = max(x for _, x, _ in r["bridge"])
+        out.append(("ok", who + "bridges a flat ceiling %.0f mm across - fine with the part-cooling fan on; it sags a "
+                    "few tenths, which the gap over the part allows for." % span))
     if r["sag"]:
         out.append(("warn", who + "horizontal hole%s of Ø%s mm will sag a little at the top - check the fit, "
                     "clean it up with a round file." % ("s" if len(r["sag"]) > 1 else "",

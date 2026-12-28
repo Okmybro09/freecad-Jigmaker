@@ -135,6 +135,9 @@ def _fit(jig, blank):
                 % " / ".join(loose))
     elif pins:
         fit += ", seat its printed pegs in the existing holes"
+    keys = [p for p in jig.PegInfo if p.startswith("key pin")]
+    if keys:
+        fit += "; " + keys[0][len("key pin: "):]
     return fit
 
 

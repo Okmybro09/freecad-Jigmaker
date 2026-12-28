@@ -207,6 +207,65 @@ def _finish(j, frame, p, warnings, tag_pos=None):
     return G.xform(j, frame.inverse())
 
 
+def _side_lips(plate, r, p, frame, ztop):
+    """No holes to peg into: lips down the stock's sides that the cut never touches (a slot in the middle of a bar
+    leaves all four) - the datum sides touching the part, the far ones with the clearance. Returns (plate, sides)."""
+    S, M = r["S"], r["M"]
+    sb = S.BoundBox
+    clr = p.get("Clearance", 0.25)
+    wall = p.get("WallThickness", 4.0)
+    cover = max(p.get("CoverDepth") or 4.0, 3.0)
+    try:
+        waste = S.cut(M)
+    except Exception:
+        return plate, []
+    dhx, dhy = GD.datum_high(p, frame, sb)
+    datum = ("+X" if dhx else "-X", "+Y" if dhy else "-Y")
+    zl = max(sb.ZMin, sb.ZMax - cover)
+    lips, sides = [], []
+    V = App.Vector
+    for side in ("-X", "+X", "-Y", "+Y"):
+        if side == "-X":
+            slab = Part.makeBox(0.3, sb.YLength, sb.ZLength, V(sb.XMin, sb.YMin, sb.ZMin))
+        elif side == "+X":
+            slab = Part.makeBox(0.3, sb.YLength, sb.ZLength, V(sb.XMax - 0.3, sb.YMin, sb.ZMin))
+        elif side == "-Y":
+            slab = Part.makeBox(sb.XLength, 0.3, sb.ZLength, V(sb.XMin, sb.YMin, sb.ZMin))
+        else:
+            slab = Part.makeBox(sb.XLength, 0.3, sb.ZLength, V(sb.XMin, sb.YMax - 0.3, sb.ZMin))
+        try:
+            if waste.common(slab).Volume > 0.01 or M.common(slab).Volume < 0.95 * slab.Volume:
+                continue                           # the cut works on this side: never locate on it
+        except Exception:
+            continue
+        g = 0.0 if side in datum else 2 * clr
+        if side == "-X":
+            lips.append(Part.makeBox(wall, sb.YLength, ztop - zl, V(sb.XMin - g - wall, sb.YMin, zl)))
+        elif side == "+X":
+            lips.append(Part.makeBox(wall, sb.YLength, ztop - zl, V(sb.XMax + g, sb.YMin, zl)))
+        elif side == "-Y":
+            lips.append(Part.makeBox(sb.XLength + 2 * wall, wall, ztop - zl, V(sb.XMin - wall, sb.YMin - g - wall, zl)))
+        else:
+            lips.append(Part.makeBox(sb.XLength + 2 * wall, wall, ztop - zl, V(sb.XMin - wall, sb.YMax + g, zl)))
+        sides.append(side)
+    if not lips:
+        return plate, []
+    # a lip only helps if it hangs from the plate: a strip of plate over each lip ties them on
+    ties = []
+    for lp in lips:
+        b = lp.BoundBox
+        ties.append(Part.makeBox(b.XLength, b.YLength, max(ztop - sb.ZMax, 0.5), V(b.XMin, b.YMin, sb.ZMax)))
+    try:
+        out = plate.fuse(lips + ties).cut(S)
+        out = out.removeSplitter()
+        if out.isValid() and out.Solids:
+            big = max(out.Solids, key=lambda x: x.Volume)
+            return big, sides
+    except Exception:
+        pass
+    return plate, []
+
+
 def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0, filing=False):
     """Plate the shape of the part's outline grown by `offset`, sitting on the part.
     Dremel: offset = (bushing OD - bit) / 2, the bushing runs round its edge.
@@ -266,8 +325,13 @@ def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0,
                      "touch the plastic (go gently at the end: plastic wears)")
     plate = _template_pegs(plate, p.get("Pegs", []), frame, p, warnings, notes)
     if not p.get("Pegs"):
-        warnings.append("No locating pegs: drill the holes first (so pegs can use them), or fix the template "
-                        "with double-sided tape lined up with the scribed outline.")
+        plate, sides = _side_lips(plate, r, p, frame, ztop + T)
+        if len(sides) >= 2 and any(x[1] == "X" for x in sides) and any(x[1] == "Y" for x in sides):
+            notes.append("locates with lips on the part's sides the cut never touches (%s) - push it into that "
+                         "corner before you clamp" % ", ".join(sides))
+        else:
+            warnings.append("No locating pegs: drill the holes first (so pegs can use them), or fix the template "
+                            "with double-sided tape lined up with the scribed outline.")
     if r["windows"] and (insert > 0 or filing):
         notes.append("inside cut-outs: chain-drill them first, break out the webs, then file to the template's "
                      "edge round each opening")
@@ -301,6 +365,9 @@ def straightedge_template(stock_shape, model_shape, direction, p, offset):
     if keep:
         bb = r["S"].BoundBox
         shape = shape.cut(G.xform(prism(keep, bb.ZMin - 50, bb.ZMax + 200), frame.inverse()))
+        shape, tie_notes = _tie_pads(shape, r["S"], frame, dict(q, DatumEdgesOnly=p.get("DatumEdgesOnly"),
+                                                                DatumPoint=p.get("DatumPoint")), p)
+        notes += tie_notes
         # keep only pieces that sit over waste: a side lip along a face the part already has (a factory edge,
         # nothing to cut) would come off as a loose strip that marks nothing
         try:
@@ -311,6 +378,136 @@ def straightedge_template(stock_shape, model_shape, direction, p, offset):
                 shape = Part.makeCompound(sols) if len(sols) > 1 else sols[0]
         except Exception:
             pass
-    notes.append("for each straight edge: slide the steel straightedge against the template's inside edge, "
-                 "clamp it to the part, lift the template off, cut with the guard / shoe on the straightedge")
+    tied = "__tied__" in notes
+    notes = [n for n in notes if n != "__tied__"]
+    notes.append("for each straight edge: slide the steel straightedge %sagainst the template's inside edge, clamp "
+                 "it to the part, lift the template off, cut with the guard / shoe on the straightedge" % (
+                     ("(up to %.0f mm thick - it passes under the template's ring) " % q["TopThickness"]) if tied
+                     else ""))
     return shape, warnings, notes
+
+
+def _tie_pads(shape, S, frame, q, p):
+    """The outline cut leaves a pad over each corner of waste, and they'd print as loose pieces with nothing to
+    locate them (the cap's lips - on the datum edges - come away with the outline). Give each pad lips down the
+    stock's sides it reaches (only the datum sides when the far edges were cut by hand), and tie the pads together
+    with a ring outside the stock on top of the plate - high enough for a steel straightedge lying on the part to
+    pass under it - so the pads that reach no datum edge are located by the ones that do.
+    Returns (shape, notes). If the tied template won't print as one piece (too big for the bed, or OCC can't make
+    it clean), the pads stay separate - each with its own lips - and the ones that can't locate are named."""
+    from ..output import printing as PRN
+    notes = []
+    try:
+        sb = S.BoundBox
+        loc = G.xform(shape, frame)
+        lb = loc.BoundBox
+        clr, wall = q["Clearance"], q["WallThickness"]
+        dhx, dhy = GD.datum_high(q, frame, sb)
+        only = bool(q.get("DatumEdgesOnly"))
+        cover = max(q.get("CoverDepth") or 4.0, 3.0)
+        datum = (("+X" if dhx else "-X"), ("+Y" if dhy else "-Y"))
+
+        def lips(b):
+            out, sides = [], []
+            zl, zh = max(sb.ZMin, b.ZMin - cover), lb.ZMax
+            for side in ("-X", "+X", "-Y", "+Y"):
+                if only and side not in datum:
+                    continue
+                # the datum sides touch (you push the part into that corner); the far sides get 2 x clearance
+                g = 0.0 if side in datum else 2 * clr
+                if side == "-X" and b.XMin < sb.XMin + 0.5:
+                    out.append(Part.makeBox(wall, b.YLength, zh - zl, App.Vector(sb.XMin - g - wall, b.YMin, zl)))
+                elif side == "+X" and b.XMax > sb.XMax - 0.5:
+                    out.append(Part.makeBox(wall, b.YLength, zh - zl, App.Vector(sb.XMax + g, b.YMin, zl)))
+                elif side == "-Y" and b.YMin < sb.YMin + 0.5:
+                    out.append(Part.makeBox(b.XLength, wall, zh - zl, App.Vector(b.XMin, sb.YMin - g - wall, zl)))
+                elif side == "+Y" and b.YMax > sb.YMax - 0.5:
+                    out.append(Part.makeBox(b.XLength, wall, zh - zl, App.Vector(b.XMin, sb.YMax + g, zl)))
+                else:
+                    continue
+                sides.append(side)
+            return out, sides
+
+        def clean(sh):
+            try:
+                sh = sh.cut(S)                # never into the stock (a lip beside a step)
+            except Exception:
+                pass
+            try:
+                sh = sh.removeSplitter()
+            except Exception:
+                pass
+            return sh
+
+        def ok(sh, bed):
+            if sh is None or sh.isNull() or not sh.isValid() or len(sh.Solids) != 1:
+                return False
+            b = sh.BoundBox
+            if not ((b.XLength <= bed[0] and b.YLength <= bed[1]) or (b.YLength <= bed[0] and b.XLength <= bed[1])):
+                return False
+            # and it must print as it is - a ring that has to bridge a long way, or prints on its side, is worse
+            # than separate pads
+            try:
+                res = PRN.check(PRN.orient(sh, bed), bed, "", walls=False)
+            except Exception:
+                return False
+            return not any(lv == "error" or (lv == "warn" and ("support" in m or "sag" in m)) for lv, m in res)
+
+        bed = PRN.bed_size()
+        pads = [so for so in loc.Solids if so.BoundBox.ZMax >= lb.ZMax - 1e-3]
+        # one piece: the pads, their lips, a ring round the outside and a strap from each pad out to it
+        z0, z1 = lb.ZMax, lb.ZMax + 3.0
+        a0 = Part.makeBox(sb.XLength + 2 * (2 * clr + wall), sb.YLength + 2 * (2 * clr + wall), z1 - z0,
+                          App.Vector(sb.XMin - 2 * clr - wall, sb.YMin - 2 * clr - wall, z0))
+        a1 = Part.makeBox(sb.XLength + 4 * clr, sb.YLength + 4 * clr, z1 - z0 + 2,
+                          App.Vector(sb.XMin - 2 * clr, sb.YMin - 2 * clr, z0 - 1))
+        extra = [a0.cut(a1)]
+        located = 0
+        for b_ in (so.BoundBox for so in pads):
+            ls, sides = lips(b_)
+            extra += ls
+            located += bool(sides)
+            cx, cy = 0.5 * (b_.XMin + b_.XMax), 0.5 * (b_.YMin + b_.YMax)
+            x_side = sb.XMin - 2 * clr - wall if cx < 0.5 * (sb.XMin + sb.XMax) else sb.XMax + 2 * clr
+            y_side = sb.YMin - 2 * clr - wall if cy < 0.5 * (sb.YMin + sb.YMax) else sb.YMax + 2 * clr
+            xa, xb = (x_side, b_.XMax) if x_side < b_.XMin else (b_.XMin, x_side + wall)
+            ya, yb = (y_side, b_.YMax) if y_side < b_.YMin else (b_.YMin, y_side + wall)
+            w = min(wall + 2.0, b_.YLength)
+            yy = b_.YMin if y_side < b_.YMin else b_.YMax - w
+            extra.append(Part.makeBox(xb - xa, w, z1 - z0, App.Vector(xa, yy, z0)))
+            w = min(wall + 2.0, b_.XLength)
+            xx = b_.XMin if x_side < b_.XMin else b_.XMax - w
+            extra.append(Part.makeBox(w, yb - ya, z1 - z0, App.Vector(xx, ya, z0)))
+        one = None
+        if located:
+            try:
+                one = clean(loc.fuse(extra))
+                if one.Solids and len(one.Solids) > 1:
+                    one = max(one.Solids, key=lambda x: x.Volume)
+            except Exception:
+                one = None
+        if ok(one, bed):
+            return G.xform(one, frame.inverse()), notes + ["__tied__"]
+        # separate pads, each with its own lips
+        out, lost = [], 0
+        for so in loc.Solids:
+            ls, sides = lips(so.BoundBox)
+            piece = so
+            if ls:
+                try:
+                    t = clean(so.fuse(ls))
+                    if t.isValid() and len(t.Solids) == 1:
+                        piece = t.Solids[0]
+                except Exception:
+                    pass
+            if not sides:
+                lost += 1
+            out.append(piece)
+        if lost:
+            notes.append("%d of the template's %d pieces reach no %s edge to locate on - line %s up with your "
+                         "scribed outline before you clamp the straightedge" % (
+                             lost, len(out), "datum (factory)" if only else "stock", "it" if lost == 1 else "them"))
+        sh = Part.makeCompound(out) if len(out) > 1 else out[0]
+        return G.xform(sh, frame.inverse()), notes
+    except Exception:
+        return shape, notes

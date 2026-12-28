@@ -1111,6 +1111,85 @@ def run_pocket_over_a_tapped_hole_milled_first(doc):
     return j, {}
 
 
+@case
+def run_round_bar_keyed_by_a_hole_not_tapped(doc):
+    """Round bar, three cross holes: a key pin holds its angle. Tapped too (the Tap takes every hole here): the key
+    stays in the first hole while the rest are drilled and tapped, then comes out to tap that one last."""
+    s = Part.makeCylinder(10, 90, V(0, 0, 0), V(1, 0, 0))
+    for x in (20, 45, 70):
+        s = s.cut(Part.makeCylinder(2.5 if x == 20 else 3.0, 40, V(x, 0, -20)))
+    j = job_for(doc, "RunRoundKey", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Round bar",
+                LengthAllowance=0)
+    jm.add(j, OPS.Drill)
+    t = jm.add(j, OPS.Tap, tool=tool("Tap M6x1"))
+    j.Document.recompute()
+    jg = [x for x in jm.jigs(j) or jm.generate(j) if x.Family in ("drill", "tap")]
+    j.Document.recompute()
+    keys = [k for x in jm.jigs(j) for k in (x.PegInfo or []) if k.startswith("key pin")]
+    assert keys, [list(x.PegInfo) for x in jm.jigs(j)]
+    assert "drill N01 first" in keys[0] and "pull it out" in keys[0], keys
+    return j, {}
+
+
+@case
+def run_disc_with_two_holes_keyed_one_hole_not(doc):
+    """A Ø60 disc: one off-centre hole needs no key (any angle will do), two do."""
+    one = Part.makeCylinder(30, 6).cut(Part.makeCylinder(3, 20, V(20, 0, -5)))
+    j = job_for(doc, "RunDiscOne", one, StockType="Cylinder")
+    jm.add(j, OPS.Drill)
+    jm.generate(j)
+    j.Document.recompute()
+    assert not [k for x in jm.jigs(j) for k in (x.PegInfo or []) if k.startswith("key pin")]
+    two = Part.makeCylinder(30, 6).cut(Part.makeCylinder(3, 20, V(20, 0, -5))).cut(
+        Part.makeCylinder(3, 20, V(-20, 0, -5)))
+    j2 = job_for(doc, "RunDiscTwo", two, StockType="Cylinder")
+    jm.add(j2, OPS.Drill)
+    jm.generate(j2)
+    j2.Document.recompute()
+    assert [k for x in jm.jigs(j2) for k in (x.PegInfo or []) if k.startswith("key pin")]
+    return j2, {}
+
+
+@case
+def run_straightedge_on_a_hand_cut_blank_is_one_located_piece(doc):
+    """Corners cut off a blank whose far edges were cut by hand: the straightedge template is one piece and locates
+    on the two factory edges (before 1.9.10 it came apart into four loose corner pads)."""
+    s = Part.makeBox(120, 60, 6)
+    for c, a in ((V(120, 30, -5), 45), (V(0, 30, -5), 45)):
+        k = Part.makeBox(30, 30, 20)
+        k.Placement = App.Placement(c, App.Rotation(V(0, 0, 1), a))
+        s = s.cut(k)
+    j = job_for(doc, "RunStraightBlank", s, StockType="Bounding box")
+    jm.add(j, OPS.BlankTemplate)
+    jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    jm.generate(j)
+    j.Document.recompute()
+    se = [x for x in jm.jigs(j) if x.Family == "straightedge"]
+    assert se and (len(se[0].Shape.Solids) == 1 or any("scribed outline" in n for n in se[0].Notes)), \
+        [len(x.Shape.Solids) for x in se]
+    st = JIG.jig_stock(se[0])
+    m = st.copy()
+    m.translate(V(-0.1, 0, 0))
+    assert se[0].Shape.common(m).Volume > 0.2, "doesn't locate on the datum end"
+    return j, {}
+
+
+@case
+def run_punch_then_guided_drill_leaves_the_holes_to_the_guide(doc):
+    """A punch template, then a drill guide for the same holes: the punch marks only start them - the in-process
+    part keeps its metal for the guide to drill, and the punch step says so."""
+    s = Part.makeBox(60, 40, 3).cut(Part.makeCylinder(2, 10, V(15, 20, -2))).cut(Part.makeCylinder(2, 10, V(45, 20, -2)))
+    j = job_for(doc, "RunPunchDrill", s, StockType="Bounding box")
+    p = jm.add(j, OPS.Punch, tool=tool('Centre punch 1/4" body'))
+    jm.add(j, OPS.Drill)
+    j.Document.recompute()
+    v = p.Proxy.view(p)
+    rem = p.Proxy.removed(v)
+    assert rem.isNull() or rem.Volume < 1e-6, rem.Volume
+    assert all("drills it through its guide" in " ".join(st.notes) for st in p.Proxy.make_steps(v, "punch"))
+    return j, {}
+
+
 # ------------------------------------------------------------------------------- mixed / whole-job abuse
 @case
 def everything_inch_units(doc):

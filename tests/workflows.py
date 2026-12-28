@@ -125,7 +125,7 @@ def wf_round_bar_crossholes(doc):
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Round bar", LengthAllowance=8)
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Cutoff, tool=tool("Hacksaw"))
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=key_pin_and_pushed, sheet_has=("Key pin",))
 
 
 def wf_tube_clamshell_bolted(doc):
@@ -152,7 +152,7 @@ def wf_angle_from_angle_stock(doc):
               CustomHeight=50, CustomThickness=5, CustomCorner="Low / low", LengthAllowance=0)
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Drill, direction="-Y (Front)")
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=pushed_home)
 
 
 def wf_channel(doc):
@@ -165,7 +165,7 @@ def wf_channel(doc):
               CustomHeight=30, CustomThickness=4, LengthAllowance=0)
     jm.add(job, OPS.Drill, direction="-Z (Bottom)")
     jm.add(job, OPS.Drill, direction="-Y (Front)")
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=pushed_home)
 
 
 def wf_slot_bar(doc):
@@ -254,7 +254,7 @@ def wf_chamfered_corner(doc):
     set_stock(job, StockType="Bounding box")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=straightedge_located)
 
 
 def wf_plate_rework(doc):
@@ -304,7 +304,7 @@ def wf_perforated_sheet(doc):
     set_stock(job, StockType="Bounding box")
     jm.add(job, OPS.Punch, tool=tool('Centre punch 1/4" body'))
     jm.add(job, OPS.Drill)
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, sheet_has=("drills it through its guide",))
 
 
 def wf_deep_hole(doc):
@@ -348,7 +348,7 @@ def wf_rect_tube_two_sides(doc):
               LengthAllowance=0)
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Drill, direction="-Y (Front)")
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=pushed_home)
 
 
 def wf_flange_bolt_circle(doc):
@@ -359,7 +359,7 @@ def wf_flange_bolt_circle(doc):
     job = jm.new_job(feature(doc, "Flange", s), doc)
     set_stock(job, StockType="Cylinder")
     jm.add(job, OPS.Drill)
-    return job, dict(min_jigs=1)
+    return job, dict(min_jigs=1, checks=key_pin_and_pushed, sheet_has=("Key pin",))
 
 
 def wf_gusset_triangle(doc):
@@ -371,7 +371,7 @@ def wf_gusset_triangle(doc):
     set_stock(job, StockType="Bounding box")
     jm.add(job, OPS.Drill)
     jm.add(job, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)"))
-    return job, dict(min_jigs=2)
+    return job, dict(min_jigs=2, checks=straightedge_located)
 
 
 def wf_spacer_tapped_ends(doc):
@@ -567,8 +567,8 @@ def wf_flush_corner_right_back(doc):
         g = jm.jigs(job)[0]
         jb = g.Shape.BoundBox
 
-        def solid(x, y):
-            return g.Shape.isInside(V(x, y, jb.ZMax - 0.5), 1e-3, True)
+        def solid(x, y):         # the notch runs the jig's full height: test low down, in the floor / wall
+            return g.Shape.isInside(V(x, y, jb.ZMin + 0.5), 1e-3, True)
         return [("bar flush at the back and bottom", abs(sb.YMax - pb.YMax) < 1e-6 and abs(sb.ZMin - pb.ZMin) < 1e-6,
                  (sb.YMax, sb.ZMin)),
                 ("notch on the right-back corner", not solid(jb.XMax - 0.4, jb.YMax - 0.4), jb),
@@ -773,7 +773,8 @@ def wf_every_operation(doc):
                 ("templates on two pins", pinned and all(n >= 2 for n in pinned.values()), pinned),
                 ("later guides pin into the reamed holes",
                  all(any("6.00 mm hole" in pg for pg in x.PegInfo) for x in late), [list(x.PegInfo) for x in late]),
-                ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")]
+                ("thick jigs hollowed", any("hollowed" in n for x in jigs for n in x.Notes), "")] + \
+            straightedge_located(job)
     return j, dict(min_jigs=13, checks=checks, expect_warn="measure your angle grinder", exact=True,
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
@@ -958,27 +959,72 @@ def wf_threads_detected(doc):
 
 
 def pushed_home(job_):
-    """Drill guides on rectangular stock: pushed home as the sheet says (end stop / notched corner, and a
-    sleeve's floor), the stock must sit where the model has it - touching those walls, with all the
-    clearance on the far sides. Otherwise every guide hole is off by the clearance."""
+    """Drill guides (any stock since 1.9.10: flat, angle, channel, tube, round): pushed home as the sheet says
+    (end stop / notched corner, and a sleeve's floor), the stock must sit where the model has it - touching those
+    walls, with all the clearance on the far sides. Otherwise every guide hole is off by the clearance. Checked in
+    the jig's own frame (a jig drilled from below is upside down)."""
+    from jigmaker.geom import base as GB
+    from jigmaker.jigs import guide as GDX
     out = []
     for j in jm.jigs(job_):
-        if getattr(j, "Family", "") != "drill" or j.PegInfo or j.JigType not in ("Sleeve", "Cap"):
+        pins = [x for x in (j.PegInfo or []) if x.startswith(("loose pin", "printed peg"))]
+        if getattr(j, "Family", "") != "drill" or pins or j.JigType not in ("Sleeve", "Cap"):
             continue
-        st = JIG.jig_stock(j)
-        touch = [V(-1, 0, 0), V(0, -1, 0)] + ([V(0, 0, -1)] if j.JigType == "Sleeve" else [])
+        st0 = JIG.jig_stock(j)
+        F = GB.setup_frame(JIG.direction(j), st0)
+        st, jg = GB.xform(st0, F), GB.xform(j.Shape, F)
+        dhx, dhy = GDX.datum_high(JIG.params(j), F, st.BoundBox)
+        sy = 1 if dhy else -1
+        if j.JigType == "Sleeve":
+            touch = [V(-1, 0, 0), V(0, sy, 0), V(0, 0, -1)]
+            far = [V(0, -sy, 0), V(0, 0, 1)]
+        else:
+            sx = 1 if dhx else -1
+            touch = [V(sx, 0, 0), V(0, sy, 0)]
+            far = [V(-sx, 0, 0), V(0, -sy, 0)]
         for d in touch:
             m = st.copy()
             m.translate(d * 0.1)
-            ov = j.Shape.common(m).Volume
+            ov = jg.common(m).Volume
             out.append(("%s: pushed home, the stock already touches the wall at %s" % (j.Label, d), ov > 0.5,
                         "%.2f mm3 - there's a gap, so the guide holes are off by it" % ov))
-        for d in (V(0, 1, 0), V(0, 0, 1) if j.JigType == "Sleeve" else V(1, 0, 0)):
+        for d in far:
+            m = st.copy()
+            m.translate(d * 0.1)
+            ov = jg.common(m).Volume
+            out.append(("%s: the clearance is on the far side %s" % (j.Label, d), ov < 0.05, "%.2f mm3" % ov))
+    out.append(("a drill guide was checked", any("pushed home" in x[0] for x in out), ""))
+    return out
+
+
+def key_pin_and_pushed(job_):
+    """A round part (a bar, a disc) can turn in its jig: the sheet keys it with a drill shank in its first hole,
+    and the jig still puts it where the model has it once pushed home."""
+    out = pushed_home(job_)
+    keys = [x for j in jm.jigs(job_) for x in (j.PegInfo or []) if x.startswith("key pin")]
+    out.append(("a key pin holds the round part's angle", bool(keys), str([list(j.PegInfo) for j in jm.jigs(job_)])))
+    return out
+
+
+def straightedge_located(job_):
+    """A straightedge template is one piece that locates on the part (before 1.9.10 it fell apart into loose
+    corner pads with nothing to locate them)."""
+    out = []
+    for j in jm.jigs(job_):
+        if j.Family != "straightedge":
+            continue
+        # one piece - or, when tying the pads together wouldn't print cleanly, the ones that can't locate are named
+        named = any("reach no" in n and "scribed outline" in n for n in j.Notes)
+        out.append(("%s is one piece (or says which pieces to line up by eye)" % j.Label,
+                    len(j.Shape.Solids) == 1 or named, "%d pieces, notes %s" % (len(j.Shape.Solids), list(j.Notes))))
+        st = JIG.jig_stock(j)
+        for d in (V(-1, 0, 0), V(0, -1, 0)):
             m = st.copy()
             m.translate(d * 0.1)
             ov = j.Shape.common(m).Volume
-            out.append(("%s: the clearance is on the far side %s" % (j.Label, d), ov < 0.05, "%.2f mm3" % ov))
-    out.append(("a drill guide was checked", any("pushed home" in x[0] for x in out), ""))
+            out.append(("%s: pushed into its corner, the part touches it at %s" % (j.Label, d), ov > 0.2,
+                        "%.2f mm3" % ov))
+    out.append(("a straightedge template was checked", any("one piece" in x[0] for x in out), ""))
     return out
 
 
@@ -1054,6 +1100,11 @@ def run_one(name, fn):
                 continue
             check("%s valid" % j.Label, sh.isValid() and all(x.Volume > 0 for x in sh.Solids))
             fam = getattr(j, "Family", "")
+            names = list(getattr(j, "PieceNames", []) or [])
+            if JIG.OPS.is_guide_family(fam) and names:
+                # one solid per named piece (pass / tile / half): more means a piece came apart into loose bits
+                check("%s: one solid per piece" % j.Label, len(sh.Solids) == len(names),
+                      "%d solids for %s" % (len(sh.Solids), names))
             ref = j.Model.Shape if (fam in ("dremel-profile", "file", "sander") or j.PegInfo) else JIG.jig_stock(j)
             try:
                 ov = sh.common(ref).Volume

@@ -52,6 +52,8 @@ PASSES = "ABCDEFGH"
 
 
 STEEL_KINDS = ("DRILL", "TAP", "REAM", "MILL")       # steps a steel bushing can guide
+ROOF_SAG = 0.3              # extra room under a sleeve's roof wider than ROOF_BRIDGE: it's printed as a bridge and sags
+ROOF_BRIDGE = 20.0
 LEDGE = 3.0                 # printed seat under a steel bushing (a 45-deg cone): drilling cannot push it through
 
 
@@ -304,6 +306,129 @@ def datum_shift(p, frame, bb, style, clr, boxlike):
     return App.Vector(-clr if dhx else clr, -clr if dhy else clr, 0)
 
 
+def datum_fill(p, frame, bb, style, clr, boxlike):
+    """The pushes a plain cavity shift can't give: [(axis, side)] with axis 0/1/2 (the jig's own X/Y/Z) and side
+    -1 / +1 (the datum wall is on the low / high side).
+    An angle, a channel, a tube, a round bar or a plate that's already been sawn has no box to shift round, so the
+    datum walls are filled in to touch the stock's own outermost face or side (a round bar's side is a line) and
+    the cavity runs on by the clearance on the far side. Pins in holes the part already has set the position
+    across themselves; along their own axis the part still slides, so that axis is pushed home too."""
+    if clr <= 1e-9 or style not in ("Sleeve", "Cap"):
+        return []
+    dhx, dhy = datum_high(p, frame, bb)
+    want = []
+    if style == "Sleeve":
+        want = [(1, 1 if dhy else -1), (2, -1)]
+    else:
+        want = [(0, 1 if dhx else -1), (1, 1 if dhy else -1)]
+    pegs = p.get("Pegs") or []
+    if pegs:
+        dirs = [unit(frame.Rotation.multVec(pg["dir"])) for pg in pegs]
+        axes = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
+        free = [k for k in range(3) if all(abs(d.dot(axes[k])) > 0.999 for d in dirs)]
+        if style == "Sleeve" and 0 in free:
+            want = [(0, -1)] + want
+        return [w for w in want if w[0] in free]
+    return [] if boxlike else want
+
+
+def round_axis(stock, bb):
+    """The jig-frame axis (0/1/2) a round stock (bar, tube, disc) turns about, and that axis' point - or None.
+    Round = an outer cylinder whose diameter spans the stock's box across that axis."""
+    ext = (bb.XLength, bb.YLength, bb.ZLength)
+    for f in stock.Faces:
+        sf = f.Surface
+        if not isinstance(sf, Part.Cylinder):
+            continue
+        a = unit(sf.Axis)
+        for k, e in enumerate((App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))):
+            if abs(a.dot(e)) < 0.9999:
+                continue
+            others = [ext[j] for j in range(3) if j != k]
+            if all(abs(o - 2 * sf.Radius) < 0.05 for o in others):
+                return k, App.Vector(sf.Center.x, sf.Center.y, sf.Center.z)
+    return None
+
+
+def key_pin(ops, local_ops, stock, bb, style, p):
+    """A round part can turn in its jig (round in a round pocket, or rolling along a sleeve's walls): with two or
+    more holes off its axis, the angle between them is only held if something keys it. The first of those holes is
+    drilled, then a drill shank the same size stays in it (through the jig's guide) while the rest are drilled.
+    Returns the note, or None."""
+    if style not in ("Sleeve", "Cap") or p.get("Pegs"):
+        return None
+    ra = round_axis(stock, bb)
+    if ra is None:
+        return None
+    k, c = ra
+    ax = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))[k]
+    off = []
+    for op, e, d in local_ops:
+        if op.kind not in ("DRILL", "REAM", "TAP", "CBORE", "MILL"):
+            continue
+        r = (e - c) - ax * (e - c).dot(ax)
+        if r.Length > 0.5 or abs(d.dot(ax)) < 0.999:       # off the axis, or square to it (a cross hole)
+            off.append(op)
+    if len({(round(o.entry.x, 2), round(o.entry.y, 2), round(o.entry.z, 2)) for o in off}) < 2:
+        return None
+    def later(o):          # a tap / ream / counterbore in the same hole after it: the pin would be in the way
+        return any(x is not o and x.kind != o.kind and (x.entry - o.entry).Length < 0.05 for x in ops)
+    cands = sorted((o for o in off if o.kind == "DRILL"), key=lambda o: (later(o), o.number))
+    if not cands:
+        return None
+    first = cands[0]
+    return ("key pin: the part is round and can turn in the jig - drill N%02d first, then leave a %s drill shank in "
+            "it (through the jig) while you drill the rest: it holds the angle%s" % (
+                first.number, first.drill_name, " (pull it out to finish that hole last)" if later(first) else ""))
+
+
+def apply_fill(cav, fill, bb, clr):
+    """Run the cavity on by the clearance on the far side of each push, then fill it in beyond the stock's own
+    outermost point on the datum side - that wall touches the stock where the model has it."""
+    if not fill or cav is None:
+        return cav
+    axes = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
+    out = cav
+    for k, side in fill:
+        c2 = out.copy()
+        c2.translate(axes[k] * (-side * clr))
+        try:
+            fu = out.fuse(c2)
+            fu = fu.removeSplitter() if hasattr(fu, "removeSplitter") else fu
+            if fu.Solids:
+                out = fu
+        except Exception:
+            pass
+    cb = out.BoundBox
+    lo = [bb.XMin, bb.YMin, bb.ZMin]
+    hi = [bb.XMax, bb.YMax, bb.ZMax]
+    for k, side in fill:
+        # the filler: everything of the cavity beyond the stock's extreme on that side, within the stock's own
+        # span on the other two axes (openings beyond the stock - the sleeve's ends, a cap's skirt - are kept)
+        a = [cb.XMin - 1, cb.YMin - 1, cb.ZMin - 1]
+        b = [cb.XMax + 1, cb.YMax + 1, cb.ZMax + 1]
+        for j in range(3):
+            if j == k:
+                continue
+            if j == 0 and k != 0:
+                continue              # a sleeve's wall runs its whole length
+            a[j], b[j] = lo[j] - clr - 0.01, hi[j] + clr + 0.01
+        if side < 0:
+            b[k] = lo[k]
+        else:
+            a[k] = hi[k]
+        if b[k] - a[k] < 1e-6:
+            continue
+        box = Part.makeBox(b[0] - a[0], b[1] - a[1], b[2] - a[2], App.Vector(a[0], a[1], a[2]))
+        try:
+            cut = out.cut(box)
+            if cut.Solids:
+                out = cut
+        except Exception:
+            pass
+    return out
+
+
 def build_one(stock_shape, ops, direction, p):
     warnings = []
     frame = setup_frame(direction, stock_shape)
@@ -526,16 +651,63 @@ def build_one(stock_shape, ops, direction, p):
     # grown evenly round the stock would then leave every guide bore off by the clearance (it is
     # only right for a stock floating dead centre), so move the cavity: the datum walls touch the
     # stock where the model has it and all the clearance ends up on the far sides.
-    shift = datum_shift(p, frame, bb, style, clr, boxlike)
+    # only the pegs that will really be under this jig count (a peg candidate off the jig doesn't locate it)
+    used = []
+    for pg in p.get("Pegs", []) or []:
+        try:
+            e_, d_ = frame.multVec(pg["entry"]), unit(frame.Rotation.multVec(pg["dir"]))
+            if any(first_segment(b_, e_, d_, clr + 2.0) is not None for b_, _, _ in pieces):
+                used.append(pg)
+        except Exception:
+            used.append(pg)
+    p_loc = dict(p, Pegs=used)
+    shift = datum_shift(p_loc, frame, bb, style, clr, boxlike)
     if shift.Length > 1e-9:
         for pc_ in pieces:
             c_ = pc_[1].copy()
             c_.translate(shift)
             pc_[1] = c_
+    fill = datum_fill(p_loc, frame, bb, style, clr, boxlike)
+    if fill:
+        for pc_ in pieces:
+            pc_[1] = apply_fill(pc_[1], fill, bb, clr)
+    if style == "Sleeve" and bb.YLength + 2 * clr > ROOF_BRIDGE:
+        # printed standing (its guide holes upright), the roof over the bar is a bridge: give it room to sag
+        for pc_ in pieces:
+            c2 = pc_[1].copy()
+            c2.translate(App.Vector(0, 0, ROOF_SAG))
+            try:
+                fu = pc_[1].fuse(c2)
+                if fu.Solids:
+                    pc_[1] = fu.removeSplitter() if hasattr(fu, "removeSplitter") else fu
+            except Exception:
+                pass
 
     shell = pieces[0][0].cut(tools_of(pieces[0][1]))
     for b_, c_, _ in pieces[1:]:
         shell = shell.fuse(b_.cut(tools_of(c_)))
+    if style == "Cap" and not boxlike and len(pieces) == 1 and \
+            len([x_ for x_ in shell.Solids if x_.Volume > 1.0]) > 1:
+        # the cap that follows the stock's shape came apart (its walls cut off the plate round a step or a boss):
+        # a plain box round the same area instead - more plastic, but one piece
+        b0 = pieces[0][0].BoundBox
+        boxb = Part.makeBox(b0.XLength, b0.YLength, b0.ZLength, App.Vector(b0.XMin, b0.YMin, b0.ZMin))
+        if p.get("DatumEdgesOnly"):
+            dhx, dhy = datum_high(p, frame, bb)
+            cut_x = Part.makeBox(BIG, BIG, BIG, App.Vector(bb.XMin + clr - BIG, b0.YMin - BIG / 2, b0.ZMin - BIG / 2)) \
+                if dhx else Part.makeBox(BIG, BIG, BIG, App.Vector(bb.XMax - clr, b0.YMin - BIG / 2, b0.ZMin - BIG / 2))
+            cut_y = Part.makeBox(BIG, BIG, BIG, App.Vector(b0.XMin - BIG / 2, bb.YMin + clr - BIG, b0.ZMin - BIG / 2)) \
+                if dhy else Part.makeBox(BIG, BIG, BIG, App.Vector(b0.XMin - BIG / 2, bb.YMax - clr, b0.ZMin - BIG / 2))
+            try:
+                boxb = boxb.cut(cut_x.fuse(cut_y).common(region(b0.ZMin - BIG, bb.ZMax)))
+            except Exception:
+                pass
+        try:
+            sh2 = boxb.cut(tools_of(pieces[0][1]))
+            if len([x_ for x_ in sh2.Solids if x_.Volume > 1.0]) == 1:
+                pieces[0][0], shell = boxb, sh2
+        except Exception:
+            pass
 
     bosses, bores, bore_info = [], [], []
     for op, e, d in local_ops:
@@ -837,6 +1009,9 @@ def build_one(stock_shape, ops, direction, p):
             names.append("_".join(x for x in (base, ("tile%d" % (ti + 1)) if len(tiles) > 1 else "") if x))
     p["_names"] = names
     shape = Part.makeCompound(out) if len(out) > 1 else out[0]
+    kp = key_pin(ops, local_ops, stock, bb, style, p)
+    if kp:
+        peg_notes.append(kp)
     for n in peg_notes:
         warnings.append("INFO: " + n)
     return shape, out, warnings

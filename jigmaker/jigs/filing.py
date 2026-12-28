@@ -65,6 +65,10 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
     V = App.Vector
     body = Part.makeBox(x1 - x0, y1 - y0, zt - zb, V(x0, y0, zb))
     cav, _ = G.grow(S, clr)
+    # down on the floor and against the end stop, where the model has it - a cavity grown evenly let the bar sit
+    # a clearance low, and the flat came out that much too deep
+    from . import guide as GD
+    cav = GD.apply_fill(cav, [(2, -1), (0, -1 if near_lo else 1)], sb, clr)
     body = body.cut([cav])
     sols = [x for x in body.Solids if x.Volume > 1.0]
     body = max(sols, key=lambda x: x.Volume) if sols else body

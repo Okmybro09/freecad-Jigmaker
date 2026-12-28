@@ -196,6 +196,9 @@ def _locates(s, has_length):
                     "%.2f mm clearance is then all on the far sides" % clr)
         if pins:
             push = "the pins in first (they set the position), then " + push
+        keys = [x for x in (getattr(s, "PegInfo", None) or []) if x.startswith("key pin")]
+        if keys:
+            push += "; " + keys[0][len("key pin: "):]
         acc = ("hole positions within about 0.08 mm with the steel bushings" if fam == "mill" or
                getattr(s, "Bushings", "").startswith("Steel") else
                "hole positions within about 0.15 mm (printed guides - check the fit coupon first)")
@@ -465,7 +468,8 @@ def html_sheet(info, rows, missing, extras=None):
         if load is None:
             pass
         elif "{pegs}" in load:
-            load = load.replace("{pegs}", ", pushing its pegs into the holes you drilled" if getattr(s, "PegInfo", None)
+            pins_ = [x for x in (getattr(s, "PegInfo", None) or []) if x.startswith(("loose pin", "printed peg"))]
+            load = load.replace("{pegs}", ", pushing its pegs into the holes you drilled" if pins_
                                 else " lined up with your scribed outline (double-sided tape helps)")
         if load:
             out.append("<p><b>Load:</b> %s</p>" % load
@@ -488,9 +492,13 @@ def html_sheet(info, rows, missing, extras=None):
                        % (_u(s.BushingOD.Value, units), ul))
         if s.ClampTabs:
             out.append("<p>Bolt or clamp through the slotted tabs on the ends.</p>")
-        if getattr(s, "PegInfo", None):
+        pins_ = [x for x in (getattr(s, "PegInfo", None) or []) if not x.startswith("key pin")]
+        keys_ = [x for x in (getattr(s, "PegInfo", None) or []) if x.startswith("key pin")]
+        if pins_:
             out.append("<p><b>Locating pegs:</b> %s. Make sure they are fully seated before you start.</p>"
-                       % e("; ".join(s.PegInfo)))
+                       % e("; ".join(pins_)))
+        for k_ in keys_:
+            out.append("<div class='tip'><b>Key pin:</b> %s.</div>" % e(k_[len("key pin: "):]))
         for n in getattr(s, "Notes", []) or []:
             out.append("<div class='tip'>%s</div>" % e(localize(n[0].upper() + n[1:], units)))
         if not ops:
