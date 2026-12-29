@@ -22,6 +22,7 @@ from ..shop import bushings as BU, drills as DR, materials, settings, tools as T
 from . import props as P
 from . import tree
 from .props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 # what a jig family is called, and in what order the families of one operation are used
 FAMILY_NAMES = {
@@ -144,6 +145,28 @@ class View(object):
 
 # ====================================================================== the base of every kind
 
+_RUNNING = [0]          # > 0 while an operation recomputes (what it sets then are results, not settings)
+_QUIET = {"Label", "Label2", "Shape", "Placement", "Visibility", "ExpressionEngine", "Proxy", "Summary",
+          "Program", "Warnings"}
+
+
+def touch_siblings(obj, include_self=False):
+    """Mark the job's other operations for recompute. Operations read each other (a tap or a mill drills its own
+    hole, so the Drill leaves it; a countersink notes a tapped hole; a saw cut leaves a floor to a later filing
+    guide) without linking to each other, and real FreeCAD only recomputes what's touched - so a new / removed /
+    changed operation has to tell the rest, or they keep yesterday's answer (a Drill that still drills the hole
+    a Mill you just added was meant to)."""
+    try:
+        job = tree.find_job(obj)
+        if job is None:
+            return
+        for o in tree.operations(job):
+            if include_self or o is not obj:
+                o.touch()
+    except Exception:
+        pass
+
+
 class Operation(P.Proxy):
     ROLE = "operation"
     KIND = "Operation"
@@ -156,6 +179,23 @@ class Operation(P.Proxy):
     HELP = ""
     FIELDS = []                  # extra (type, name, group, tooltip, default)
     FACES_HELP = None            # takes picked faces: (help with faces, help without)
+
+    def execute(self, obj):
+        _RUNNING[0] += 1
+        try:
+            P.Proxy.execute(self, obj)
+        finally:
+            _RUNNING[0] -= 1
+
+    def onChanged(self, obj, prop):
+        if _RUNNING[0] or prop in _QUIET:
+            return
+        try:
+            if "Restore" in (getattr(obj, "State", None) or []) or getattr(obj.Document, "Restoring", False):
+                return
+        except Exception:
+            pass
+        touch_siblings(obj)
 
     def setup(self, obj):
         P.add(obj, "App::PropertyBool", "Active", "Operation", "Include in the program", True)
@@ -1339,7 +1379,7 @@ class DremelProfile(TemplateOp):
         t = v.tool
         if not t:
             return []
-        T = v.stock.BoundBox
+        T = _tbb(v.stock)
         return ["ROUTE outline with %s - set the bit to reach %.1f mm below the template, several shallow passes"
                 % (t["name"], min(T.XLength, T.YLength, T.ZLength) + 0.5)]
 
@@ -1352,7 +1392,7 @@ class DremelProfile(TemplateOp):
     def warnings(self, v):
         t = v.tool
         out = []
-        if t and t.get("max_depth") and v.stock.BoundBox.ZLength > t["max_depth"]:
+        if t and t.get("max_depth") and _tbb(v.stock).ZLength > t["max_depth"]:
             out.append("The stock may be thicker than the bit can cut (%.1f mm) - check the depth." % t["max_depth"])
         out += _unreached(self, v, "outline")
         return out
@@ -1592,7 +1632,7 @@ class Cutoff(TemplateOp):
     def bar_axis(obj):
         """The axis the bar runs along: where the stock sticks out past the part most."""
         try:
-            sb, mb = obj.Stock.Shape.BoundBox, part_shape(obj.Model).BoundBox
+            sb, mb = _tbb(obj.Stock.Shape), _tbb(part_shape(obj.Model))
         except Exception:
             return None
         extra, ax = max((sb.XLength - mb.XLength, 0), (sb.YLength - mb.YLength, 1), (sb.ZLength - mb.ZLength, 2))
@@ -1653,7 +1693,7 @@ def outer_slab(v):
     None when a face isn't on the outside (then it's a step, pocket or slot)."""
     try:
         model, stock = v.model, v.stock
-        mb, sb = model.BoundBox, stock.BoundBox
+        mb, sb = _tbb(model), _tbb(stock)
         out = None
         for name in v.faces:
             f = FACES.face_by_name(model, name)
@@ -1665,8 +1705,8 @@ def outer_slab(v):
             sg = 1 if (n.x, n.y, n.z)[ax] > 0 else -1
             if abs((n.x, n.y, n.z)[ax]) < 0.999:
                 return None
-            pos = ((f.BoundBox.XMax, f.BoundBox.YMax, f.BoundBox.ZMax) if sg > 0 else
-                   (f.BoundBox.XMin, f.BoundBox.YMin, f.BoundBox.ZMin))[ax]
+            pos = ((_tbb(f).XMax, _tbb(f).YMax, _tbb(f).ZMax) if sg > 0 else
+                   (_tbb(f).XMin, _tbb(f).YMin, _tbb(f).ZMin))[ax]
             edge = ((mb.XMax, mb.YMax, mb.ZMax) if sg > 0 else (mb.XMin, mb.YMin, mb.ZMin))[ax]
             if abs(pos - edge) > 0.01:
                 return None                    # not the outside of the part
@@ -1904,7 +1944,7 @@ class SanderRadius(TemplateOp):
 
     def template(self, obj, stock, p):
         v = self.view(obj)
-        bb = stock.BoundBox
+        bb = _tbb(stock)
         return JigResult.of(JS.sander_pivots(v.model, v.direction, p, App.Vector(bb.XMax + 20, bb.YMin, bb.ZMin)))
 
     def describe(self, v):

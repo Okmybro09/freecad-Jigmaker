@@ -10,6 +10,7 @@ from ..doc import jig as JIG
 from ..doc import operations as OPS
 from ..doc import tree
 from ..geom import base as G
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 JIG_RGB = (1.0, 0.55, 0.10)
 SPACER_RGB = (0.95, 0.80, 0.25)
@@ -72,7 +73,7 @@ class Box(object):
     """Bounding box of several shapes (FreeCAD's BoundBox.united isn't everywhere)."""
 
     def __init__(self, shapes):
-        bbs = [sh.BoundBox for sh in shapes]
+        bbs = [_tbb(sh) for sh in shapes]
         self.XMin, self.YMin, self.ZMin = (min(b.XMin for b in bbs), min(b.YMin for b in bbs),
                                            min(b.ZMin for b in bbs))
         self.XMax, self.YMax, self.ZMax = (max(b.XMax for b in bbs), max(b.YMax for b in bbs),
@@ -90,9 +91,9 @@ def _top_z(block):
             n = f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
         except Exception:
             continue
-        if n.z > 0.999 and f.Area > 1.5 * POST_L * WALL and (best is None or f.BoundBox.ZMax > best):
-            best = f.BoundBox.ZMax
-    return best if best is not None else block.BoundBox.ZMax
+        if n.z > 0.999 and f.Area > 1.5 * POST_L * WALL and (best is None or _tbb(f).ZMax > best):
+            best = _tbb(f).ZMax
+    return best if best is not None else _tbb(block).ZMax
 
 
 def _removed(jig):
@@ -127,7 +128,7 @@ def scene(step):
     if step.block is not None and stock is not None and step.block < len(sols):
         blk = G.xform(sols[step.block], F)
         top = _top_z(blk)
-        sb = stock.BoundBox
+        sb = _tbb(stock)
         if j.Family == "cutoff":
             # what comes off at the first end: the stock above the top face
             above = Part.makeBox(sb.XLength + 2, sb.YLength + 2, max(sb.ZMax - top, 0.0) + 1,

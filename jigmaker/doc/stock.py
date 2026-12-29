@@ -6,6 +6,7 @@ from ..geom import stock as GS
 from ..shop import catalog as C
 from . import props as P
 from .props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 TYPES = ["Part (holes filled)", "Part - some holes already made", "Standard stock (catalog)",
          "Custom shape (dimensions)", "Existing solid", "Bounding box", "Cylinder"]
@@ -165,7 +166,7 @@ def datum_point(stock):
         if stock is None or stock.Shape.isNull():
             return None
         sg = C.corner_signs(getattr(stock, "FlushCorner", ""))
-        bb = stock.Shape.BoundBox
+        bb = _tbb(stock.Shape)
         return App.Vector(bb.XMax if sg[0] > 0 else bb.XMin, bb.YMax if sg[1] > 0 else bb.YMin,
                           bb.ZMax if sg[2] > 0 else bb.ZMin)
     except Exception:

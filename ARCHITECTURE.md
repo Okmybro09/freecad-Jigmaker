@@ -238,3 +238,15 @@ any drill guide; `key_pin_and_pushed`, `straightedge_located`. `filing.floor_fil
 touches). A non-box Cap whose shell splits falls back to a box body (same bbox, `DatumEdgesOnly` walls cut).
 Only pegs whose ray meets a piece's body count for `datum_shift` / `datum_fill`.
 
+
+1.9.11 (real FreeCAD 26.3 diagnostic): the OCC stand-in (`tests/occ_shim`) now behaves like real FreeCAD where it
+used to be kinder - `Shape.BoundBox` is OCC's quick box (loose around spline / helical faces and edges;
+`optimalBoundingBox()` gives the exact one), and `Document.recompute()` only runs TOUCHED objects and what links to
+them (setting a property, a new object, or a Shape set from outside touches; a Shape set inside execute doesn't).
+`geom/bbox.tight()` is the exact box for decisions about sizes and cuts (stock, frames, saw lines, spacers); the hole
+finder and the print checks keep the quick box (walking faces / edges for the check is slow on big chain-drilled
+shapes). Operations read each other without links, so `operations.touch_siblings()` runs from `Operation.onChanged`
+(not during execute, nor on restore), from `program.add` / `remove`, and from the Job's `Group` change. Tile joints
+(`guide.split_for_bed`) keep `WALL_GAP` (2 mm) from flat walls across them. Tests: `workflows.pd_body()` builds a real
+PartDesign Pad / Pocket / Hole body when `REAL_FREECAD`; `test_threads` imports FreeCAD before Part (a bare Part
+import segfaults real FreeCAD).

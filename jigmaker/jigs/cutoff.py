@@ -17,6 +17,7 @@ import Part
 from ..geom import base as G
 from . import flushblock as FB
 from . import guide as GD
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 MIN_SCRIBE = 0.3        # less extra than this: no slot, just file the end flat
 
@@ -44,7 +45,7 @@ def end_slots(part_lo, part_hi, stock_lo, stock_hi, kerf, allowance):
 def ends_of(stock_shape, model_shape, direction, kerf, allowance):
     """end_slots() for a part in its stock, along the bar (the cut-to-length jig's own frame)."""
     frame = G.setup_frame(direction, stock_shape)
-    sb, mb = G.xform(stock_shape, frame).BoundBox, G.xform(model_shape, frame).BoundBox
+    sb, mb = _tbb(G.xform(stock_shape, frame)), _tbb(G.xform(model_shape, frame))
     return end_slots(mb.XMin, mb.XMax, sb.XMin, sb.XMax, kerf, allowance)
 
 
@@ -81,7 +82,7 @@ def cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance):
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
     M = G.xform(model_shape, frame)
-    sb, mb = S.BoundBox, M.BoundBox
+    sb, mb = _tbb(S), _tbb(M)
     q = dict(p, JigStyle="Sleeve", GuideStyle="Bosses", MinStickout=0.0,
              TopThickness=p.get("TemplateThickness", 6.0), Pegs=[])
     shape, pieces, warnings = GD.build_one(stock_shape, [], direction, q)
@@ -132,7 +133,7 @@ def block_plan(stock_shape, model_shape, direction):
     inv = fr.inverse()
     axis = G.unit(inv.Rotation.multVec(App.Vector(1, 0, 0)))
     F = FB.frame_for(axis, G.unit(direction))
-    sb, mb = G.xform(stock_shape, F).BoundBox, G.xform(model_shape, F).BoundBox
+    sb, mb = _tbb(G.xform(stock_shape, F)), _tbb(G.xform(model_shape, F))
     L = mb.ZLength
     extra = sb.ZLength - L
     if extra < 0.05:
@@ -161,7 +162,7 @@ def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
     F, L, extra, plug, stick = plan
     clr = p.get("Clearance", 0.25)
     S = G.xform(stock_shape, F)
-    sb = S.BoundBox
+    sb = _tbb(S)
     if L + FB.SPACER + plug + FB.FLOOR > MAX_BLOCK:
         shape, w, notes = cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance)
         return shape, w + ["The part is %.0f mm long - too long for a length block (the socket would be taller than "
@@ -170,7 +171,7 @@ def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
     if foot is None:
         return Part.Shape(), ["Could not get the bar's cross-section for the length block."], []
     warnings, notes = [], []
-    fb = foot.BoundBox
+    fb = _tbb(foot)
     two = plug >= FB.SPACER + 0.3
     floor1 = sb.ZMin
     if two:

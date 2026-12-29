@@ -8,6 +8,7 @@ from ..doc import tree
 from ..geom import base as G
 from ..geom import holes as H
 from ..doc.props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 SIDE_WORDS = (("top", 2, 1), ("bottom", 2, -1), ("right end (+X)", 0, 1), ("left end (-X)", 0, -1),
               ("back (+Y)", 1, 1), ("front (-Y)", 1, -1))
@@ -36,7 +37,7 @@ def parts(job):
         except Exception:
             pass
     M = H.fill_holes(part_shape(m))
-    fb, mb = final.BoundBox, M.BoundBox
+    fb, mb = _tbb(final), _tbb(M)
     sides = []
     for word, ax, sg in SIDE_WORDS:
         f_ = (fb.XMax, fb.YMax, fb.ZMax)[ax] if sg > 0 else (fb.XMin, fb.YMin, fb.ZMin)[ax]
@@ -59,7 +60,7 @@ def parts(job):
             if what:
                 pieces.append((x.Volume, "hand:" + what))
                 continue
-            b = x.BoundBox
+            b = _tbb(x)
             # on two outer faces of the part's box at once and small across: an edge round / chamfer
             outer = sum(1 for lo, hi, mlo, mhi in ((b.XMin, b.XMax, mb.XMin, mb.XMax), (b.YMin, b.YMax, mb.YMin, mb.YMax),
                                                    (b.ZMin, b.ZMax, mb.ZMin, mb.ZMax))

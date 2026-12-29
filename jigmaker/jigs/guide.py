@@ -8,6 +8,7 @@ from ..geom.base import (Z, analytic, extrude, fuse2d, grow, has_flat_base, is_b
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def resolve_style(stock_shape, direction, p):
@@ -18,7 +19,7 @@ def resolve_style(stock_shape, direction, p):
         return style
     try:
         S = xform(stock_shape, setup_frame(direction, stock_shape))
-        bb = S.BoundBox
+        bb = _tbb(S)
         # a sleeve suits a bar (long, chunky cross-section); a plate or sheet gets a cap - a sleeve
         # round a wide thin plate is mostly wasted plastic and the plate has to slide in edge-first
         if bb.XLength >= 1.5 * max(bb.YLength, 1e-6) and bb.XLength >= bb.ZLength and \
@@ -36,7 +37,7 @@ def resolve_style(stock_shape, direction, p):
 def _prismatic_x(S, tol=0.02):
     """Same cross-section all along local X? (a sleeve slides along the bar, so it can't
     follow a step or a notch - those need a Cap)."""
-    bb = S.BoundBox
+    bb = _tbb(S)
     big = 2 * bb.DiagonalLength + 10
     areas = []
     for f in (0.08, 0.3, 0.5, 0.7, 0.92):
@@ -158,7 +159,7 @@ def build_jig(stock_shape, ops, direction, p):
         p["_names"] = q.get("_names", [])
         return res
     tag = p.get("SetupTag", "")
-    shift = App.Vector(stock_shape.BoundBox.XLength + 2 * p["WallThickness"] + 20.0, 0, 0)
+    shift = App.Vector(_tbb(stock_shape).XLength + 2 * p["WallThickness"] + 20.0, 0, 0)
     out, warns, names = [], [], []
     for k, letter in enumerate(passes):
         q = dict(p, SetupTag=(tag + letter) if tag else "")
@@ -173,6 +174,9 @@ def build_jig(stock_shape, ops, direction, p):
     return Part.makeCompound(out), out, warns
 
 
+WALL_GAP = 2.0       # mm a tile joint keeps from a flat wall across it (no thin slivers)
+
+
 def split_for_bed(j, bores, p, warnings):
     """Cut a jig (local frame, flat side down) that won't fit the printer bed into tiles.
     Cuts go between guide holes; neighbouring tiles join with printed pegs + sockets.
@@ -183,7 +187,7 @@ def split_for_bed(j, bores, p, warnings):
     big_side, small_side = max(bx, by) - 4.0, min(bx, by) - 4.0
 
     def fits(t):
-        b = t.BoundBox
+        b = _tbb(t)
         return (b.XLength <= big_side and b.YLength <= small_side) or (b.YLength <= big_side and b.XLength <= small_side)
 
     if fits(j):
@@ -193,7 +197,7 @@ def split_for_bed(j, bores, p, warnings):
     for axis in (0, 1):
         new = []
         for t in tiles:
-            tb = t.BoundBox
+            tb = _tbb(t)
             lo = tb.XMin if axis == 0 else tb.YMin
             L = tb.XLength if axis == 0 else tb.YLength
             other = tb.YLength if axis == 0 else tb.XLength
@@ -202,17 +206,38 @@ def split_for_bed(j, bores, p, warnings):
                 new.append(t)
                 continue
             n = int(math.ceil(L / limit))
+            # flat walls across the cut direction (a pocket's end, a window's side): a joint a hair past one
+            # leaves a sliver of plastic a few tenths thick on the next tile
+            walls = []
+            for f in t.Faces:
+                try:
+                    if isinstance(f.Surface, Part.Plane):
+                        nv = f.normalAt(0.5, 0.5) if not hasattr(f.Surface, "Axis") else f.Surface.Axis
+                        if abs(nv.x if axis == 0 else nv.y) > 0.99:
+                            w_ = f.CenterOfMass.x if axis == 0 else f.CenterOfMass.y
+                            if lo + 0.5 < w_ < lo + L - 0.5:
+                                walls.append(w_)
+                except Exception:
+                    pass
+
+            def clear(c, walls_too):
+                if not all(abs((cc.x if axis == 0 else cc.y) - c) > r + 1.5 for cc, r in bores):
+                    return False
+                return not walls_too or all(abs(c - w_) > WALL_GAP for w_ in walls)
             cuts = []
             for k in range(1, n):
                 ideal = lo + L * k / n
                 best = None
-                for step in range(0, 400):
-                    for sgn in (1, -1):
-                        c = ideal + sgn * step * 0.25
-                        if all(abs((cc.x if axis == 0 else cc.y) - c) > r + 1.5 for cc, r in bores):
-                            best = c
+                for walls_too in (True, False):
+                    for step in range(0, 400):
+                        for sgn in (1, -1):
+                            c = ideal + sgn * step * 0.25
+                            if clear(c, walls_too):
+                                best = c
+                                break
+                        if best is not None or step * 0.25 > L / (2.0 * n):
                             break
-                    if best is not None or step * 0.25 > L / (2.0 * n):
+                    if best is not None:
                         break
                 if best is None:
                     best = ideal
@@ -230,7 +255,7 @@ def split_for_bed(j, bores, p, warnings):
             # joint pegs on each cut: peg on the lower tile, socket in the upper tile
             d = App.Vector(1, 0, 0) if axis == 0 else App.Vector(0, 1, 0)
             for k, c in enumerate(cuts):
-                ob = pieces[k].BoundBox
+                ob = _tbb(pieces[k])
                 o0, o1 = (ob.YMin, ob.YMax) if axis == 0 else (ob.XMin, ob.XMax)
                 placed = []
                 for f in (0.25, 0.75, 0.5, 0.35, 0.65, 0.15, 0.85, 0.42, 0.58, 0.3, 0.7):
@@ -399,7 +424,7 @@ def apply_fill(cav, fill, bb, clr):
                 out = fu
         except Exception:
             pass
-    cb = out.BoundBox
+    cb = _tbb(out)
     lo = [bb.XMin, bb.YMin, bb.ZMin]
     hi = [bb.XMax, bb.YMax, bb.ZMax]
     for k, side in fill:
@@ -434,7 +459,7 @@ def build_one(stock_shape, ops, direction, p):
     frame = setup_frame(direction, stock_shape)
     back = frame.inverse()
     stock = xform(stock_shape, frame)
-    bb = stock.BoundBox
+    bb = _tbb(stock)
     H = bb.ZLength
     clr, wall, top = p["Clearance"], p["WallThickness"], p["TopThickness"]
     style = resolve_style(stock_shape, direction, p)
@@ -513,12 +538,12 @@ def build_one(stock_shape, ops, direction, p):
             if w2 or not analytic(outer):        # a 2D offset per slice: same outside, no spline blends to slice
                 outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top)
             else:
-                sw2 = silhouette_sweep(outer, z0, outer.BoundBox.ZMax, +1, 0.0)
+                sw2 = silhouette_sweep(outer, z0, _tbb(outer).ZMax, +1, 0.0)
                 outer = safe_fuse([outer, sw2])
             # the plate above the stock is solid right across: growing a pocketed stock leaves a
             # dent in the top where the pocket didn't quite close up (thin fins round the guides)
             try:
-                ztop = outer.BoundBox.ZMax
+                ztop = _tbb(outer).ZMax
                 lids = []
                 for w_ in outer.slice(Z, bb.ZMax + 1e-3):
                     try:
@@ -551,10 +576,10 @@ def build_one(stock_shape, ops, direction, p):
                 try:
                     if axis == 0:
                         probe = Part.makeBox(c_ - x0 + 1, BIG, BIG, App.Vector(x0 - 1, y0 - BIG / 2, z0 - BIG / 2))
-                        e_ = cavity.common(probe).BoundBox.XMax
+                        e_ = _tbb(cavity.common(probe)).XMax
                     else:
                         probe = Part.makeBox(BIG, c_ - y0 + 1, BIG, App.Vector(x0 - BIG / 2, y0 - 1, z0 - BIG / 2))
-                        e_ = cavity.common(probe).BoundBox.YMax
+                        e_ = _tbb(cavity.common(probe)).YMax
                 except Exception:
                     return c_
                 if e_ < c_ - 1e-6 and c_ - e_ < wall:
@@ -690,7 +715,7 @@ def build_one(stock_shape, ops, direction, p):
             len([x_ for x_ in shell.Solids if x_.Volume > 1.0]) > 1:
         # the cap that follows the stock's shape came apart (its walls cut off the plate round a step or a boss):
         # a plain box round the same area instead - more plastic, but one piece
-        b0 = pieces[0][0].BoundBox
+        b0 = _tbb(pieces[0][0])
         boxb = Part.makeBox(b0.XLength, b0.YLength, b0.ZLength, App.Vector(b0.XMin, b0.YMin, b0.ZMin))
         if p.get("DatumEdgesOnly"):
             dhx, dhy = datum_high(p, frame, bb)
@@ -766,7 +791,7 @@ def build_one(stock_shape, ops, direction, p):
     # Cap / Clamshell: on the X ends at the top.  Sleeve: along the Y sides at table level
     # (the bar slides through the X ends).
     extras = []
-    bbj = pieces[0][0].BoundBox
+    bbj = _tbb(pieces[0][0])
     if p.get("ClampTabs"):
         tt = max(4.0, min(top, 8.0))
         tl, sw = 28.0, p.get("ClampSlot", 7.0)
@@ -808,8 +833,8 @@ def build_one(stock_shape, ops, direction, p):
         ey = 1.0 if dhy else -1.0
         tri = Part.makePolygon([App.Vector(nx + ex, ny + ey, 0), App.Vector(nx - ex * sz, ny + ey, 0),
                                 App.Vector(nx + ex, ny - ey * sz, 0), App.Vector(nx + ex, ny + ey, 0)])
-        zlo = min(b_.BoundBox.ZMin for b_, _, _ in pieces) - 1
-        zhi = max(b_.BoundBox.ZMax for b_, _, _ in pieces) + 1
+        zlo = min(_tbb(b_).ZMin for b_, _, _ in pieces) - 1
+        zhi = max(_tbb(b_).ZMax for b_, _, _ in pieces) + 1
         f = Part.Face(tri)
         f.translate(App.Vector(0, 0, zlo))
         notch = extrude(f, App.Vector(0, 0, zhi - zlo))
@@ -1039,11 +1064,11 @@ def _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings, pegs=()):
             keep.append(Part.makeCylinder(r + p.get("BossWall", 3.0) + 1.0, top + 20.0,
                                           App.Vector(e.x, e.y, zl - 10.0)))
         for b in loc_bores:
-            c = b.BoundBox.Center
-            keep.append(Part.makeCylinder(0.5 * b.BoundBox.XLength + 3.0, top + 20.0, App.Vector(c.x, c.y, zl - 10.0)))
+            c = _tbb(b).Center
+            keep.append(Part.makeCylinder(0.5 * _tbb(b).XLength + 3.0, top + 20.0, App.Vector(c.x, c.y, zl - 10.0)))
         for pg in pegs:                 # a printed peg hangs from the skin: keep a solid pad above it
-            c = pg.BoundBox.Center
-            keep.append(Part.makeCylinder(0.5 * pg.BoundBox.XLength + 3.0, top + 20.0,
+            c = _tbb(pg).Center
+            keep.append(Part.makeCylinder(0.5 * _tbb(pg).XLength + 3.0, top + 20.0,
                                           App.Vector(c.x, c.y, zl - 10.0)))
         n = max(1, int((x1 - x0) / RIB_PITCH))
         for k in range(1, n + 1):

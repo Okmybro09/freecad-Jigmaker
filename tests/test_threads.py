@@ -11,7 +11,11 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
-pytest.importorskip("OCP")
+try:                                   # real FreeCAD, or the OCC stand-in (needs OCP)
+    import FreeCAD as _App  # noqa: F401  (FreeCAD first: a bare Part import segfaults real FreeCAD)
+    import Part as _Part  # noqa: F401
+except ImportError:
+    pytest.skip("needs FreeCAD's Part module or OCP for the stand-in", allow_module_level=True)
 import workflows as W  # noqa: E402  (module level: test_unit swaps in a stand-in Part later)
 import threadmodel as TM  # noqa: E402
 from workflows import App, Part  # noqa: E402

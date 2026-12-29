@@ -3,6 +3,7 @@ import math
 
 import FreeCAD as App
 import Part
+from .bbox import tight as _tbb  # noqa: E402
 
 
 Z = App.Vector(0, 0, 1)
@@ -83,7 +84,7 @@ def setup_frame(direction, stock_shape=None):
     if stock_shape is None:
         return fr
     try:
-        bb = xform(stock_shape, fr).BoundBox
+        bb = _tbb(xform(stock_shape, fr))
     except Exception:
         return fr
     if bb.YLength > bb.XLength + 1e-6:
@@ -93,16 +94,16 @@ def setup_frame(direction, stock_shape=None):
 
 def has_flat_base(stock_local):
     """Does the stock have a flat face on its underside to rest on the drill press table?"""
-    bb = stock_local.BoundBox
+    bb = _tbb(stock_local)
     for f in stock_local.Faces:
-        if isinstance(f.Surface, Part.Plane) and f.BoundBox.ZMax < bb.ZMin + 1e-3:
+        if isinstance(f.Surface, Part.Plane) and _tbb(f).ZMax < bb.ZMin + 1e-3:
             if f.Area > 0.1 * bb.XLength * bb.YLength:
                 return True
     return False
 
 
 def is_boxlike(shape):
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     vb = bb.XLength * bb.YLength * bb.ZLength
     return len(shape.Faces) == 6 and vb > 0 and abs(shape.Volume - vb) < 1e-6 * vb + 1e-6
 
@@ -147,7 +148,7 @@ def as_solid(shape, probe=None):
     # several closed shells: the biggest is the outside, shells inside it are voids (a tube's bore)
     out.sort(key=lambda x: -abs(x.Volume))
     big, rest = out[0], out[1:]
-    inner = [x for x in rest if big.isInside(point_inside(x) or x.BoundBox.Center, 1e-4, False)]
+    inner = [x for x in rest if big.isInside(point_inside(x) or _tbb(x).Center, 1e-4, False)]
     others = [x for x in rest if x not in inner]
     if inner:
         try:
@@ -172,7 +173,7 @@ def grow(shape, clearance):
     if clearance <= 1e-6:
         return shape.copy(), None
     if is_boxlike(shape):
-        bb = shape.BoundBox
+        bb = _tbb(shape)
         c = clearance
         return Part.makeBox(bb.XLength + 2 * c, bb.YLength + 2 * c, bb.ZLength + 2 * c,
                             App.Vector(bb.XMin - c, bb.YMin - c, bb.ZMin - c)), None
@@ -216,7 +217,7 @@ def round_wire(w):
         if all(isinstance(e.Curve, Part.Circle) for e in w.Edges):
             return True
         f = Part.Face(w)
-        bb = f.BoundBox
+        bb = _tbb(f)
         a = abs(f.Area)
         if a < 1e-9:
             return True
@@ -253,14 +254,14 @@ def outer_faces(shape, z):
 
 
 def z_levels(shape, z_lo, z_hi, n=24):
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     lo, hi = max(z_lo, bb.ZMin), min(z_hi, bb.ZMax)
     eps = 1e-3
     flats = []
     for f in shape.Faces:   # flat horizontal faces
         try:
             if isinstance(f.Surface, Part.Plane) and abs(abs(unit(f.Surface.Axis).z) - 1) < 1e-9:
-                flats.append(f.BoundBox.ZMin)
+                flats.append(_tbb(f).ZMin)
         except Exception:
             continue
     zs = set()
@@ -368,7 +369,7 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
                     pass
             try:
                 g = f.copy()
-                g.translate(App.Vector(0, 0, -g.BoundBox.ZMin))
+                g.translate(App.Vector(0, 0, -_tbb(g).ZMin))
                 new = g if covered is None else g.cut(covered)
                 if new.isNull() or new.Area < 1e-3:
                     continue

@@ -328,8 +328,8 @@ class DocumentObject(object):
             else:
                 self.__dict__["Placement"] = v.Placement
         self.__dict__[k] = v
-        if k not in ("Label", "Shape", "Proxy", "ViewObject"):
-            self.__dict__["_touched"] = True
+        if k not in ("Label", "Proxy", "ViewObject") and not (k == "Shape" and self.__dict__.get("_recomputing")):
+            self.__dict__["_touched"] = True        # like FreeCAD: a new Shape set from outside touches the object
         if self.Proxy is not None and hasattr(self.Proxy, "onChanged") and k in self._types:
             self.Proxy.onChanged(self, k)
 
@@ -428,7 +428,9 @@ class Document(object):
         self.Objects = [o for o in self.Objects if o.Name != name]
 
     def recompute(self):
-        """Execute every object after the objects it links to (all of them, every time)."""
+        """Like real FreeCAD: execute the TOUCHED objects (a property changed, touch() called, just created) and
+        everything that links to one executed in this pass - each after the objects it links to. An object
+        nothing changed under keeps its old result (so code that forgets to touch() is caught here too)."""
         done, order = set(), []
 
         def visit(o, stack):
@@ -443,14 +445,19 @@ class Document(object):
             order.append(o)
         for o in list(self.Objects):
             visit(o, set())
+        ran = set()
         for o in order:
+            if not (o.__dict__.get("_touched") or any(id(d) in ran for d in o._links())):
+                continue
+            ran.add(id(o))
             if o.Proxy is not None and hasattr(o.Proxy, "execute"):
                 o.__dict__["_recomputing"] = True
                 try:
                     o.Proxy.execute(o)
                 finally:
                     o.__dict__["_recomputing"] = False
-        return len(order)
+            o.__dict__["_touched"] = False
+        return len(ran)
 
     def openTransaction(self, *a):
         pass

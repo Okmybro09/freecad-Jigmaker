@@ -15,6 +15,7 @@ from . import program
 from . import threads as THR
 from .features import SIDE, plan
 from ..doc.props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 # which operation kinds each group makes (pressing again replaces only the ticked groups' operations)
 GROUP_KINDS = {"holes": (OPS.Drill, OPS.Countersink, OPS.Counterbore),
@@ -67,7 +68,7 @@ def cutoff_room(job):
     if st.Profile == "Plate / sheet" or not st.StockType.startswith("Standard"):
         return 0.0
     try:
-        sb, mb = st.Shape.BoundBox, part_shape(job.Model).BoundBox
+        sb, mb = _tbb(st.Shape), _tbb(part_shape(job.Model))
         return max(max(mb.XMin - sb.XMin, sb.XMax - mb.XMax), max(mb.YMin - sb.YMin, sb.YMax - mb.YMax),
                    max(mb.ZMin - sb.ZMin, sb.ZMax - mb.ZMax))
     except Exception:
@@ -81,7 +82,7 @@ def bar_axis(job):
         if st is None or STK.is_rework(st) or not st.StockType.startswith("Standard") or \
                 st.Profile == "Plate / sheet":
             return None
-        mb = part_shape(job.Model).BoundBox
+        mb = _tbb(part_shape(job.Model))
         return CAT.choose_axes(st.Profile, (mb.XLength, mb.YLength, mb.ZLength), st.BarAxis)[0]
     except Exception:
         return None
@@ -94,7 +95,7 @@ def length_ends(job):
     if a is None:
         return None
     try:
-        sb, mb = job.Stock.Shape.BoundBox, part_shape(job.Model).BoundBox
+        sb, mb = _tbb(job.Stock.Shape), _tbb(part_shape(job.Model))
     except Exception:
         return None
     lo = (mb.XMin - sb.XMin, mb.YMin - sb.YMin, mb.ZMin - sb.ZMin)[a]
@@ -120,8 +121,8 @@ def rip_advice(job, units="mm"):
         return None
     f = _f(units)
     st = job.Stock
-    mb = part_shape(job.Model).BoundBox
-    sb = st.Shape.BoundBox
+    mb = _tbb(part_shape(job.Model))
+    sb = _tbb(st.Shape)
     a = bar_axis(job)
     dims = []
     for i in range(3):
@@ -153,7 +154,7 @@ def size_sides(job):
     if st is None or STK.is_rework(st) or st.Shape.isNull():
         return []
     shape = part_shape(job.Model)
-    sb, mb = st.Shape.BoundBox, shape.BoundBox
+    sb, mb = _tbb(st.Shape), _tbb(shape)
     lo = (sb.XMin, sb.YMin, sb.ZMin)
     hi = (sb.XMax, sb.YMax, sb.ZMax)
     plo = (mb.XMin, mb.YMin, mb.ZMin)
@@ -175,8 +176,8 @@ def size_sides(job):
             nv = (n.x, n.y, n.z)
             if nv[ax] * sgn < 0.999:
                 continue
-            pos = (f.BoundBox.XMax, f.BoundBox.YMax, f.BoundBox.ZMax)[ax] if sgn > 0 else \
-                (f.BoundBox.XMin, f.BoundBox.YMin, f.BoundBox.ZMin)[ax]
+            pos = (_tbb(f).XMax, _tbb(f).YMax, _tbb(f).ZMax)[ax] if sgn > 0 else \
+                (_tbb(f).XMin, _tbb(f).YMin, _tbb(f).ZMin)[ax]
             if abs(pos - (phi[ax] if sgn > 0 else plo[ax])) > 0.01:
                 continue
             if f.Area > area:
@@ -881,7 +882,7 @@ def add_suggested(job, only=None, answers=None):
         if differs and not pl.get("outline_file") and not sand:   # small corners only: the file does them
             cls = OPS.DremelProfile if curved else OPS.Straightedge
             if cls not in mine:
-                th = {"X": stock.BoundBox.XLength, "Y": stock.BoundBox.YLength,
+                th = {"X": _tbb(stock).XLength, "Y": _tbb(stock).YLength,
                       "Z": stock.BoundBox.ZLength}[pl["plate"]] if stock is not None else 0.0
                 made.append(program.add(job, cls, side, auto=True,
                                         tool=_dremel_bit(job, lib, th) if cls is OPS.DremelProfile else None))
@@ -1002,7 +1003,7 @@ def sand_only(job, pl):
         arcs = JS.radius_arcs(model, side)
         if not arcs or any(h is None for _, h in arcs):
             return False
-        mb = model.BoundBox
+        mb = _tbb(model)
         st = job.Stock.Shape.common(Part.makeBox(mb.XLength, mb.YLength, mb.ZLength,
                                                  App.Vector(mb.XMin, mb.YMin, mb.ZMin)))   # cut to length / size
         waste = st.cut(model).Volume

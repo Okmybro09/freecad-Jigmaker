@@ -10,6 +10,7 @@ Every workflow gets the same generic checks (no crash, valid jigs, jigs clear of
 Check job without errors, nothing left un-cut inside the part, STLs written and fitting the bed, a setup
 sheet with shop steps), plus checks of its own.
 """
+import FreeCAD  # first: importing real FreeCAD from a script deletes re / time / ... from __main__  # noqa: E402,F401
 import math
 import subprocess
 import os
@@ -73,6 +74,48 @@ def set_stock(job, **kw):
     for k, v in kw.items():
         setattr(job.Stock, k, v)
     job.Document.recompute()
+
+
+REAL_FREECAD = "occ_shim" not in (getattr(App, "__file__", "") or "")
+
+
+def pd_body(doc, name, w, d, h, pockets=(), threaded=()):
+    """A REAL PartDesign Body (real FreeCAD only): a w x d x h Pad, through Pockets ((x, y, r), ...) and Hole
+    features ((x, y, "M8x1.25"), ...) with Threaded ticked. Returns (body, pad, [hole features])."""
+    import Sketcher  # noqa: F401
+    body = doc.addObject("PartDesign::Body", name)
+
+    def sketch(sup, nm):
+        sk = body.newObject("Sketcher::SketchObject", nm)
+        sk.AttachmentSupport, sk.MapMode = sup, "FlatFace"
+        return sk
+    sk = sketch((body.Origin.OriginFeatures[3], [""]), name + "Base")
+    pts = [V(0, 0, 0), V(w, 0, 0), V(w, d, 0), V(0, d, 0)]
+    for i in range(4):
+        sk.addGeometry(Part.LineSegment(pts[i], pts[(i + 1) % 4]))
+    pad = body.newObject("PartDesign::Pad", name + "Pad")
+    pad.Profile, pad.Length = sk, h
+    doc.recompute()
+    top = next(i + 1 for i, f in enumerate(pad.Shape.Faces) if abs(f.CenterOfMass.z - h) < 1e-6)
+    if pockets:
+        s1 = sketch((pad, ["Face%d" % top]), name + "Holes")
+        for x, y, r in pockets:
+            s1.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), r))
+        pk = body.newObject("PartDesign::Pocket", name + "Pocket")
+        pk.Profile, pk.Type = s1, 1                 # through all
+        doc.recompute()
+    feats = []
+    for k, (x, y, size) in enumerate(threaded):
+        s2 = sketch((pad, ["Face%d" % top]), "%sHoleSk%d" % (name, k))
+        s2.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), 4.0))
+        hf = body.newObject("PartDesign::Hole", "Hole")
+        hf.Profile = s2
+        hf.Threaded, hf.ThreadType, hf.ThreadSize, hf.ModelThread = True, "ISOMetricProfile", size, False
+        hf.DepthType = "ThroughAll"
+        feats.append(hf)
+        doc.recompute()
+    assert body.Shape.isValid() and not body.Shape.isNull(), "PartDesign body didn't build"
+    return body, pad, feats
 
 
 def holes(shape, *pts_r, axis=V(0, 0, 1), z0=-5.0, length=200.0):
@@ -241,7 +284,23 @@ def wf_big_plate_tiles(doc):
     job = jm.new_job(samples.big_plate(doc), doc)
     set_stock(job, StockType="Bounding box")
     jm.add(job, OPS.Drill)
-    return job, dict(min_jigs=1, bed=(220, 220))
+
+    def joints_clear(job_):
+        """A tile joint keeps clear of the walls across it: once one landed 0.05 mm past a pocket's end (0.2 mm on
+        real FreeCAD), leaving a sliver too thin to print."""
+        bad = []
+        for j in jm.jigs(job_):
+            for sol in j.Shape.Solids:
+                b = sol.BoundBox
+                for f in sol.Faces:
+                    if type(f.Surface).__name__ != "Plane" or f.BoundBox.XLength > 1e-3:
+                        continue
+                    x = f.BoundBox.XMin
+                    for end in (b.XMin, b.XMax):
+                        if 1e-3 < abs(x - end) < 1.0:
+                            bad.append("%s: wall at X %.2f, %.2f mm from the tile's end" % (j.Label, x, abs(x - end)))
+        return [("tile joints clear of walls", not bad, bad[:3])]
+    return job, dict(min_jigs=1, bed=(220, 220), checks=joints_clear)
 
 
 def wf_chamfered_corner(doc):
@@ -281,13 +340,16 @@ def wf_svg_plate(doc):
 
 def wf_partdesign_body(doc):
     """Job made by selecting the Pad inside a PartDesign Body."""
-    body = doc.addObject("PartDesign::Body", "Body")
-    pad = doc.addObject("Part::Feature", "Pad")
-    pad.Shape = holes(Part.makeBox(40, 40, 8), (10, 10, 2.5), (30, 30, 2.5))
-    body.Group = [pad]
-    body.Shape = pad.Shape.copy()
-    body.Tip = pad
-    doc.recompute()
+    if REAL_FREECAD:            # a real Body computes its own Shape from its features
+        body, pad, _ = pd_body(doc, "Body", 40, 40, 8, pockets=((10, 10, 2.5), (30, 30, 2.5)))
+    else:
+        body = doc.addObject("PartDesign::Body", "Body")
+        pad = doc.addObject("Part::Feature", "Pad")
+        pad.Shape = holes(Part.makeBox(40, 40, 8), (10, 10, 2.5), (30, 30, 2.5))
+        body.Group = [pad]
+        body.Shape = pad.Shape.copy()
+        body.Tip = pad
+        doc.recompute()
     job = jm.new_job(pad, doc)
     assert job.Model is body, "job didn't link the Body"
     set_stock(job, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=6)
@@ -910,13 +972,17 @@ def wf_threads_detected(doc):
     b = b.cut(csink(20, 12.5, 12, True, 2.75, 5.2))
     c = Part.makeBox(60, 25, 12).cut(Part.makeCylinder(4.0, 20, V(15, 12.5, -4))).cut(
         Part.makeCylinder(4.0, 20, V(45, 12.5, -4)))
-    body = doc.addObject("PartDesign::Body", "ThreadBody")
-    body.Shape = c
-    hole = doc.addObject("PartDesign::Hole", "Hole")
-    hole.Label, hole.Threaded, hole.ThreadType, hole.ThreadSize, hole.ModelThread = (
-        "Hole", True, "ISOMetricProfile", "M8", False)
-    hole.AddSubShape = Part.makeCylinder(4.0, 12, V(15, 12.5, 0))
-    body.Group = [hole]
+    if REAL_FREECAD:            # a real Hole feature: FreeCAD's sizes read "M8x1.25", and it cuts the 6.8 tap drill
+        body, _pad, _feats = pd_body(doc, "ThreadBody", 60, 25, 12, pockets=((45, 12.5, 4.0),),
+                                     threaded=((15, 12.5, "M8x1.25"),))
+    else:
+        body = doc.addObject("PartDesign::Body", "ThreadBody")
+        body.Shape = c
+        hole = doc.addObject("PartDesign::Hole", "Hole")
+        hole.Label, hole.Threaded, hole.ThreadType, hole.ThreadSize, hole.ModelThread = (
+            "Hole", True, "ISOMetricProfile", "M8", False)
+        hole.AddSubShape = Part.makeCylinder(4.0, 12, V(15, 12.5, 0))
+        body.Group = [hole]
     jobs = []
     for nm, part in (("TapChamfer", feature(doc, "TapChamfer", a)), ("FlatHead", feature(doc, "FlatHead", b)),
                      ("HoleFeature", body)):

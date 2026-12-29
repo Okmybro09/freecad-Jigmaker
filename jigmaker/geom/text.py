@@ -6,6 +6,7 @@ import Part
 
 from .base import Z, extrude, rect_circle
 from .holes import ray_segments
+from .bbox import tight as _tbb  # noqa: E402
 
 
 def font_ok():
@@ -14,7 +15,7 @@ def font_ok():
 
 def tile_label(t, text, p, warnings):
     """Engrave a tile number on the top, somewhere flat and away from holes."""
-    bb = t.BoundBox
+    bb = _tbb(t)
     hgt = p.get("LabelHeight", 3.5)
     for fx, fy in ((0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.2), (0.5, 0.8)):
         c = App.Vector(bb.XMin + bb.XLength * fx, bb.YMin + bb.YLength * fy, 0)
@@ -90,12 +91,12 @@ def engrave(j, texts, font, depth, warnings):
 
 def _engrave(j, texts, font, depth, warnings):
     cuts = []
-    jb = j.BoundBox
+    jb = _tbb(j)
     for text, center, gap, hgt, circles in texts:
         ts = text_shape(text, font, hgt)
         if ts is None:
             continue
-        tb = ts.BoundBox
+        tb = _tbb(ts)
         w, h = tb.XLength, tb.YLength
         if gap > 0:
             cands = [App.Vector(gap + w / 2, 0, 0), App.Vector(-gap - w / 2, 0, 0),

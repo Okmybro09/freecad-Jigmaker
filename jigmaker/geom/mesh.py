@@ -12,6 +12,7 @@ import math
 
 import FreeCAD as App
 import Part
+from .bbox import tight as _tbb  # noqa: E402
 
 AXES = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
 
@@ -173,7 +174,7 @@ def recognize(shape, step=None):
     """Round features along X, Y and Z. -> list of dicts:
     axis (0/1/2), center (App.Vector on the axis line), r, lo, hi (along the axis), span (radians),
     concave (True: a hole / slot end; False: a rounded outside corner)."""
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     lims = ((bb.XMin, bb.XMax), (bb.YMin, bb.YMax), (bb.ZMin, bb.ZMax))
     verts = [v.Point for v in shape.Vertexes]
     found = []

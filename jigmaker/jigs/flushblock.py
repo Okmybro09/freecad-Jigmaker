@@ -22,6 +22,7 @@ import FreeCAD as App
 import Part
 
 from ..geom import base as G
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 SPACER = 0.6            # spacer plate: 3 layers at 0.2 mm - what the saw leaves for the file
 WALL = 3.0              # socket wall (thin enough for the vise to squeeze it onto the part)
@@ -60,7 +61,7 @@ def footprint(stock_local, z_lo, z_hi):
     if f is None:
         return None
     f = f.copy()
-    f.translate(App.Vector(0, 0, -f.BoundBox.ZMin))
+    f.translate(App.Vector(0, 0, -_tbb(f).ZMin))
     fs = f.Faces
     if len(fs) > 1:
         try:
@@ -86,7 +87,7 @@ def _offset(face, d, sharp=False):
 
 def _prism(face, z0, z1):
     f = face.copy()
-    f.translate(App.Vector(0, 0, z0 - f.BoundBox.ZMin))
+    f.translate(App.Vector(0, 0, z0 - _tbb(f).ZMin))
     return G.extrude(f, App.Vector(0, 0, z1 - z0))
 
 
@@ -127,7 +128,7 @@ def build(sockets, top, clr, posts=None, push=True, wall=WALL, floor_t=FLOOR, sp
             for v in cav.OuterWire.Vertexes:
                 c = s.placed(Part.Vertex(v.Point)).Point
                 cavities.append(Part.makeCylinder(0.8, top + 1.0 - s.floor, App.Vector(c.x, c.y, s.floor)))
-        fb = s.foot.BoundBox
+        fb = _tbb(s.foot)
         if min(fb.XLength, fb.YLength) >= PUSH_HOLE + 3.0:
             cc = s.placed(Part.Vertex(s.foot.CenterOfMass)).Point
             cavities.append(Part.makeCylinder(PUSH_HOLE / 2.0, s.floor - bottom + 2.0,
@@ -138,12 +139,12 @@ def build(sockets, top, clr, posts=None, push=True, wall=WALL, floor_t=FLOOR, sp
                 plates.append(pl)
     body = G.safe_fuse(bodies)
     if len(bodies) > 1:     # one solid block round both sockets
-        bb = body.BoundBox
+        bb = _tbb(body)
         body = body.fuse(Part.makeBox(bb.XLength, bb.YLength, top - bottom, App.Vector(bb.XMin, bb.YMin, bottom)))
     if posts is not None:
         x_stop = posts
-        bb = body.BoundBox
-        cb = cavities[0].BoundBox
+        bb = _tbb(body)
+        cb = _tbb(cavities[0])
         x0 = max(x_stop - POST_L, bb.XMin)
         for ya, yb in ((bb.YMin, cb.YMin), (cb.YMax, bb.YMax)):
             if yb - ya < 1.0 or x_stop - x0 < 1.0:
@@ -153,7 +154,7 @@ def build(sockets, top, clr, posts=None, push=True, wall=WALL, floor_t=FLOOR, sp
     # the push-home corner: a notch on the outside of the block at the socket's -X/-Y corner
     s0 = sockets[0]
     if _straight(s0.foot) and push:
-        bb = body.BoundBox
+        bb = _tbb(body)
         x0, y0, leg = bb.XMin - 0.01, bb.YMin - 0.01, 6.0
         tri = Part.Face(Part.makePolygon([App.Vector(x0, y0, bottom - 1.0), App.Vector(x0 + leg, y0, bottom - 1.0),
                                           App.Vector(x0, y0 + leg, bottom - 1.0), App.Vector(x0, y0, bottom - 1.0)]))
@@ -162,7 +163,7 @@ def build(sockets, top, clr, posts=None, push=True, wall=WALL, floor_t=FLOOR, sp
     for s in sockets:
         if not s.dots:
             continue
-        fb = s.placed(s.foot).BoundBox
+        fb = _tbb(s.placed(s.foot))
         for k in range(s.dots):
             x = fb.XMin + 3.0 + 3.5 * k
             body = body.cut(Part.makeCone(0.4, 1.1, 1.0, App.Vector(x, fb.YMax + clr + wall / 2.0 + 0.2, top - 1.0)))
@@ -175,9 +176,9 @@ def build(sockets, top, clr, posts=None, push=True, wall=WALL, floor_t=FLOOR, sp
         block = max(block.Solids, key=lambda x: x.Volume)
     plate = None
     if plates:
-        bb = block.BoundBox
+        bb = _tbb(block)
         f = plates[0].copy()
-        f.translate(App.Vector(bb.XMax + 6.0 - f.BoundBox.XMin, bb.YMin - f.BoundBox.YMin, 0))
+        f.translate(App.Vector(bb.XMax + 6.0 - _tbb(f).XMin, bb.YMin - _tbb(f).YMin, 0))
         plate = _prism(f, bottom, bottom + spacer)
     return block, plate, notes
 
@@ -191,7 +192,7 @@ def _windows(sockets, top, clr):
         z0, z1 = s.floor + FLOOR_BAND, top - TOP_BAND
         if depth <= WINDOW_OVER or z1 - z0 < 20.0:
             continue
-        fb = s.placed(s.foot).BoundBox
+        fb = _tbb(s.placed(s.foot))
         along_x = fb.XLength >= fb.YLength
         span_ = (fb.XLength if along_x else fb.YLength) + 2 * clr - 2 * RAIL
         if span_ < 8.0:

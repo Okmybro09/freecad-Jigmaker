@@ -41,6 +41,19 @@ class Job(P.Proxy):
         if prop in ("DrillSet", "DrillMatch") and hasattr(obj, "Group"):
             for o in tree.operations(obj) + tree.jigs(obj):
                 o.touch()
+        elif prop == "Group" and hasattr(obj, "Group"):
+            # an operation added, deleted from the tree or dragged to a new place: the others read each other
+            try:
+                if "Restore" in (getattr(obj, "State", None) or []) or getattr(obj.Document, "Restoring", False):
+                    return
+                ops = tree.operations(obj)
+                key = [o.Name for o in ops]
+                if key != getattr(self, "_ops_seen", None):
+                    self._ops_seen = key
+                    for o in ops:
+                        o.touch()
+            except Exception:
+                pass
 
     def onDocumentRestored(self, obj):
         self.setup(obj)

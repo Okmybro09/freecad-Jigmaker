@@ -14,6 +14,7 @@ from ..jigs import steps as STEP
 from . import picture, printing
 from . import steps as ST
 from ..doc.props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def orient_for_print(shape):
@@ -178,7 +179,7 @@ def _guide_length_raw(setup, op):
     # jigs B, C... are shown shifted along X, and bed tiles 6 mm apart: look for the hole in each
     k_max = 8
     stock = JIG.jig_stock(setup)
-    shift = App.Vector(stock.BoundBox.XLength + 2 * setup.WallThickness.Value + 20.0, 0, 0)
+    shift = App.Vector(_tbb(stock).XLength + 2 * setup.WallThickness.Value + 20.0, 0, 0)
     fr = G.setup_frame(JIG.direction(setup), stock)
     tdir = fr.inverse().Rotation.multVec(App.Vector(6.0, 0, 0))
     k = "ABCDEFGH".index(op.pass_) if op.pass_ in "ABCDEFGH" else 0
@@ -428,4 +429,4 @@ def make_extras(job, rows, folder, base):
 
 def _local_stock_bb(setup):
     stock = JIG.jig_stock(setup)
-    return G.xform(stock, G.setup_frame(JIG.direction(setup), stock)).BoundBox
+    return _tbb(G.xform(stock, G.setup_frame(JIG.direction(setup), stock)))

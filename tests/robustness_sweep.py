@@ -3,6 +3,7 @@ in mm and in inch, looking for crashes, check errors, leftover template text and
 
 Run:  PYTHONPATH=tests/occ_shim:. python3 tests/robustness_sweep.py      (ONLY=name1,name2 to pick)
 """
+import FreeCAD  # first: importing real FreeCAD from a script deletes re / time / ... from __main__  # noqa: E402,F401
 import os
 import re
 import sys

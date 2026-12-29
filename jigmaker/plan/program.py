@@ -60,10 +60,12 @@ def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, fac
     if cls is OPS.BlankTemplate and label is None:
         renumber(job)
     refresh_chain(job)
+    OPS.touch_siblings(o)
     return o
 
 
 def remove(job, op):
+    OPS.touch_siblings(op)
     job.Group = [x for x in job.Group if x is not op]
     job.Document.removeObject(op.Name)
 

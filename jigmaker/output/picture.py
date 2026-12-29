@@ -3,6 +3,7 @@
 Each shape is tessellated, projected along a fixed isometric-ish view, shaded by facing and drawn back to front.
 """
 import math
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 VIEW = (32.0, -55.0)          # elevation, azimuth (degrees): from the front-right, a little above
 JIG = (1.0, 0.55, 0.10)
@@ -26,7 +27,7 @@ def _dot(a, b):
 
 
 def _triangles(shape):
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     diag = math.sqrt(bb.XLength ** 2 + bb.YLength ** 2 + bb.ZLength ** 2) or 1.0
     pts, tris = shape.tessellate(max(0.05, diag / 250.0))
     out = []

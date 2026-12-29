@@ -7,6 +7,7 @@ from ..geom import holes as H
 from . import flushblock as FB
 from . import guide as GD
 from ..geom.faces import face_frame, face_points, span, slab_hits, halfspace, side_name, describe_face, face_by_name, AXIS_DIRS
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
@@ -15,7 +16,7 @@ def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
     M = G.xform(H.fill_holes(model_shape), frame)
-    top = S.BoundBox.ZMax
+    top = _tbb(S).ZMax
     out = []
     for f in M.Faces:
         if not isinstance(f.Surface, Part.Plane):
@@ -28,7 +29,7 @@ def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
             continue
         if abs(n.z) > 1e-6:
             continue                     # not square to the cutting side
-        bb = f.BoundBox
+        bb = _tbb(f)
         if max(bb.XLength, bb.YLength) < min_len:
             continue
         probe = c + n * 0.5
@@ -438,7 +439,7 @@ def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=No
              CoverDepth=p.get("CoverDepth") or 6.0, JigStyle="Cap", Pegs=[])
     caps = {}
     y_off = 0.0
-    big = 4 * (stock_shape.BoundBox.DiagonalLength + 100)
+    big = 4 * (_tbb(stock_shape).DiagonalLength + 100)
     for k, (D, nm, f, n, depth) in enumerate(cuts):
         key = "%.4f,%.4f,%.4f" % (D.x, D.y, D.z)
         if key not in caps:
@@ -458,7 +459,7 @@ def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=No
             warnings.append("Saw fence %d came out empty - the cap doesn't reach the cut line." % (k + 1))
             continue
         if solids:                                     # lay the fences out side by side
-            y_off += solids[-1].BoundBox.YLength + 15.0
+            y_off += _tbb(solids[-1]).YLength + 15.0
             fence.translate(App.Vector(0, -y_off, 0))
         solids.append(fence)
         names.append("cut%d" % (k + 1))
@@ -513,7 +514,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces, finish=
         c, _ = face_frame(f)
         F = FB.frame_for(n, D)
         S = G.xform(stock_shape, F)
-        sb = S.BoundBox
+        sb = _tbb(S)
         plane = F.multVec(c).z
         if plane - sb.ZMin + lift + FB.FLOOR > FB.MAX_DEPTH:
             return None
@@ -554,7 +555,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces, finish=
         c, _ = face_frame(f)
         F = FB.frame_for(n, D)
         S = G.xform(stock_shape, F)
-        sb = S.BoundBox
+        sb = _tbb(S)
         plane = F.multVec(c).z
         if plane - sb.ZMin + FB.FLOOR > FB.MAX_DEPTH:
             return None

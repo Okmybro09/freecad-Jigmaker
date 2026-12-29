@@ -7,6 +7,7 @@ from .outline import flat_faces, offset_faces, prism, regions
 from ..geom import holes as H
 from . import guide as GD
 from ..geom.faces import face_frame, face_points, side_name, face_by_name
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def pocket_regions(stock_shape, model_shape, direction, names):
@@ -16,7 +17,7 @@ def pocket_regions(stock_shape, model_shape, direction, names):
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
     M = G.xform(H.fill_holes(model_shape), frame)
-    top = S.BoundBox.ZMax
+    top = _tbb(S).ZMax
     waste = S.cut(M)
     chunks, openings, depths, warnings = [], [], [], []
     for nm in names:
@@ -30,9 +31,9 @@ def pocket_regions(stock_shape, model_shape, direction, names):
             # a wall: the opening it looks into (a through window has no floor to pick)
             probes = [q + n * 0.3 for q in face_points(f)]
             got = [x for x in waste.Solids if any(x.isInside(q, 1e-6, True) for q in probes)]
-            sb = S.BoundBox
-            got = [x for x in got if x.BoundBox.XMin > sb.XMin + 1e-3 and x.BoundBox.XMax < sb.XMax - 1e-3
-                   and x.BoundBox.YMin > sb.YMin + 1e-3 and x.BoundBox.YMax < sb.YMax - 1e-3]
+            sb = _tbb(S)
+            got = [x for x in got if _tbb(x).XMin > sb.XMin + 1e-3 and _tbb(x).XMax < sb.XMax - 1e-3
+                   and _tbb(x).YMin > sb.YMin + 1e-3 and _tbb(x).YMax < sb.YMax - 1e-3]
             if not got:
                 # an outside face of the part with stock beyond it (filing / cutting the bar to size): it faces
                 # sideways from this operation's side - say which side to set instead
@@ -48,7 +49,7 @@ def pocket_regions(stock_shape, model_shape, direction, names):
                 if any(abs(x.Volume - y.Volume) < 1e-6 for y in chunks):
                     continue
                 chunks.append(x)
-                depths.append(top - x.BoundBox.ZMin)
+                depths.append(top - _tbb(x).ZMin)
                 openings += [flat_faces(Part.Face(sf.OuterWire), 0.0) for sf in G.section_faces(x, top - 1e-3)]
             continue
         if n.z < 1 - 1e-6:
@@ -101,7 +102,7 @@ def pocket_template(stock_shape, model_shape, direction, p, offset, faces=None):
     warnings = pre + warnings
     if not openings:
         return shape, warnings + ["Nothing to clear from this side (no pockets, windows or steps)."], notes
-    bb = r["S"].BoundBox
+    bb = _tbb(r["S"])
     cut = prism(openings, bb.ZMin - 50, bb.ZMax + 200)
     shape = shape.cut(G.xform(cut, frame.inverse()))
     notes.append("%d opening(s) (pockets, windows, steps): run the bushing round the inside of each, clearing the "

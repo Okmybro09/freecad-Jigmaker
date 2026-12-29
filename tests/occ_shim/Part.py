@@ -107,13 +107,15 @@ class _OtherCurve(object):
 # ------------------------------------------------------------------ bound box
 
 class BoundBox(object):
-    def __init__(self, shape):
+    def __init__(self, shape, optimal=False):
         b = Bnd_Box()
         if not shape.IsNull():
-            try:
+            if optimal:
                 BRepBndLib.AddOptimal_s(shape, b, False, False)
-            except Exception:
-                BRepBndLib.Add_s(shape, b)
+            else:
+                # like real FreeCAD (TopoShape::getBoundBox): the quick box, loose around curved / helical faces
+                BRepBndLib.Add_s(shape, b, True)
+                b.SetGap(0.0)
         if b.IsVoid():
             self.XMin = self.YMin = self.ZMin = self.XMax = self.YMax = self.ZMax = 0.0
         else:
@@ -185,6 +187,9 @@ class Shape(object):
     @property
     def BoundBox(self):
         return BoundBox(self.wrapped)
+
+    def optimalBoundingBox(self, useTriangulation=True, useShapeTolerance=False):
+        return BoundBox(self.wrapped, optimal=True)
 
     @property
     def Volume(self):

@@ -4,6 +4,7 @@ import Part
 
 from ..geom import base as G
 from . import guide as GD
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def blank_template(stock_shape, direction, p, offset, rim=22.0, units="mm"):
@@ -14,7 +15,7 @@ def blank_template(stock_shape, direction, p, offset, rim=22.0, units="mm"):
     lines to scribe. The middle is left open to save plastic. Returns (shape, warnings, notes)."""
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
-    bb = S.BoundBox
+    bb = _tbb(S)
     T = p.get("TemplateThickness", 5.0)
     q = dict(p, GuideStyle="Bosses", MinStickout=0.0, TopThickness=T, CoverDepth=bb.ZLength,
              JigStyle="Cap", Pegs=[], TrimToHoles=False, ClampTabs=False)

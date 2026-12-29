@@ -9,6 +9,7 @@ from ..geom import base as G
 from ..geom import holes as H
 from ..geom.faces import coaxial_cylinders, face_frame, face_points
 from ..jigs import pocket as JP
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 AXES = [("+X", App.Vector(1, 0, 0)), ("-X", App.Vector(-1, 0, 0)), ("+Y", App.Vector(0, 1, 0)),
@@ -100,7 +101,7 @@ def prismatic_features(shape, stock_shape=None, axes=None):
     """Steps and pockets of a non-round part: [dict(kind 'step' | 'pocket', D axis name, floor, walls,
     depth)]. A floor is a flat face looking along an axis with air above it inside the stock; a step's
     waste runs out to a side of the stock, a pocket's is closed in."""
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     if stock_shape is None:
         stock_shape = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, App.Vector(bb.XMin, bb.YMin, bb.ZMin))
     try:
@@ -134,7 +135,7 @@ def prismatic_features(shape, stock_shape=None, axes=None):
                 continue
         except Exception:
             continue
-        rb = rem.BoundBox
+        rb = _tbb(rem)
         lateral = []
         # open on a side when the waste runs out to the part's own edge there (past it is only bar)
         for ax, lo, hi, slo, shi in ((App.Vector(1, 0, 0), rb.XMin, rb.XMax, bb.XMin, bb.XMax),
@@ -165,7 +166,7 @@ def prismatic_features(shape, stock_shape=None, axes=None):
 
 def plate_axis(shape):
     """The thin direction of a plate / sheet part (thickness well under its other sizes), or None."""
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     dims = sorted([(bb.XLength, "X"), (bb.YLength, "Y"), (bb.ZLength, "Z")])
     if dims[0][0] <= 0.3 * dims[1][0]:
         return dims[0][1]
@@ -175,7 +176,7 @@ def plate_axis(shape):
 def outline(shape, axis):
     """(windows, curved, differs) of a plate's outline seen along its thin axis: through openings
     that aren't round holes, whether the outline has curves, whether it differs from a rectangle."""
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
     mid = dict(X=0.5 * (bb.XMin + bb.XMax), Y=0.5 * (bb.YMin + bb.YMax), Z=0.5 * (bb.ZMin + bb.ZMax))[axis]
     wires = shape.slice(v, mid)
@@ -217,13 +218,13 @@ def outline_file_only(shape, axis):
     chamfered corners - that a file takes off in a minute or two? Then routing with a Dremel first is just more
     work (and another jig)."""
     try:
-        bb = shape.BoundBox
+        bb = _tbb(shape)
         v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
         thick = dict(X=bb.XLength, Y=bb.YLength, Z=bb.ZLength)[axis]
         mid = dict(X=0.5 * (bb.XMin + bb.XMax), Y=0.5 * (bb.YMin + bb.YMax), Z=0.5 * (bb.ZMin + bb.ZMax))[axis]
         wires = shape.slice(v, mid)
         outer = max((Part.Face(w) for w in wires), key=lambda f_: abs(f_.Area))
-        ob = outer.BoundBox
+        ob = _tbb(outer)
         lo = dict(X=bb.XMin, Y=bb.YMin, Z=bb.ZMin)[axis]
         prof = Part.Face(outer.OuterWire)
         prof.translate(v * (lo - mid))
@@ -264,7 +265,7 @@ def dedupe(features, stock_shape, shape):
 
 def plan(shape, stock_shape=None):
     out = dict(round=None, flats=[], holes={}, size=None, features=[], plate=None, outline=None)
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     out["size"] = (bb.XLength, bb.YLength, bb.ZLength)
     ra = round_axis(shape)
     if ra:

@@ -299,7 +299,10 @@ def load(path=None):
     """Your library. Built-in tools added in a newer version show up; ones you deleted stay deleted."""
     path = path or library_path()
     try:
-        stamp = os.path.getmtime(path)
+        st = os.stat(path)
+        # size + inode too: some filesystems keep whole-second times, and an edit inside that second (or a
+        # save that replaces the file) would otherwise read the old library from the cache
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
         return defaults()
     if _cache.get(path, (None,))[0] == stamp:

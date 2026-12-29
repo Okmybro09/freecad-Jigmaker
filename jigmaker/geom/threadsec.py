@@ -11,6 +11,7 @@ import FreeCAD as App
 import Part
 
 from .base import vec, unit
+from .bbox import tight as _tbb  # noqa: E402
 
 # surfaces that are never a thread (a fillet's torus, a ball end...)
 _ROUND = ("Plane", "Cylinder", "Cone", "Sphere", "Toroid", "SurfaceOfRevolution")
@@ -40,7 +41,7 @@ def _clusters(shape):
         try:
             if _round_surface(f.Surface):
                 continue
-            bb = f.BoundBox
+            bb = _tbb(f)
             cand.append(("Face%d" % (i + 1), f, (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)))
         except Exception:
             continue

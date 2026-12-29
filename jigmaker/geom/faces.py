@@ -4,6 +4,7 @@ import Part
 
 from . import base as G
 from . import holes as H
+from .bbox import tight as _tbb  # noqa: E402
 
 
 SIDE_NAMES = {(1, 0, 0): "right (+X)", (-1, 0, 0): "left (-X)", (0, 1, 0): "back (+Y)",
@@ -26,7 +27,7 @@ def describe_face(shape, name):
         c, n = face_frame(f)
     except Exception:
         return name
-    bb = f.BoundBox
+    bb = _tbb(f)
     axis = max(range(3), key=lambda i: abs((n.x, n.y, n.z)[i]))
     dims = sorted([d for i, d in enumerate((bb.XLength, bb.YLength, bb.ZLength)) if i != axis], reverse=True)
     if abs(abs((n.x, n.y, n.z)[axis]) - 1) > 1e-6:
@@ -80,7 +81,7 @@ def span(shape, D):
         except Exception:
             pass
     if not vals:
-        b = shape.BoundBox
+        b = _tbb(shape)
         return min(b.XMin * D.x, b.XMax * D.x) + min(b.YMin * D.y, b.YMax * D.y) + min(b.ZMin * D.z, b.ZMax * D.z), \
             max(b.XMin * D.x, b.XMax * D.x) + max(b.YMin * D.y, b.YMax * D.y) + max(b.ZMin * D.z, b.ZMax * D.z)
     return min(vals), max(vals)

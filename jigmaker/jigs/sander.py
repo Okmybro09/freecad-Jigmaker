@@ -4,6 +4,7 @@ import Part
 
 from ..geom import base as G
 from ..geom import holes as H
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def radius_arcs(model_shape, direction, min_r=1.0):
@@ -46,7 +47,7 @@ def sanded_away(stock_shape, model_shape, direction):
     except Exception:
         return Part.Shape()
     reach = []
-    bb = stock_shape.BoundBox
+    bb = _tbb(stock_shape)
     L = bb.DiagonalLength + 2.0
     for R, h in radius_arcs(model_shape, direction):
         if h is None:

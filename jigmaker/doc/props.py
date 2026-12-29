@@ -97,13 +97,33 @@ def set_shape(obj, shape):
     obj.Shape = placed(shape)
 
 
+def global_placement(obj):
+    """Where the object sits in the 3D view, containers included. FreeCAD 26.3 deprecates
+    obj.getGlobalPlacement() (gone in 27.2) for GeoFeature.getGlobalPlacementOf(obj, root, "path.to.obj.");
+    older FreeCADs only have the first."""
+    fn = getattr(getattr(App, "GeoFeature", None), "getGlobalPlacementOf", None)
+    if fn is not None:
+        chain, root = [], obj
+        for _ in range(64):
+            par = root.getParentGeoFeatureGroup() if hasattr(root, "getParentGeoFeatureGroup") else None
+            if par is None:
+                break
+            chain.insert(0, root.Name)
+            root = par
+        try:
+            return fn(obj, root, ".".join(chain) + "." if chain else "")
+        except Exception:
+            pass
+    return obj.getGlobalPlacement()
+
+
 def part_shape(model):
     """The part's shape where you see it in the 3D view. obj.Shape is in the object's own container's
     coordinates; a part inside an App::Part / a Link / a moved group is shown moved by the container too, and
     the jigs (outside it) must line up with what you see."""
     s = model.Shape
     try:
-        gpl = model.getGlobalPlacement()
+        gpl = global_placement(model)
         extra = gpl.multiply(model.Placement.inverse())         # what the containers add
         if extra.Base.Length > 1e-9 or abs(extra.Rotation.Angle) > 1e-12:
             s = s.copy()

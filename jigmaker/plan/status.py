@@ -2,6 +2,7 @@
 command that does it. The job dashboard shows these; nothing here changes the job."""
 from ..doc import tree
 from . import jigsets
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 DONE, WARN, TODO, PROBLEM, OPTIONAL = "done", "warn", "todo", "problem", "optional"
 # WARN: done, with warnings worth reading - it doesn't stop you going on. PROBLEM: an error to fix first.
@@ -43,7 +44,7 @@ def steps(job, checked=None):
     if m is None or not hasattr(m, "Shape") or m.Shape.isNull():
         out.append(Step("part", "Part", PROBLEM, "The job has no part - make a new job from your Body."))
         return out
-    bb = m.Shape.BoundBox
+    bb = _tbb(m.Shape)
     out.append(Step("part", "Part", DONE, "%s, %.1f x %.1f x %.1f mm" % (m.Label, bb.XLength, bb.YLength,
                                                                          bb.ZLength)))
     st = job.Stock

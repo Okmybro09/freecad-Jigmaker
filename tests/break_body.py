@@ -17,6 +17,7 @@ The metal left at the end must be the part: nothing cut into it and nothing left
 
 Run:  PYTHONPATH=tests/occ_shim:. python3 tests/break_body.py [name-substring ...]
 """
+import FreeCAD  # first: importing real FreeCAD from a script deletes re / time / ... from __main__  # noqa: E402,F401
 import math
 import os
 import sys

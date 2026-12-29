@@ -15,6 +15,7 @@ from . import props as P
 from . import stock as STK
 from . import tree
 from .props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 STYLES = ["Auto", "Cap", "Sleeve", "Clamshell"]
 GUIDE_STYLES = ["Thick plate (prints flat, no supports)", "Bosses (less plastic)"]
@@ -301,7 +302,7 @@ def guide_steps(jig):
 
 def _number(steps, jig):
     frame = G.setup_frame(direction(jig), jig_stock(jig))
-    sbb = G.xform(jig_stock(jig), frame).BoundBox
+    sbb = _tbb(G.xform(jig_stock(jig), frame))
     cur = App.Vector(sbb.XMin, sbb.YMin, sbb.ZMax)
     groups = []
     for st in steps:

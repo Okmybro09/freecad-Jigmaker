@@ -6,6 +6,7 @@ import Part
 from ..geom import base as G
 from .pocket import pocket_regions
 from ..shop.units import frac_in
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 RAIL = 6.0      # width of each plastic rail the file rides on
@@ -24,19 +25,19 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
     R_ = G.xform(rem, frame)
-    sb, rb = S.BoundBox, R_.BoundBox
+    sb, rb = _tbb(S), _tbb(R_)
     zf = rb.ZMin
 
     def _open(S, rb):
         # open where the waste reaches the bar's sides at the floor's height (on round bar that's the chord, not
         # the bar's full width: the curve falls away below the flat)
         try:
-            cap = S.common(Part.makeBox(S.BoundBox.XLength + 2, S.BoundBox.YLength + 2,
-                                        S.BoundBox.ZMax - rb.ZMin + 1,
-                                        App.Vector(S.BoundBox.XMin - 1, S.BoundBox.YMin - 1, rb.ZMin + 0.01)))
-            cb = cap.BoundBox if cap.Volume > 1e-6 else S.BoundBox
+            cap = S.common(Part.makeBox(_tbb(S).XLength + 2, _tbb(S).YLength + 2,
+                                        _tbb(S).ZMax - rb.ZMin + 1,
+                                        App.Vector(_tbb(S).XMin - 1, _tbb(S).YMin - 1, rb.ZMin + 0.01)))
+            cb = _tbb(cap) if cap.Volume > 1e-6 else _tbb(S)
         except Exception:
-            cb = S.BoundBox
+            cb = _tbb(S)
         return (rb.YMin <= cb.YMin + 0.05 and rb.YMax >= cb.YMax - 0.05,
                 rb.XMin <= cb.XMin + 0.05 and rb.XMax >= cb.XMax - 0.05)
     open_y, open_x = _open(S, rb)
@@ -47,7 +48,7 @@ def floor_file_guide(stock_shape, model, direction, p, faces, units="mm"):
         frame = turn.multiply(frame)
         S = G.xform(stock_shape, frame)
         R_ = G.xform(rem, frame)
-        sb, rb = S.BoundBox, R_.BoundBox
+        sb, rb = _tbb(S), _tbb(R_)
     elif not open_y:
         return Part.Shape(), warnings + ["That floor is closed in on every side, so a file can't sweep across it - "
                                          "use a Dremel pocket for it (or Chain drill, then file)."], notes

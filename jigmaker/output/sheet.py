@@ -11,6 +11,7 @@ from ..shop import drills as DR, materials, settings
 from ..shop.units import localize, number
 from .post import COUPON_STEP, guide_length
 from ..doc import props as P
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def _saw_expect(jig):
@@ -35,7 +36,7 @@ def program_overview(job):
 
 
 def job_info(job):
-    bb = job.Stock.Shape.BoundBox
+    bb = _tbb(job.Stock.Shape)
     info = dict(label=job.Label, part=job.Model.Label if job.Model else "?",
                 stock_type=job.Stock.StockType, stock=(bb.XLength, bb.YLength, bb.ZLength),
                 notes="\n".join(x for x in (job.Notes, DR.get_set(job.DrillSet).note) if x),

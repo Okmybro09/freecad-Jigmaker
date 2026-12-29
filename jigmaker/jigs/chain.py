@@ -9,6 +9,7 @@ from ..geom.base import Z, dist2d, fuse2d, section_faces, setup_frame, unit, xfo
 from ..geom.holes import fill_holes, ray_segments
 from ..shop import drills as DR
 from .steps import DrillOp, Feature, pick_drill
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def chain_ops(model_shape, stock_shape, direction, p, region=None):
@@ -30,7 +31,7 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
     r = 0.5 * d
     allow = p["FinishAllowance"]
     pitch = d + p["ChainWeb"]
-    sbb, mbb = S.BoundBox, M.BoundBox
+    sbb, mbb = _tbb(S), _tbb(M)
     gdir = back.Rotation.multVec(Z)           # outward direction, global
 
     # profiles: footprint of the whole part + the top section (shows pockets)
@@ -77,7 +78,7 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
         """A narrow straight slot: its chain loop is a thin racetrack - one row of holes down the middle (end to
         end, a pitch apart) instead of two rows hugging its sides. None if the loop isn't one."""
         try:
-            fb = Part.Face(w).BoundBox
+            fb = _tbb(Part.Face(w))
         except Exception:
             return None
         long_x = fb.XLength >= fb.YLength
@@ -118,13 +119,13 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
             except Exception:
                 continue
             for f in inner.Faces:
-                bb = f.BoundBox
+                bb = _tbb(f)
                 # square grid, checkerboard A/B: same-jig neighbours are a diagonal apart
                 row, y = 0, bb.YMin
                 while y <= bb.YMax + 1e-6:
                     col, x = 0, bb.XMin
                     while x <= bb.XMax + 1e-6:
-                        if f.isInside(App.Vector(x, y, f.BoundBox.ZMin), 1e-6, True):
+                        if f.isInside(App.Vector(x, y, _tbb(f).ZMin), 1e-6, True):
                             add(x, y, "CLEAR", "A" if (row + col) % 2 == 0 else "B")
                         x += step
                         col += 1
@@ -189,11 +190,11 @@ def chain_region(model_shape, stock_shape, direction, p, region):
     r = 0.5 * d
     allow = p["FinishAllowance"]
     pitch = d + p["ChainWeb"]
-    sbb = S.BoundBox
+    sbb = _tbb(S)
     gdir = back.Rotation.multVec(Z)
     feet = []                                   # footprint of each bit of waste on its own
     for so in R.Solids:
-        b_ = so.BoundBox
+        b_ = _tbb(so)
         fu = fuse2d([f for z in z_levels(so, b_.ZMin, b_.ZMax, 6) for f in section_faces(so, z)])
         if fu is not None:
             feet += list(fu.Faces)
@@ -253,7 +254,7 @@ def chain_region(model_shape, stock_shape, direction, p, region):
         except Exception:
             inner_faces = []
         for g in inner_faces:
-            bb = g.BoundBox
+            bb = _tbb(g)
             # centre the grid in the opening (a narrow slot gets one line of holes down its middle)
             y0 = bb.YMin + 0.5 * (bb.YLength - step * math.floor(bb.YLength / step + 1e-9))
             x0 = bb.XMin + 0.5 * (bb.XLength - step * math.floor(bb.XLength / step + 1e-9))
@@ -277,7 +278,7 @@ def chain_region(model_shape, stock_shape, direction, p, region):
         # too narrow for the chosen drill (a hex nut pocket, a narrow slot end): one hole, the
         # biggest drill in the set that fits, at the point furthest from the edges
         try:
-            fb = f.BoundBox
+            fb = _tbb(f)
             best = None
             n_ = 12
             for i_ in range(n_ + 1):

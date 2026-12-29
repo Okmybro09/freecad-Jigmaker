@@ -7,6 +7,7 @@ import Part
 from ..shop import catalog as C
 from .base import unit
 from .holes import concave
+from .bbox import tight as _tbb  # noqa: E402
 
 
 def part_radius(shape, a, center):
@@ -26,7 +27,7 @@ def part_radius(shape, a, center):
 
 def auto_size(part_shape, catalog, profile, bar_axis="Auto", turn="Auto"):
     """The smallest catalog size the part fits in: (name, dims) or None."""
-    bb = part_shape.BoundBox
+    bb = _tbb(part_shape)
     ext = [bb.XLength, bb.YLength, bb.ZLength]
     a, _, _ = C.choose_axes(profile, ext, bar_axis)
     r = part_radius(part_shape, a, [bb.Center.x, bb.Center.y, bb.Center.z])
@@ -42,7 +43,7 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
         return None, "", "Unknown stock size"
     if any(d <= 0 for d in dims):
         return None, "", "Enter all the stock dimensions (they must be above zero)."
-    bb = part_shape.BoundBox
+    bb = _tbb(part_shape)
     lo = [bb.XMin, bb.YMin, bb.ZMin]
     hi = [bb.XMax, bb.YMax, bb.ZMax]
     ext = [hi[i] - lo[i] for i in range(3)]
@@ -114,7 +115,7 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
 
 def block(part_shape, ext):
     """A block round the part with extra material per side: ext = (x-, x+, y-, y+, z-, z+)."""
-    bb = part_shape.BoundBox
+    bb = _tbb(part_shape)
     x0, y0, z0 = bb.XMin - ext[0], bb.YMin - ext[2], bb.ZMin - ext[4]
     sx, sy, sz = bb.XMax + ext[1] - x0, bb.YMax + ext[3] - y0, bb.ZMax + ext[5] - z0
     return Part.makeBox(sx, sy, sz, App.Vector(x0, y0, z0)), "Block %.1f x %.1f x %.1f mm" % (sx, sy, sz)
@@ -136,7 +137,7 @@ def round_axis(shape):
         comps = [abs(a.x), abs(a.y), abs(a.z)]
         if max(comps) > 0.99:
             return "XYZ"[comps.index(max(comps))]
-    bb = shape.BoundBox
+    bb = _tbb(shape)
     dims = {"X": bb.XLength, "Y": bb.YLength, "Z": bb.ZLength}
     for k in dims:
         others = [v for kk, v in dims.items() if kk != k]
@@ -147,7 +148,7 @@ def round_axis(shape):
 
 def cylinder(part_shape, axis="Auto", ext_radius=0.0, ext_length=0.0):
     """Round bar round the part: (shape, cut list)."""
-    bb = part_shape.BoundBox
+    bb = _tbb(part_shape)
     ax = round_axis(part_shape) if axis == "Auto" else axis
     c = bb.Center
     e = ext_length
@@ -163,7 +164,7 @@ def cylinder(part_shape, axis="Auto", ext_radius=0.0, ext_length=0.0):
 
 def measure(part_shape, kind, bar_axis="Auto"):
     """Outside sizes of the part for the custom stock fields: (width, height, diameter, length)."""
-    bb = part_shape.BoundBox
+    bb = _tbb(part_shape)
     ext = [bb.XLength, bb.YLength, bb.ZLength]
     a, u, v = C.choose_axes(C.CUSTOM[kind][0], ext, bar_axis)
     r = part_radius(part_shape, a, [bb.Center.x, bb.Center.y, bb.Center.z]) or 0.5 * max(ext[u], ext[v])

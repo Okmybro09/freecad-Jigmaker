@@ -3,6 +3,7 @@
 
 import FreeCAD as App
 import Part
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 V = App.Vector
 
@@ -54,9 +55,9 @@ def milled_plate(doc=None):
     doc = doc or App.ActiveDocument or App.newDocument("JigMakerSample")
     s = Part.makeBox(80, 60, 8)
     s = s.makeFillet(10, [e for e in s.Edges
-                          if abs(e.BoundBox.ZLength - 8) < 1e-6])   # vertical corner edges
+                          if abs(_tbb(e).ZLength - 8) < 1e-6])   # vertical corner edges
     wbox = Part.makeBox(30, 14, 12, V(25, 8, -2))
-    window = wbox.makeFillet(3, [e for e in wbox.Edges if abs(e.BoundBox.ZLength - 12) < 1e-6])
+    window = wbox.makeFillet(3, [e for e in wbox.Edges if abs(_tbb(e).ZLength - 12) < 1e-6])
     pocket = Part.makeBox(26, 18, 4, V(27, 32, 5))
     cut = [window, pocket]
     cut += [Part.makeCylinder(2.75, 12, V(x, y, -2)) for x, y in ((10, 10), (70, 10), (10, 50), (70, 50))]
@@ -148,7 +149,7 @@ def every_operation(doc=None):
         [Part.makeCylinder(6, T + 2, V(116, 30, -1)), Part.makeCylinder(6, T + 2, V(134, 30, -1))])
     s = s.cut(win)                                                                 # 30 x 12 window
     pk = Part.makeBox(24, 14, 4, V(58, 23, T - 3))
-    pk = pk.makeFillet(3, [e for e in pk.Edges if abs(e.BoundBox.ZLength - 4) < 1e-6])
+    pk = pk.makeFillet(3, [e for e in pk.Edges if abs(_tbb(e).ZLength - 4) < 1e-6])
     s = s.cut(pk)                                                                  # 3 mm deep pocket
     cut = [Part.makeCylinder(3.0, T + 2, V(30, 30, -1)),                           # Ø6 H7 pivot (ream)
            Part.makeCylinder(3.0, T + 2, V(178, 30, -1))]                          # Ø6 H7 dowel in the step

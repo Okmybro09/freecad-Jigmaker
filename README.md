@@ -12,6 +12,27 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.11: tested against real FreeCAD 26.3
+
+Every test suite (232 cases) was run inside a real FreeCAD 26.3 on Fedora, not just the stand-in used for quick
+testing. What that turned up, now fixed:
+
+- **Modelled threads (imported STEP)** no longer get a phantom "saw to size" step and empty saw-block jigs.
+  FreeCAD's quick bounding box bulges ~1 mm around helical faces; stock, saw lines and spacers now use an exact box
+  whenever a part has spline / helical faces or edges.
+- **Round bar with cross holes**: the stock is centred exactly (the quick box read 0.008 mm proud, enough for the
+  simulation to report metal cut off the part).
+- **A newly added operation updates the ones it affects.** Add a Mill (bushing) or Tap after a Drill and the Drill
+  now leaves that hole to it straight away (it used to keep drilling it until you recomputed it by hand). Adding,
+  deleting, moving or changing any operation marks the rest of the job for recompute.
+- **Tiled jigs** (bigger than the bed) keep each joint 2 mm clear of the pockets inside, so no tile gets a sliver
+  of plastic a few tenths thick.
+- **Tool library** edits are picked up even when saved twice in the same second.
+- Uses FreeCAD 26.3's `getGlobalPlacementOf` (the old `getGlobalPlacement` is deprecated and goes in 27.2), with a
+  fallback for older FreeCADs.
+- Tests build real PartDesign Pad / Pocket / Hole features when run inside FreeCAD (a threaded Hole reads
+  "M8x1.25", and its tap is found).
+
 ## What's new in 1.9.10: jigs put the part where the model has it
 
 Every jig was set up on a simulated bench - the part as it is at that point of the job, pushed home the way the

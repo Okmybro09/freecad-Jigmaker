@@ -13,6 +13,7 @@ plainly IS the right answer for a part that can't be done.
 
 Run:  PYTHONPATH=tests/occ_shim:. python3 tests/break_ops.py [name-substring ...]
 """
+import FreeCAD  # first: importing real FreeCAD from a script deletes re / time / ... from __main__  # noqa: E402,F401
 import os
 import re
 import sys

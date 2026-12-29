@@ -22,6 +22,7 @@ from ..shop import drills as DR, materials, settings
 from ..shop.units import capital, localize
 from . import advisor, leftover
 from .shopsteps import stock_text
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def _ring_hit(solids, centre, d, r):
@@ -46,10 +47,10 @@ def guide_status(jig, st):
         r = st.drill_d / 2 + P.num(jig.HoleCompensation)
     d = G.unit(st.direction)
     stock = JIG.jig_stock(jig)
-    shift = App.Vector(stock.BoundBox.XLength + 2 * P.num(jig.WallThickness) + 20.0, 0, 0)
+    shift = App.Vector(_tbb(stock).XLength + 2 * P.num(jig.WallThickness) + 20.0, 0, 0)
     tdir = G.setup_frame(JIG.direction(jig), stock).inverse().Rotation.multVec(App.Vector(6.0, 0, 0))
     k = "ABCDEFGH".index(st.pass_) if st.pass_ in "ABCDEFGH" else 0
-    reach = jig.Shape.BoundBox.DiagonalLength
+    reach = _tbb(jig.Shape).DiagonalLength
     blocked = False
     for ti in range(8):               # passes B, C... sit beside A; bed tiles 6 mm apart
         e = st.entry + shift * k + tdir * ti
@@ -100,7 +101,7 @@ def check_job(job):
         if st.FitWarning:
             out.append(("error", "Stock: " + st.FitWarning))
         if m is not None:
-            bb = m.Shape.BoundBox
+            bb = _tbb(m.Shape)
             if job.SheetUnits == "inch":
                 size = '%.3f" x %.3f" x %.3f"' % (bb.XLength / 25.4, bb.YLength / 25.4, bb.ZLength / 25.4)
             else:
@@ -199,12 +200,12 @@ def contact_report(jig_shape, stock, waste, clr, n=3):
     """Where a jig touches the stock, and how much of that is on metal its own cut takes away:
     (contact mm2, on-waste mm2). Sampled on the jig's faces that come within the clearance of the stock."""
     tot = waste_a = 0.0
-    sbb = stock.BoundBox
+    sbb = _tbb(stock)
     m = clr + 0.5
     for f in jig_shape.Faces:
         if f.Area < 1.0:
             continue
-        fb = f.BoundBox
+        fb = _tbb(f)
         if fb.XMin > sbb.XMax + m or fb.XMax < sbb.XMin - m or fb.YMin > sbb.YMax + m or fb.YMax < sbb.YMin - m \
                 or fb.ZMin > sbb.ZMax + m or fb.ZMax < sbb.ZMin - m:
             continue
@@ -309,14 +310,14 @@ def _job_summary(job):
     lines = ["JOB %s" % job.Label]
     m = job.Model
     if m is not None:
-        bb = m.Shape.BoundBox
+        bb = _tbb(m.Shape)
         lines.append("  part: %s (%s) %.2f x %.2f x %.2f mm, %d faces, valid=%s" % (
             m.Label, m.TypeId, bb.XLength, bb.YLength, bb.ZLength, len(m.Shape.Faces), m.Shape.isValid()))
     st = job.Stock
     if st is None:
         lines.append("  stock: (job's Stock link is empty)")
     else:
-        bb = st.Shape.BoundBox if not st.Shape.isNull() else None
+        bb = _tbb(st.Shape) if not st.Shape.isNull() else None
         lines.append("  stock: %s %s %s" % (st.StockType, ("%.2f x %.2f x %.2f" % (bb.XLength, bb.YLength, bb.ZLength))
                                             if bb else "(no shape)", st.FitWarning))
     for k in ("Material", "DrillSet", "DrillMatch", "SheetUnits"):
@@ -325,7 +326,7 @@ def _job_summary(job):
         lines.append("  OP %s [%s] active=%s dir=%s tool=%s" % (o.Label, o.OpType, o.Active, o.Direction, o.ToolName))
         lines += ["     | " + x for x in list(o.Program)[:12]] + ["     ! " + x for x in o.Warnings]
     for j in tree.jigs(job):
-        bb = j.Shape.BoundBox if not j.Shape.isNull() else None
+        bb = _tbb(j.Shape) if not j.Shape.isNull() else None
         lines.append("  JIG %s family=%s style=%s/%s pieces=%d size=%s" % (
             j.Label, j.Family, j.JigStyle, j.JigType, len(j.Shape.Solids) if bb else 0,
             ("%.1f x %.1f x %.1f" % (bb.XLength, bb.YLength, bb.ZLength)) if bb else "none"))

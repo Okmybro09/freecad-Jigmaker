@@ -9,6 +9,7 @@ from ..plan import shopping as SH
 from ..plan import shopsteps
 from ..shop import prices as PR
 from ..shop import settings as ST
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 W = 72
 
@@ -40,7 +41,7 @@ def _metal(job, s):
     """(lines, $) for the bar / plate."""
     try:
         sh = job.Stock.Shape
-        bb = sh.BoundBox
+        bb = _tbb(sh)
     except Exception:
         return ["  [ ] " + (s.bar or "the stock")], 0.0
     dims = sorted([bb.XLength, bb.YLength, bb.ZLength])

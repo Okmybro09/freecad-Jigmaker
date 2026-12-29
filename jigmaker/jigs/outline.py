@@ -8,6 +8,7 @@ from ..geom.base import Z
 from ..geom import holes as H
 from ..geom import text as T
 from . import guide as GD
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
 def regions(stock_shape, model_shape, direction):
@@ -16,7 +17,7 @@ def regions(stock_shape, model_shape, direction):
     frame = G.setup_frame(direction, stock_shape)
     S = G.xform(stock_shape, frame)
     M = G.xform(H.fill_holes(model_shape), frame)
-    mb = M.BoundBox
+    mb = _tbb(M)
     secs = [f for z in G.z_levels(M, mb.ZMin, mb.ZMax, 12) for f in G.section_faces(M, z)]
     foot = G.fuse2d(secs)
     top = G.fuse2d(G.section_faces(M, mb.ZMax - 1e-3))
@@ -40,12 +41,12 @@ def regions(stock_shape, model_shape, direction):
     # rebates (shoulders open to the side), plus any border if the stock is bigger than the part
     opened = []
     try:
-        stop = G.fuse2d([flat_faces(Part.Face(f.OuterWire), 0.0) for f in G.section_faces(S, S.BoundBox.ZMax - 1e-3)])
+        stop = G.fuse2d([flat_faces(Part.Face(f.OuterWire), 0.0) for f in G.section_faces(S, _tbb(S).ZMax - 1e-3)])
         mtop = G.fuse2d([flat_faces(f, 0.0) for f in G.section_faces(M, mb.ZMax - 1e-3)])
         if stop is not None:
             diff = stop.cut(mtop) if mtop is not None else stop
             opened = [f for f in diff.Faces if f.Area > 1.0]
-            if mb.ZMax < S.BoundBox.ZMax - 1e-3:       # part lower than the stock: all of it is opened
+            if mb.ZMax < _tbb(S).ZMax - 1e-3:       # part lower than the stock: all of it is opened
                 opened = [stop] if not opened else opened
     except Exception:
         opened = []
@@ -54,7 +55,7 @@ def regions(stock_shape, model_shape, direction):
 
 def flat_faces(face, z):
     f = face.copy()
-    f.translate(App.Vector(0, 0, z - f.BoundBox.ZMin))
+    f.translate(App.Vector(0, 0, z - _tbb(f).ZMin))
     return f
 
 
@@ -114,7 +115,7 @@ def removal(stock_shape, model_shape, direction, which, tool_r=0.0):
     narrower than itself or into sharp inside corners, so those stay."""
     r = regions(stock_shape, model_shape, direction)
     S, M = r["S"], r["M"]
-    bb = S.BoundBox
+    bb = _tbb(S)
     waste = S.cut(M)
     z0, z1 = bb.ZMin - 1, bb.ZMax + 1
     if which in ("outline", "file"):
@@ -148,7 +149,7 @@ def removal(stock_shape, model_shape, direction, which, tool_r=0.0):
         pp = prism(reach_limit(r["opened"] or (r["windows"] + r["pockets"]), tool_r), z0, z1)
         res = waste.common(pp) if pp else Part.Shape()
     else:
-        mb = M.BoundBox
+        mb = _tbb(M)
         big = 10 * bb.DiagonalLength
         ends = []
         if mb.XMin > bb.XMin + 1e-3:
@@ -196,7 +197,7 @@ def _finish(j, frame, p, warnings, tag_pos=None):
     if p.get("Engrave", True) and p.get("SetupTag"):
         font = T.find_font()
         if font:
-            bb = j.BoundBox
+            bb = _tbb(j)
             pos = tag_pos or App.Vector(bb.XMin + 4, bb.YMin + 4, 0)
             j = T.engrave(j, [(p["SetupTag"], pos, 0.0, p.get("LabelHeight", 3.5) * 1.3, [])], font,
                           p.get("EngraveDepth", 0.6), warnings)
@@ -211,7 +212,7 @@ def _side_lips(plate, r, p, frame, ztop):
     """No holes to peg into: lips down the stock's sides that the cut never touches (a slot in the middle of a bar
     leaves all four) - the datum sides touching the part, the far ones with the clearance. Returns (plate, sides)."""
     S, M = r["S"], r["M"]
-    sb = S.BoundBox
+    sb = _tbb(S)
     clr = p.get("Clearance", 0.25)
     wall = p.get("WallThickness", 4.0)
     cover = max(p.get("CoverDepth") or 4.0, 3.0)
@@ -253,7 +254,7 @@ def _side_lips(plate, r, p, frame, ztop):
     # a lip only helps if it hangs from the plate: a strip of plate over each lip ties them on
     ties = []
     for lp in lips:
-        b = lp.BoundBox
+        b = _tbb(lp)
         ties.append(Part.makeBox(b.XLength, b.YLength, max(ztop - sb.ZMax, 0.5), V(b.XMin, b.YMin, sb.ZMax)))
     try:
         out = plate.fuse(lips + ties).cut(S)
@@ -278,7 +279,7 @@ def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0,
     if not r["keeper"]:
         return Part.Shape(), ["Could not find the part's outline from this side."], notes
     T = p.get("TemplateThickness", 6.0)
-    ztop = M.BoundBox.ZMax
+    ztop = _tbb(M).ZMax
     faces = offset_faces(r["keeper"], offset, 0)
     plate = prism(faces, ztop, ztop + T)
     wins = []
@@ -363,7 +364,7 @@ def straightedge_template(stock_shape, model_shape, direction, p, offset):
         notes.append("%d curved edge(s): a straightedge only does the straight ones - rough the curves by eye "
                      "outside the line, then finish them with a filing guide or Dremel template" % curved)
     if keep:
-        bb = r["S"].BoundBox
+        bb = _tbb(r["S"])
         shape = shape.cut(G.xform(prism(keep, bb.ZMin - 50, bb.ZMax + 200), frame.inverse()))
         shape, tie_notes = _tie_pads(shape, r["S"], frame, dict(q, DatumEdgesOnly=p.get("DatumEdgesOnly"),
                                                                 DatumPoint=p.get("DatumPoint")), p)
@@ -398,9 +399,9 @@ def _tie_pads(shape, S, frame, q, p):
     from ..output import printing as PRN
     notes = []
     try:
-        sb = S.BoundBox
+        sb = _tbb(S)
         loc = G.xform(shape, frame)
-        lb = loc.BoundBox
+        lb = _tbb(loc)
         clr, wall = q["Clearance"], q["WallThickness"]
         dhx, dhy = GD.datum_high(q, frame, sb)
         only = bool(q.get("DatumEdgesOnly"))
@@ -442,7 +443,7 @@ def _tie_pads(shape, S, frame, q, p):
         def ok(sh, bed):
             if sh is None or sh.isNull() or not sh.isValid() or len(sh.Solids) != 1:
                 return False
-            b = sh.BoundBox
+            b = _tbb(sh)
             if not ((b.XLength <= bed[0] and b.YLength <= bed[1]) or (b.YLength <= bed[0] and b.XLength <= bed[1])):
                 return False
             # and it must print as it is - a ring that has to bridge a long way, or prints on its side, is worse
@@ -454,7 +455,7 @@ def _tie_pads(shape, S, frame, q, p):
             return not any(lv == "error" or (lv == "warn" and ("support" in m or "sag" in m)) for lv, m in res)
 
         bed = PRN.bed_size()
-        pads = [so for so in loc.Solids if so.BoundBox.ZMax >= lb.ZMax - 1e-3]
+        pads = [so for so in loc.Solids if _tbb(so).ZMax >= lb.ZMax - 1e-3]
         # one piece: the pads, their lips, a ring round the outside and a strap from each pad out to it
         z0, z1 = lb.ZMax, lb.ZMax + 3.0
         a0 = Part.makeBox(sb.XLength + 2 * (2 * clr + wall), sb.YLength + 2 * (2 * clr + wall), z1 - z0,
@@ -463,7 +464,7 @@ def _tie_pads(shape, S, frame, q, p):
                           App.Vector(sb.XMin - 2 * clr, sb.YMin - 2 * clr, z0 - 1))
         extra = [a0.cut(a1)]
         located = 0
-        for b_ in (so.BoundBox for so in pads):
+        for b_ in (_tbb(so) for so in pads):
             ls, sides = lips(b_)
             extra += ls
             located += bool(sides)
@@ -491,7 +492,7 @@ def _tie_pads(shape, S, frame, q, p):
         # separate pads, each with its own lips
         out, lost = [], 0
         for so in loc.Solids:
-            ls, sides = lips(so.BoundBox)
+            ls, sides = lips(_tbb(so))
             piece = so
             if ls:
                 try:

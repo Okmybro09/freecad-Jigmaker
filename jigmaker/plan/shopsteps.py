@@ -8,6 +8,7 @@ from ..shop import materials
 from ..shop.units import IN, localize
 from . import leftover
 from ..doc.props import part_shape
+from ..geom.bbox import tight as _tbb  # noqa: E402
 
 JIG_STEP = {
     "blank": "%(j)s: hook it over a square factory corner of your sheet, clamp it, then mark or set the "
@@ -103,7 +104,7 @@ def stock_text(job):
         return cl
     if st.StockType in ("Bounding box", "Cylinder"):
         try:
-            b = st.Shape.BoundBox
+            b = _tbb(st.Shape)
             return ("Round bar " if st.StockType == "Cylinder" else "Block ") + \
                 " x ".join('%.3f"' % (v / IN) for v in (b.XLength, b.YLength, b.ZLength))
         except Exception:
@@ -149,7 +150,7 @@ def _datum_sides(job):
     """Sides where the bar's own (factory) face is already the part's face - finished, never cut."""
     out = set()
     try:
-        sb, mb = job.Stock.Shape.BoundBox, part_shape(job.Model).BoundBox
+        sb, mb = _tbb(job.Stock.Shape), _tbb(part_shape(job.Model))
         for ax in "XYZ":
             if abs(getattr(sb, ax + "Min") - getattr(mb, ax + "Min")) < 0.05:
                 out.add("-" + ax)
@@ -167,7 +168,7 @@ def _to_size_note(op, n, finished, datum, units):
     rem = op.Shape
     try:
         ax = "XYZ".index(side[1])
-        bb = rem.BoundBox
+        bb = _tbb(rem)
         mm = (bb.XLength, bb.YLength, bb.ZLength)[ax]
         amount = ('%.3f"' % (mm / IN)) if units == "inch" else "%.2f mm" % mm
     except Exception:
@@ -307,7 +308,7 @@ def stages(job):
         if adv:
             add(fin, adv)
     if job.Model is not None:
-        mb = part_shape(job.Model).BoundBox
+        mb = _tbb(part_shape(job.Model))
         try:
             has_holes = bool(H.find_holes(part_shape(job.Model)))
         except Exception:
