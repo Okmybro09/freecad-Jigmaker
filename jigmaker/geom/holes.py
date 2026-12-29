@@ -4,7 +4,7 @@ import math
 import FreeCAD as App
 import Part
 
-from .base import LIN_TOL, vec, unit
+from .base import LIN_TOL, vec, unit, edge_pts
 from . import threadsec as TS
 
 
@@ -270,7 +270,7 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             try:
                 if not concave(f):
                     a = unit(sf.Axis)
-                    ts = [(q - vec(sf.Center)).dot(a) for e in f.Edges for q in e.discretize(5)]
+                    ts = [(q - vec(sf.Center)).dot(a) for e in f.Edges for q in edge_pts(e, 5)]
                     outers.append((vec(sf.Center), a, sf.Radius, max(ts) - min(ts)))
             except Exception:
                 pass
@@ -301,7 +301,7 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
                 continue
             pts = []
             for e in f.Edges:
-                pts.extend(e.discretize(9))
+                pts.extend(edge_pts(e, 9))
             rmax = max((q - vec(sf.Apex) - ax * (q - vec(sf.Apex)).dot(ax)).Length for q in pts)
             cones.append(dict(apex=vec(sf.Apex), a=ax, rmax=rmax, pts=pts,
                               angle=2 * math.degrees(sf.SemiAngle)))

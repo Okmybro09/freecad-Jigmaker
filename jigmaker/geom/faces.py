@@ -144,7 +144,7 @@ def coaxial_cylinders(model, c, a, tol=0.02):
         ts = [(v.Point - c).dot(a) for v in f.Vertexes] or [0.0]
         try:
             for e in f.Edges:
-                for q in e.discretize(5):
+                for q in G.edge_pts(e, 5):
                     ts.append((q - c).dot(a))
         except Exception:
             pass

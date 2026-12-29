@@ -422,7 +422,14 @@ class Edge(Shape):
     def _curve(self):
         return BRepAdaptor_Curve(TopoDS.Edge(self.wrapped))
 
+    @property
+    def Degenerated(self):
+        from OCP.BRep import BRep_Tool
+        return bool(BRep_Tool.Degenerated_s(TopoDS.Edge(self.wrapped)))
+
     def discretize(self, *a, **k):
+        if self.Degenerated:                  # like real FreeCAD (OCC): a cone tip / sphere pole can't be sampled
+            raise RuntimeError("Discretization of edge failed")
         return _discretize(self._curve(), *a, **k)
 
 

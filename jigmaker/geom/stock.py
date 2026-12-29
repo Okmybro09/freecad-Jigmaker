@@ -5,7 +5,7 @@ import FreeCAD as App
 import Part
 
 from ..shop import catalog as C
-from .base import unit
+from .base import unit, edge_pts
 from .holes import concave
 from .bbox import tight as _tbb  # noqa: E402
 
@@ -16,7 +16,7 @@ def part_radius(shape, a, center):
     try:
         pts = [vx.Point for vx in shape.Vertexes]
         for e in shape.Edges:
-            pts.extend(e.discretize(24))
+            pts.extend(edge_pts(e, 24))
     except Exception:
         return None
     for p in pts:

@@ -282,6 +282,8 @@ def op_command(cls):
             op = _in_transaction("Add " + cls.KIND, lambda: program.add(job, cls, direction, custom, holes=holes,
                                                                         faces=flats))
             Gui.Selection.clearSelection()
+            from . import panels
+            panels.NEW_OPS.add(op.Name)
             Gui.ActiveDocument.setEdit(op, 0)
     AddOperation.__name__ = "Add" + cls.__name__
     return AddOperation()

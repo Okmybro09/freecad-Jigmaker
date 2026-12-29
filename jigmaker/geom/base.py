@@ -56,6 +56,18 @@ def vec(v):
     return App.Vector(v.x, v.y, v.z)
 
 
+def edge_pts(e, n):
+    """Points along an edge; none for a degenerate one (the zero-length 'edge' at a cone's tip or a sphere's pole -
+    real FreeCAD raises "Discretization of edge failed" on it, which used to make whole faces get skipped: a
+    drill-point cone was missed and every blind drilled hole looked flat-bottomed)."""
+    if getattr(e, "Degenerated", False):
+        return []
+    try:
+        return e.discretize(n)
+    except Exception:
+        return []
+
+
 def unit(v):
     v = vec(v)
     if v.Length < 1e-12:

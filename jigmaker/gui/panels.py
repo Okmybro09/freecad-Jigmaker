@@ -1,5 +1,6 @@
 """Task panels: an operation (tool, side, holes / faces you click on the part), a jig (fit and look), the stock,
 and the tool library."""
+import FreeCAD as App
 import Part
 
 from ..doc import operations as OPS
@@ -256,11 +257,28 @@ class LivePick(object):
         pass
 
 
+NEW_OPS = set()       # names of operations just added from the toolbar / menu: Cancel on their first panel removes them
+
+
+def _drop_new(doc_name, name):
+    try:
+        d = App.getDocument(doc_name)
+        o = d.getObject(name)
+        job = tree.find_job(o) if o is not None else None
+        if o is not None and job is not None:
+            program.remove(job, o)
+            d.recompute()
+    except Exception:
+        pass
+
+
 class _Panel(object):
-    """Edit in a transaction: OK commits, Cancel rolls back."""
+    """Edit in a transaction: OK commits, Cancel rolls back (and Cancel on a just-added operation removes it, like
+    any FreeCAD feature cancelled straight after you make it)."""
     TITLE = "Edit"
 
-    def open(self, obj):
+    def _begin(self, obj):
+        # (not open(obj): FreeCAD calls a task panel's own open() with no arguments as it shows it)
         self.obj = obj
         self.doc = obj.Document
         self.doc.openTransaction(self.TITLE)
@@ -333,6 +351,11 @@ class _Panel(object):
                     pass
             self.doc.recompute()
         Gui.ActiveDocument.resetEdit()
+        name = getattr(self.obj, "Name", None)
+        if name in NEW_OPS:
+            NEW_OPS.discard(name)
+            if not commit:                          # after the panel has gone
+                QtCore.QTimer.singleShot(0, lambda d=self.doc.Name, n=name: _drop_new(d, n))
         return True
 
     def accept(self):
@@ -355,7 +378,7 @@ class OperationPanel(_Panel, LivePick):
     TITLE = "Edit operation"
 
     def __init__(self, obj):
-        self.open(obj)
+        self._begin(obj)
         self.cls = type(obj.Proxy)
         self.holes = H.find_holes(part_shape(obj.Model)) if self.cls.HOLES and obj.Model is not None else []
         title = obj.Label if self.cls.KIND.lower() in obj.Label.lower() else "%s (%s)" % (obj.Label, self.cls.KIND)
@@ -371,13 +394,15 @@ class OperationPanel(_Panel, LivePick):
         lib.clicked.connect(self._library)
         tl.addWidget(lib)
         sec.form.addRow("Tool", tl)
+        self.hole_list = self.face_list = None       # before _fill_tools: choosing a tool refreshes these
+        self.thread_pic = None
+        # a tool picked for you (none yet, a guess, the last one used) follows the holes you pick
+        self._auto_tool = not self.obj.ToolName or self.obj.Name in program.AUTO_TOOL
         self._fill_tools()
         self.tool.currentIndexChanged.connect(self._tool_changed)
         for p in ["Direction"] + [f[1] for f in self.cls.FIELDS if f[0] != "App::PropertyStringList"]:
             self.widgets[p] = editor(obj, p, self._fill_holes if p == "Direction" and self.cls.HOLES else None)
             add_row(sec.form, obj, p, self.widgets[p])
-        self.hole_list = self.face_list = None
-        self.thread_pic = None
         if self.cls.HOLES:
             self._hole_box()
             if "Tap" in self.cls.TOOL_KINDS and any(h.thread for h in self.holes):
@@ -405,13 +430,40 @@ class OperationPanel(_Panel, LivePick):
         self.tool.setCurrentIndex(idx + off if idx is not None else 0)
         self.tool.blockSignals(False)
         if self.cls.TOOL_REQUIRED and not self.obj.ToolName and self.tools:
-            self._tool_changed()
+            # a new op with no tool yet: the one that fits its holes, else the first in the list
+            self._select_tool(program.tool_for_holes(tree.find_job(self.obj), self.cls,
+                                                     list(getattr(self.obj, "Holes", []) or []))
+                              or self._current_tool())
+
+    def _select_tool(self, t):
+        """Show tool t in the drop-down and give it to the op (quietly: no refresh of the lists)."""
+        if t is None:
+            return
+        idx = next((i for i, x in enumerate(self.tools) if x["name"] == t["name"]), None)
+        if idx is None:
+            return
+        self.tool.blockSignals(True)
+        self.tool.setCurrentIndex(idx + (0 if self.cls.TOOL_REQUIRED else 1))
+        self.tool.blockSignals(False)
+        program.set_tool(self.obj, t, remember=False)     # a guess isn't "the tap you last used"
+        program.AUTO_TOOL.add(self.obj.Name)
+
+    def _rematch_tool(self):
+        """After you tick / click holes: a tool Jig Maker picked (not you) switches to the one that fits them."""
+        if not (self._auto_tool and self.cls.TOOL_REQUIRED):
+            return
+        t = program.tool_for_holes(tree.find_job(self.obj), self.cls, list(getattr(self.obj, "Holes", []) or []))
+        if t is not None and t["name"] != self.obj.ToolName:
+            self._select_tool(t)
+            self._show_thread()
 
     def _current_tool(self):
         i = self.tool.currentIndex() - (0 if self.cls.TOOL_REQUIRED else 1)
         return self.tools[i] if 0 <= i < len(self.tools) else None
 
     def _tool_changed(self, *_):
+        self._auto_tool = False                      # you chose it: picks no longer change it
+        program.AUTO_TOOL.discard(self.obj.Name)
         program.set_tool(self.obj, self._current_tool())
         if self.hole_list is not None:
             self._fill_holes()
@@ -478,6 +530,7 @@ class OperationPanel(_Panel, LivePick):
         self.auto.blockSignals(False)
         self.obj.HoleSelection = "Manual"
         self.obj.Holes = keys
+        self._rematch_tool()
 
     def _hole_ticked(self, *_):
         self._set_manual(self._ticked())
@@ -765,6 +818,9 @@ class OperationPanel(_Panel, LivePick):
 
     def after_ok(self):
         job = tree.find_job(self.obj)
+        if self.obj.ToolName and self.obj.Name in program.AUTO_TOOL:
+            program.AUTO_TOOL.discard(self.obj.Name)        # you OK'd it: it's yours, and the next op starts with it
+            program.set_tool(self.obj, self._current_tool() or TL.find(TL.load(), self.obj.ToolName))
         if tree.jigs(job):              # keep jigs you already generated up to date
             jigsets.generate(job)
             self.doc.recompute()
@@ -797,7 +853,7 @@ class JigPanel(_Panel, LivePick):
     ICON = "Setup.svg"
 
     def __init__(self, obj):
-        self.open(obj)
+        self._begin(obj)
         self.guide = OPS.is_guide_family(obj.Family)
         self.add_header(obj.Label, "Made for: %s. Holes and tools are set in the operations; how the jig fits and "
                                    "looks is set here." % ", ".join(o.Label for o in obj.Operations))
@@ -916,7 +972,7 @@ class StockPanel(_Panel, LivePick):
     ICON = "Stock.svg"
 
     def __init__(self, obj):
-        self.open(obj)
+        self._begin(obj)
         self.add_header("Stock", "What you start from. The part sits inside it; everything the jigs cut comes off it.")
         fl = QtWidgets.QFormLayout()
         self.type = QtWidgets.QComboBox()

@@ -52,7 +52,10 @@ def guide_status(jig, st):
     k = "ABCDEFGH".index(st.pass_) if st.pass_ in "ABCDEFGH" else 0
     reach = _tbb(jig.Shape).DiagonalLength
     blocked = False
-    for ti in range(8):               # passes B, C... sit beside A; bed tiles 6 mm apart
+    # bed tiles sit 6 mm apart, so a tiled jig's hole may be up to 7 gaps along - but only a tiled jig: tried on
+    # any jig, a step 6 mm along could land in ANOTHER hole's bore and call a blocked hole "ok"
+    tiled = any("printer bed" in n for n in (list(getattr(jig, "Notes", [])) + list(getattr(jig, "Warnings", []))))
+    for ti in range(8 if tiled else 1):               # passes B, C... sit beside A
         e = st.entry + shift * k + tdir * ti
         c = e + d * (clr + 1.5)
         if not _ring_hit(solids, c, d, r):
@@ -60,12 +63,18 @@ def guide_status(jig, st):
         if any(sh.isInside(c, 1e-4, False) for sh in solids):
             blocked = True
             continue
-        t, clear = clr + 0.3, True
-        while t < reach:
-            if any(sh.isInside(e + d * t, 1e-4, False) for sh in solids):
-                clear = False
-                break
-            t += 1.0
+        # the drill's path clear of plastic: one exact distance from the axis line to each piece (it used to
+        # walk a point along it 1 mm at a time - hundreds of inside-tests per hole, minutes on a big job in real
+        # FreeCAD, and a wall under 1 mm thick could fall between two points)
+        seg = Part.makeLine(e + d * (clr + 0.3), e + d * max(reach, clr + 1.0))
+        clear = True
+        for sh in solids:
+            try:
+                if sh.distToShape(seg)[0] < 1e-3:
+                    clear = False
+                    break
+            except Exception:
+                pass
         if clear:
             return "ok"
         blocked = True

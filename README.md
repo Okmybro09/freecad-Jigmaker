@@ -12,6 +12,26 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.12: the real FreeCAD window, tested
+
+The whole interface was driven inside a real FreeCAD 26.3 (every command, every operation's panel, OK / Cancel,
+picks on the part, the dialogs, saving and reopening), and every test suite ran there too - all 233 cases pass.
+Fixed:
+
+- **Tap, Ream, Countersink, Counterbore, Mill (bushing), Dremel and Straightedge panels open from the toolbar.**
+  A new one with no tool yet crashed as its panel opened, so you got the operation in the tree but no panel.
+- **The tool follows the holes you pick.** Add a Tap and click a 5 mm hole: it becomes an M6x1 tap (it used to keep
+  the first tap in the list, M1.6). Holes selected before the command do the same; a tool you choose yourself
+  is never changed, and only a tool you chose or OK'd is remembered for the next operation.
+- **Cancel on an operation you just added removes it**, like any FreeCAD feature you cancel straight away.
+- **Blind drilled holes with a drill point** are no longer taken for flat-bottomed holes (that asked for an end
+  mill and a steel bushing you don't need). FreeCAD can't sample the zero-length edge at a cone's tip, and the
+  whole cone was skipped.
+- **Check job is ~5x faster** (87 s -> 17 s on the every-operation sample) and stricter: it measures the drill's
+  path exactly instead of testing a point every 1 mm, so a wall under 1 mm thick in a guide hole is caught. It
+  also no longer calls a blocked hole "ok" because another hole sat 6 mm along (that search is for bed tiles only).
+- No more harmless-but-noisy error in the Report view every time a Jig Maker panel opened.
+
 ## What's new in 1.9.11: tested against real FreeCAD 26.3
 
 Every test suite (232 cases) was run inside a real FreeCAD 26.3 on Fedora, not just the stand-in used for quick

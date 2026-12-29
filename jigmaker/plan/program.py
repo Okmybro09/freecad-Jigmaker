@@ -35,10 +35,17 @@ def add(job, kind, direction="+Z (Top)", custom=None, tool=None, holes=None, fac
         tool = thread_tap(job, o.Direction, custom)     # a modelled thread on this side picks its own tap
     if tool is None and "Countersink" in cls.TOOL_KINDS:
         tool = countersink_for(job, o.Direction, custom)  # wide enough for the countersinks on this side
+    guessed = False
+    if tool is None and holes and cls.HOLES:
+        tool = tool_for_holes(job, cls, holes)            # a tap / reamer / end mill that fits the picked holes
+        guessed = tool is not None
     if tool is None and (cls.TOOL_REQUIRED or cls.TOOL_KINDS[0] != "Drill"):
         tool = last_tool(cls)
+        guessed = tool is not None
     if tool:
-        set_tool(o, tool)
+        set_tool(o, tool, remember=not guessed)
+        if guessed:
+            AUTO_TOOL.add(o.Name)
     if holes and cls.HOLES:
         o.HoleSelection, o.Holes = "Manual", list(holes)
     if faces and cls.FACES_HELP:
@@ -115,11 +122,14 @@ def refresh_chain(job):
             prior.append(o)
 
 
-def set_tool(op, tool):
+AUTO_TOOL = set()    # ops whose tool Jig Maker picked (a guess, or the last one used): it follows the holes you pick
+
+
+def set_tool(op, tool, remember=True):
     op.ToolData = json.dumps(tool) if tool else ""
     op.ToolName = tool["name"] if tool else ""
     op.touch()
-    if tool:                 # the next operation of this kind starts with the same tool
+    if tool and remember:    # the next operation of this kind starts with the same tool (one YOU chose)
         try:
             settings.save({"LastTool_" + type(op.Proxy).__name__: tool["name"]})
         except Exception:
@@ -167,6 +177,30 @@ def countersink_for(job, direction, custom=None):
     dmax, ang = max(w[0] for w in want), want[0][1]
     c = [t for t in job_tools(job) if t["kind"] == "Countersink" and t["diameter"] >= dmax - 0.01]
     return min(c, key=lambda t: (abs((t["angle"] or 90.0) - ang), t["diameter"])) if c else None
+
+
+def tool_for_holes(job, cls, keys):
+    """The tool that fits these holes for this kind of operation: the tap whose tap drill they are, the reamer or
+    end mill of their size (the first hole decides). None when no holes are given or nothing fits."""
+    keys = list(keys or [])
+    if not keys or job is None or job.Model is None:
+        return None
+    try:
+        hs = [h for h in H.find_holes(part_shape(job.Model)) if h.key in keys]
+    except Exception:
+        return None
+    if not hs:
+        return None
+    lib, d = job_tools(job), hs[0].diameter
+    if "Tap" in cls.TOOL_KINDS:
+        u = getattr(job, "SheetUnits", None)
+        hit = TL.likely_thread(lib, d, u if u in ("mm", "inch") else ("inch" if settings.get("Units") == "inch"
+                                                                       else "mm"))
+        return hit[0] if hit else None
+    for kind in ("Reamer", "End mill"):
+        if kind in cls.TOOL_KINDS:
+            return TL.match_diameter(lib, kind, d, tol=0.05)
+    return None
 
 
 def last_tool(cls):

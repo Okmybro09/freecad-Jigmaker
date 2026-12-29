@@ -618,6 +618,120 @@ def test_tap_panel_without_a_tool_or_holes():
     p.reject()
 
 
+def _fresh_tool_memory():
+    """Like a new FreeCAD profile: no 'last tap / reamer used' remembered."""
+    from jigmaker.shop import settings
+    pr = settings._param()          # the same store Jig Maker reads (test_unit's stand-in can swap FreeCAD)
+    for k in ("LastTool_Tap", "LastTool_Ream", "LastTool_MillBushing"):
+        pr.SetString(k, "")         # (the stand-in has no RemString; empty = nothing remembered)
+
+
+def _plate_with_holes(name):
+    from workflows import feature
+    doc = App.newDocument(name)
+    s = Part.makeBox(60, 30, 8).cut([Part.makeCylinder(2.5, 20, App.Vector(15, 15, -5)),      # M6 tap drill
+                                     Part.makeCylinder(3.0, 20, App.Vector(45, 15, -5))])     # 6 mm reamer size
+    job = jm.new_job(feature(doc, name, s), doc)
+    doc.recompute()
+    return doc, job
+
+
+def test_new_tap_from_the_toolbar_opens_and_follows_the_picked_hole():
+    """Real FreeCAD 26.3: a Tap added from the toolbar has no tool yet - its panel crashed as it opened (no panel
+    at all) and the tap stayed the first in the list (M1.6) whatever hole you picked. Now it opens, and the tap
+    follows the hole you tick until you choose one yourself."""
+    from jigmaker.doc import operations as OPS
+    _fresh_tool_memory()
+    doc, job = _plate_with_holes("newtap")
+    o = jm.add(job, OPS.Tap)
+    doc.recompute()
+    assert not o.ToolName
+    p = PN.OperationPanel(o)
+    assert p.hole_list is not None and p.hole_list.count() == 2
+    m6 = next(h for h in p.holes if abs(h.diameter - 5.0) < 0.01)
+    _click(job.Model, m6.faces[0])
+    p.hole_pick.setChecked(True)
+    p.live_pick()
+    assert o.ToolName == "Tap M6x1", o.ToolName
+    p.tool.setCurrentIndex((p.tool.currentIndex() + 1) % p.tool.count())      # you choose a tap: it stays
+    mine = o.ToolName
+    other = next(h for h in p.holes if h is not m6)
+    _click(job.Model, other.faces[0])
+    p.live_pick()
+    assert o.ToolName == mine
+    p.accept()
+
+
+def test_holes_picked_first_give_a_new_op_its_tool():
+    from jigmaker.doc import operations as OPS
+    _fresh_tool_memory()
+    doc, job = _plate_with_holes("pickedfirst")
+    from jigmaker.geom import holes as H
+    from jigmaker.doc.props import part_shape
+    hs = {round(h.diameter, 1): h.key for h in H.find_holes(part_shape(job.Model))}
+    t = jm.add(job, OPS.Tap, holes=[hs[5.0]])
+    r = jm.add(job, OPS.Ream, holes=[hs[6.0]])
+    assert t.ToolName == "Tap M6x1" and "6 mm" in r.ToolName, (t.ToolName, r.ToolName)
+    for o in (t, r):                     # their panels open too
+        PN.OperationPanel(o).reject()
+
+
+def test_every_operation_panel_opens_from_the_toolbar():
+    """Each kind added with no tool and nothing picked (a new FreeCAD profile, straight from the toolbar): its panel
+    opens. (Real FreeCAD 26.3: Tap, Ream, Countersink, Counterbore, Mill, Dremel and Straightedge panels crashed.)"""
+    from jigmaker.doc import operations as OPS
+    doc, job = _plate_with_holes("everypanel")
+    for cls in OPS.KINDS:
+        _fresh_tool_memory()
+        o = jm.add(job, cls)
+        doc.recompute()
+        PN.OperationPanel(o).reject()
+
+
+def test_a_guessed_tool_isnt_remembered_as_yours():
+    from jigmaker.doc import operations as OPS
+    _fresh_tool_memory()
+    doc, job = _plate_with_holes("guess")
+    first = jm.add(job, OPS.Tap)
+    doc.recompute()
+    PN.OperationPanel(first).reject()           # opened and cancelled: it guessed the first tap in the list
+    second = jm.add(job, OPS.Tap)
+    doc.recompute()
+    assert not second.ToolName, second.ToolName  # the guess wasn't saved as "the tap you last used"
+    p = PN.OperationPanel(second)
+    m6 = next(h for h in p.holes if abs(h.diameter - 5.0) < 0.01)
+    _click(job.Model, m6.faces[0])
+    p.hole_pick.setChecked(True)
+    p.live_pick()
+    assert second.ToolName == "Tap M6x1"
+    p.accept()                                    # OK: now it's yours
+    assert jm.add(job, OPS.Tap).ToolName == "Tap M6x1"
+
+
+def test_cancel_on_a_just_added_operation_removes_it():
+    from jigmaker.doc import operations as OPS
+    doc, job = _plate_with_holes("cancelnew")
+    o = jm.add(job, OPS.Tap, tool=W.tool("Tap M6x1"))
+    old = jm.add(job, OPS.Drill)
+    doc.recompute()
+    name = o.Name                                # (real FreeCAD: a deleted object can't even give its name)
+    PN.NEW_OPS.add(name)                         # as the toolbar command marks it
+    PN.OperationPanel(o).reject()
+    for _ in range(5):
+        APP.processEvents()
+    assert name not in [x.Name for x in jm.operations(job)] and doc.getObject(name) is None
+    PN.OperationPanel(old).reject()             # an op you already had stays
+    for _ in range(5):
+        APP.processEvents()
+    assert old in jm.operations(job)
+
+
+def test_panels_leave_open_to_freecad():
+    """FreeCAD calls a task panel's open() with no arguments as it shows it: ours mustn't have one."""
+    for cls in (PN.OperationPanel, PN.JigPanel, PN.StockPanel, PN.JobPanel):
+        assert not hasattr(cls, "open"), cls
+
+
 def test_fit_coupon_keeps_to_a_few_sizes():
     """The coupon tests one hole oversize for every size: up to 4 sizes spread over the range (big countersink
     bodies left off), near-equal sizes once - not a hole for every guide."""

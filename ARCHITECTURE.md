@@ -250,3 +250,13 @@ shapes). Operations read each other without links, so `operations.touch_siblings
 (`guide.split_for_bed`) keep `WALL_GAP` (2 mm) from flat walls across them. Tests: `workflows.pd_body()` builds a real
 PartDesign Pad / Pocket / Hole body when `REAL_FREECAD`; `test_threads` imports FreeCAD before Part (a bare Part
 import segfaults real FreeCAD).
+
+1.9.12 (real FreeCAD GUI pass): panels start with `_Panel._begin(obj)` - FreeCAD calls a task panel's own `open()`
+with no arguments. `OperationPanel` sets `hole_list` / `face_list` / `thread_pic` before `_fill_tools`;
+`program.tool_for_holes(job, cls, keys)` (tap by tap drill, reamer / end mill by size) is used by `program.add`
+(holes given, no tool) and by the panel while the tool is Jig Maker's pick (`program.AUTO_TOOL`; `set_tool(...,
+remember=False)` for guesses; OK makes it yours). `panels.NEW_OPS`: the toolbar marks a new op; Cancel on its first
+panel removes it (deferred with a 0 ms timer). `geom.base.edge_pts` skips degenerate edges (real FreeCAD raises on
+them; the stand-in now does too). `check.guide_status`: one `distToShape` from the axis line per piece; tile
+offsets only on tiled jigs. Tests: break_ops `run_check_job_finds_plastic_in_a_drill_path`; test_panels: every op
+panel from the toolbar, tool follows picks, guesses not remembered, Cancel removes a new op, no `open` attribute.

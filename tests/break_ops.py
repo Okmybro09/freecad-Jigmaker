@@ -867,6 +867,34 @@ def bug_modelled_thread_under_a_counterbore(doc):
     return j, {"overcut_ok": True}
 
 
+# ------------------------------------------------------------------------------- 1.9.12: real FreeCAD 26.3
+@case
+def run_check_job_finds_plastic_in_a_drill_path(doc):
+    """Check job's guide test: plastic across a drill's path is "blocked", even a 0.6 mm wall (it walked a point
+    along the path 1 mm at a time - minutes on a big job in real FreeCAD, and a thin wall could fall between two
+    points); the other hole stays "ok"."""
+    j = job_for(doc, "RunBlocked", plate(80, 40, 6, [cyl(20, 20, 2.5), cyl(60, 20, 2.5)]))
+    jm.add(j, OPS.Drill)
+    from jigmaker.plan import check as CK
+
+    def tweak(jigs):
+        g = next(x for x in jigs if OPS.is_guide_family(x.Family))
+        steps = [st for st in JIG.guide_steps(g) if st.kind not in ("CHAIN", "CLEAR")]
+        assert len(steps) == 2 and all(CK.guide_status(g, st) == "ok" for st in steps), \
+            [CK.guide_status(g, st) for st in steps]
+        st = steps[0]
+        d = st.direction.normalize() if hasattr(st.direction, "normalize") else st.direction
+        clr = float(getattr(g.Clearance, "Value", g.Clearance))
+        for thick in (3.0, 0.6):
+            wall = Part.makeCylinder(1.2, thick, st.entry + d * (clr + 6.3), d)
+            orig = g.Shape.copy()
+            g.Shape = orig.fuse(wall)
+            got = [CK.guide_status(g, x) for x in steps]
+            g.Shape = orig
+            assert got == ["blocked", "ok"], (thick, got)
+    return j, {"tweak": tweak}
+
+
 # ------------------------------------------------------------------------------- 1.9.6: from the full workflow run
 @case
 def run_hole_breaks_into_another_hole(doc):
