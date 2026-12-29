@@ -841,6 +841,61 @@ def wf_every_operation(doc):
                    sheet_has=("Locates on", "Expect:", "Push:", "Sander", "loose pin"))
 
 
+def wf_pd_bracket(doc):
+    """A part modelled the way you would in PartDesign that needs all 16 kinds of operation (tests/pd_bracket.py:
+    sketches, a Pad, Pockets, Hole features - threaded M6, countersunk, counterbored, flat-bottomed, drill-pointed
+    edge holes). Inside real FreeCAD it is built as a real PartDesign Body, so the threaded Hole features tick the
+    tap by themselves; elsewhere the same solid comes from tests/data/pd_bracket.brep (exported from FreeCAD 26.3)
+    and the tap is ticked like a size match. Jig Maker's own suggestions program most of it; the four it never
+    suggests (punch, straightedge, sander, blank template) are added from the toolbar, as you would."""
+    if REAL_FREECAD:
+        import pd_bracket
+        model = pd_bracket.build(doc)
+    else:
+        model = feature(doc, "Bracket", Part.read(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                               "data", "pd_bracket.brep")))
+    j = jm.new_job(model, doc)
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar", LengthAllowance=4.0)
+    groups = {k: on for k, _, on in AD.groups(j)}
+    keys = [k for k, on in groups.items() if on] + ["ream:Reamer 6 mm H7:+Z (Top)", "tap:Tap M6x1:+Z (Top)"]
+    AD.add_suggested(j, only=sorted(set(keys)))
+    from jigmaker.plan import program as PRG
+    for o in [o for o in jm.operations(j) if o.OpType == "Drill" and o.Direction.startswith("-Y")]:
+        PRG.remove(j, o)                                   # the edge holes: punched and drilled freehand
+    jm.add(j, OPS.Punch, direction="-Y (Front)", tool=tool('Centre punch 1/4" body'))
+    jm.add(j, OPS.Straightedge, tool=tool("Angle grinder 1 mm cut-off (measure offset!)"))
+    jm.add(j, OPS.SanderRadius, tool=tool("Disc sander"))
+    jm.add(j, OPS.BlankTemplate)
+    # in shop order, as you'd move them (Move up / down): the straightedge cuts the angled corner before the
+    # profile is routed, and the sander finishes the round end last
+    order = ["Blank template", "Cut-off", "Drill", "Ream", "Tap", "Punch template", "Countersink", "Counterbore",
+             "Mill (bushing)", "Saw cut", "Dremel pocket", "Straightedge cut", "Chain drill", "Dremel profile",
+             "Filing guide", "Sander radius"]
+    PRG.reorder(j, sorted(jm.operations(j), key=lambda o: order.index(o.OpType)))
+    doc.recompute()
+
+    def checks(job):
+        ops = jm.operations(job)
+        kinds = sorted({o.OpType for o in ops})
+        everything = sorted(k.KIND for k in OPS.KINDS)
+        by = {o.OpType: o for o in ops}
+        cs = by.get("Countersink")
+        out = [("all 16 kinds", kinds == everything, sorted(set(everything) - set(kinds))),
+               ("the modelled threads tick the tap by themselves" if REAL_FREECAD else "tap offered for the 5.0 holes",
+                groups.get("tap:Tap M6x1:+Z (Top)") is (True if REAL_FREECAD else False), groups),
+               ("M6 tap on the 2 threaded holes", "Tap" in by and by["Tap"].ToolName == "Tap M6x1" and
+                "2 hole" in by["Tap"].Summary, by.get("Tap") and by["Tap"].Summary),
+               ("the 90 degree countersinks read 90 (not -90)", cs is not None and "90" in cs.ToolName and
+                not any("-90" in w for w in cs.Warnings), cs and (cs.ToolName, list(cs.Warnings)[:1])),
+               ("reamed dowel + pivot", "Ream" in by and "2 hole" in by["Ream"].Summary, by.get("Ream") and
+                by["Ream"].Summary),
+               ("the flat-bottomed hole milled", "Mill (bushing)" in by and "1 hole" in by["Mill (bushing)"].Summary,
+                ""),
+               ("the edge holes punched", "Punch template" in by and "2 hole" in by["Punch template"].Summary, "")]
+        return out + straightedge_located(job)
+    return j, dict(min_jigs=13, checks=checks, expect_warn="measure your angle grinder", exact=True)
+
+
 def blocks_ok(job_):
     """Saw / length blocks, checked in the block's own frame: the part sits on the socket floor and in the notched
     corner (nudging it down / toward -X / -Y hits plastic, nudging it up doesn't), and for a saw block the top face is

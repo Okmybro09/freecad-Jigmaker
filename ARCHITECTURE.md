@@ -260,3 +260,17 @@ panel removes it (deferred with a 0 ms timer). `geom.base.edge_pts` skips degene
 them; the stand-in now does too). `check.guide_status`: one `distToShape` from the axis line per piece; tile
 offsets only on tiled jigs. Tests: break_ops `run_check_job_finds_plastic_in_a_drill_path`; test_panels: every op
 panel from the toolbar, tool follows picks, guesses not remembered, Cancel removes a new op, no `open` attribute.
+
+1.9.13 (a PartDesign part that needs every operation, real FreeCAD GUI): `operations.readers(job, cls)` - who
+reads an op of kind cls other than through PriorOps (hole ops each other + the chain drill; saw cut <- filing
+guide; blank template <- cut-off); `touch_siblings` marks only those, except a real change of Active / Direction
+(`onBeforeChange` keeps the old value) or a reorder; the Job's Group change marks readers of added / deleted
+kinds. `panels.write` sets only changed fields. `holes`: countersink angle = 2 * |SemiAngle|.
+`features.slice_level`: outlines are sliced mid-band between flat-face heights (fullest band), not at half the
+thickness. `outline.straightedge_template`: CoverDepth + `_step_down`; `_tie_pads` uses `geom.base.checked_fuse`
+(a union can't be smaller than a piece), keeps a tie only if it is one solid holding every pad, `clean()` takes
+the cut against the stock only if it removed just the overlap; `_valid_pads` rebuilds an invalid lip-less pad
+from its section. `ChainDrill`: `_skip_small_waste` (round the outline, no holes in waste <= FILE_ONLY_MM3).
+`section_faces` checks for open wires first. Tests: workflows `wf_pd_bracket` (real PartDesign in FreeCAD, else
+tests/data/pd_bracket.brep), break_ops `run_incremental_recompute_matches_a_full_one` (INC_ONLY / INC_HOLES to
+run it in slices) and `run_countersink_drawn_narrowing_down_reads_90`.

@@ -147,17 +147,31 @@ def problems_html(warnings):
     return "<br>".join(out)
 
 
+def _same(old, new):
+    old = getattr(old, "Value", old)
+    if isinstance(new, float) or isinstance(old, float):
+        try:
+            return abs(float(old) - float(new)) < 1e-9
+        except (TypeError, ValueError):
+            return False
+    return old == new
+
+
 def write(obj, widgets):
+    """The panel's fields into the object - only those that changed (setting a property marks the object, and
+    for some properties the whole job, for recompute: OK on a panel took seconds in a big job)."""
     for p, w in widgets.items():
         try:
             if isinstance(w, QtWidgets.QComboBox):
-                setattr(obj, p, w.currentText())
+                v = w.currentText()
             elif isinstance(w, QtWidgets.QCheckBox):
-                setattr(obj, p, w.isChecked())
+                v = w.isChecked()
             elif is_quantity_box(w):
-                setattr(obj, p, float(w.property("rawValue")))
+                v = float(w.property("rawValue"))
             else:
-                setattr(obj, p, w.value())
+                v = w.value()
+            if not _same(getattr(obj, p), v):
+                setattr(obj, p, v)
         except Exception:
             pass
 
@@ -500,7 +514,9 @@ class OperationPanel(_Panel, LivePick):
     def _write_quiet(self):
         write(self.obj, self.widgets)
         if self.hole_list is not None:
-            self.obj.HoleSelection = "Auto" if self.auto.isChecked() else "Manual"
+            sel = "Auto" if self.auto.isChecked() else "Manual"
+            if self.obj.HoleSelection != sel:
+                self.obj.HoleSelection = sel
 
     def _fill_holes(self):
         self._write_quiet()
@@ -797,7 +813,7 @@ class OperationPanel(_Panel, LivePick):
     # ---------------------------------------------------------------- dialog
     def apply(self):
         self._write_quiet()
-        if self.hole_list is not None and not self.auto.isChecked():
+        if self.hole_list is not None and not self.auto.isChecked() and list(self.obj.Holes) != self._ticked():
             self.obj.Holes = self._ticked()
         self.obj.touch()
         self.doc.recompute()

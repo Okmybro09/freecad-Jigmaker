@@ -304,7 +304,7 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
                 pts.extend(edge_pts(e, 9))
             rmax = max((q - vec(sf.Apex) - ax * (q - vec(sf.Apex)).dot(ax)).Length for q in pts)
             cones.append(dict(apex=vec(sf.Apex), a=ax, rmax=rmax, pts=pts,
-                              angle=2 * math.degrees(sf.SemiAngle)))
+                              angle=2 * abs(math.degrees(sf.SemiAngle))))  # (OCC: < 0 if it narrows along its axis)
         except Exception:
             continue
 

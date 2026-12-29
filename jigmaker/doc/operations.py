@@ -150,19 +150,46 @@ _QUIET = {"Label", "Label2", "Shape", "Placement", "Visibility", "ExpressionEngi
           "Program", "Warnings"}
 
 
-def touch_siblings(obj, include_self=False):
-    """Mark the job's other operations for recompute. Operations read each other (a tap or a mill drills its own
-    hole, so the Drill leaves it; a countersink notes a tapped hole; a saw cut leaves a floor to a later filing
-    guide) without linking to each other, and real FreeCAD only recomputes what's touched - so a new / removed /
-    changed operation has to tell the rest, or they keep yesterday's answer (a Drill that still drills the hole
-    a Mill you just added was meant to)."""
+_EVERYONE = {"Active", "Direction", "CustomDirection"}
+_MISSING = object()   # changes that move every later op's stock / sides
+
+
+def readers(job, cls, but=None):
+    """The job's operations whose result reads an operation of kind `cls` other than through PriorOps (later ops
+    see the material earlier ones remove through that link, so FreeCAD updates them by itself): hole operations
+    read each other (which one drills / taps / reams / punches a hole, holes from the other side, tapped holes
+    under a countersink) and a chain drill reads them, a saw cut reads later filing guides, a blank template
+    whether there's a cut-off. Jigs are regenerated when you OK an operation's panel."""
+    out = []
+    for o in tree.operations(job):
+        p = getattr(o, "Proxy", None)
+        if o is but or p is None:
+            continue
+        if getattr(cls, "HOLES", False) and (getattr(p, "HOLES", False) or isinstance(p, ChainDrill)):
+            out.append(o)               # (a chain drill keeps clear of holes drilled before it)
+        elif issubclass(cls, FileGuide) and isinstance(p, SawCut):
+            out.append(o)
+        elif issubclass(cls, Cutoff) and isinstance(p, BlankTemplate):
+            out.append(o)
+    return out
+
+
+def touch_siblings(obj, include_self=False, everyone=False, cls=None):
+    """Mark for recompute the operations that read this one (see readers). Operations read each other without
+    linking to each other, and real FreeCAD only recomputes what's touched - so a new / removed / changed
+    operation has to tell them, or they keep yesterday's answer (a Drill that still drills the hole a Mill you
+    just added was meant to). Only those: touching every op made each OK on a panel in a big job recompute all of
+    it (15 s for one change to the last op of the every-operation sample on a slow PC)."""
     try:
         job = tree.find_job(obj)
         if job is None:
             return
-        for o in tree.operations(job):
-            if include_self or o is not obj:
-                o.touch()
+        if everyone:
+            todo = [o for o in tree.operations(job) if include_self or o is not obj]
+        else:
+            todo = readers(job, cls or type(obj.Proxy), but=None if include_self else obj)
+        for o in todo:
+            o.touch()
     except Exception:
         pass
 
@@ -187,6 +214,13 @@ class Operation(P.Proxy):
         finally:
             _RUNNING[0] -= 1
 
+    def onBeforeChange(self, obj, prop):
+        if prop in _EVERYONE:
+            try:
+                self.__dict__.setdefault("_before", {})[prop] = getattr(obj, prop)
+            except Exception:
+                pass
+
     def onChanged(self, obj, prop):
         if _RUNNING[0] or prop in _QUIET:
             return
@@ -195,7 +229,14 @@ class Operation(P.Proxy):
                 return
         except Exception:
             pass
-        touch_siblings(obj)
+        everyone = prop in _EVERYONE
+        if everyone:                     # only if it really changed (setting the same side again is no change)
+            before = self.__dict__.get("_before", {}).pop(prop, _MISSING)
+            try:
+                everyone = before is _MISSING or before != getattr(obj, prop)
+            except Exception:
+                everyone = True
+        touch_siblings(obj, everyone=everyone)
 
     def setup(self, obj):
         P.add(obj, "App::PropertyBool", "Active", "Operation", "Include in the program", True)
@@ -579,6 +620,8 @@ class ChainDrill(Operation):
         except Exception:
             return []
         ops = [st for st in ops if not _in_drilled(v, st)]
+        if not v.faces:
+            ops = _skip_small_waste(v, ops)
         for st in ops:
             st.family, st.op_label = family, v.label
             st.tip_extra = 0.3 * st.drill_d
@@ -1879,6 +1922,29 @@ def _drilled_before(v, h):
 def _cbored_before(v, h):
     """Is the counterbore / pocket over this hole made by an earlier operation (so a tap only threads below it)?"""
     return any(_covers(o, h, (Counterbore, MillBushing)) for o in _ops_before(v))
+
+
+def _skip_small_waste(v, steps):
+    """Round the whole outline: no chain holes in a piece of waste a file takes off in a minute or two (a chamfered
+    or rounded corner, up to FILE_ONLY_MM3 - the same rule the planner uses). They were drilled into a 10 mm
+    corner the straightedge / filing cuts anyway, where the guide had no plastic to steer them."""
+    if not steps:
+        return steps
+    try:
+        from ..plan.features import FILE_ONLY_MM3
+        waste = [x for x in v.stock.cut(H.fill_holes(v.model)).Solids if x.Volume > 1e-3]
+        small = [x for x in waste if x.Volume <= 1.02 * FILE_ONLY_MM3]
+        if not small:
+            return steps
+        keep = []
+        for st in steps:
+            d = G.unit(st.direction)
+            c = st.entry - d * (0.5 * st.depth)
+            if not any(x.isInside(c, 1e-6, True) for x in small):
+                keep.append(st)
+        return keep
+    except Exception:
+        return steps
 
 
 def _in_drilled(v, st):

@@ -12,6 +12,26 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.13: a real part that needs every operation
+
+A mounting bracket modelled in PartDesign the way you would (sketches, a Pad, Pockets, Hole features: threaded,
+countersunk, counterbored, flat-bottomed, drill-pointed) that needs all 16 kinds of operation
+(tests/pd_bracket.py), driven through the real FreeCAD 26.3 window and checked end to end. Fixed:
+
+- **Pressing OK on a panel is fast again in a big job** (6.5 s -> 0.1 s on a slow PC for the last operation of
+  the every-operation sample). Only the operations that read the one you changed recompute; a panel writes only
+  the fields you changed.
+- **Countersinks read their real angle.** A PartDesign countersink came out as -90 degrees, so no 90 degree
+  countersink matched and an 82 degree inch one was picked with a "screw won't sit" warning.
+- **A step at exactly half the thickness** (a tenon) no longer confuses the outline: it showed up as a second
+  window, or the outline was missed - no Dremel profile suggested.
+- **Straightedge templates:** they come down to a step already sawn (they floated over a tenon); they keep their
+  locating lips (OCC could return a "valid" union smaller than the template - lips and half a pad gone); a tied
+  template must still hold every pad; a broken pad over a curve is rebuilt.
+- **Chain drilling round the outline skips corners a file takes off** (it put two holes in a 10 mm corner the
+  straightedge cuts, where the guide had no plastic to steer them).
+- No more "Wire is not closed" lines in the Report view.
+
 ## What's new in 1.9.12: the real FreeCAD window, tested
 
 The whole interface was driven inside a real FreeCAD 26.3 (every command, every operation's panel, OK / Cancel,

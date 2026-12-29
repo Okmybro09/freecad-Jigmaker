@@ -895,6 +895,83 @@ def run_check_job_finds_plastic_in_a_drill_path(doc):
     return j, {"tweak": tweak}
 
 
+@case
+def run_countersink_drawn_narrowing_down_reads_90(doc):
+    """A countersink cone that narrows along its own axis (how a PartDesign Hole with a countersink builds it)
+    has a negative semi-angle in OCC: it read as -90 degrees, so no 90 degree countersink matched (an 82 degree
+    inch one was picked, with a warning that the screw won't sit)."""
+    s = Part.makeBox(40, 30, 10).cut(Part.makeCylinder(2.75, 20, V(20, 15, -5)))
+    s = s.cut(Part.makeCone(5.2, 2.75, 2.45, V(20, 15, 10), V(0, 0, -1)))
+    cones = [f.Surface.SemiAngle for f in s.Faces if type(f.Surface).__name__ == "Cone"]
+    assert cones and cones[0] < 0, cones                 # the case being tested
+    from jigmaker.plan import advisor as AD
+    j = job_for(doc, "RunCsinkNeg", s)
+    keys = [k for k, _, on in AD.groups(j) if on]
+    AD.add_suggested(j, only=keys)
+    doc.recompute()
+    cs = [o for o in jm.operations(j) if o.OpType == "Countersink"]
+    assert cs and "90" in cs[0].ToolName and not any("-90" in w for w in cs[0].Warnings), \
+        [(o.ToolName, list(o.Warnings)) for o in cs]
+    return j, {}
+
+
+@case
+def run_incremental_recompute_matches_a_full_one(doc):
+    """Operations read each other, and only those that read a changed one are marked for recompute (marking all
+    made each OK in a big job recompute everything). Here every change is made the ordinary way, then every
+    operation is recomputed from scratch: nothing may differ (a stale op = one that should have been marked).
+    Removing each of the 16 kinds in turn, and dropping a hole from each hole operation."""
+    import workflows as WF
+    from jigmaker.plan import program as PRG
+
+    def snap(j):
+        return {o.Name: (o.Summary, tuple(o.Program), tuple(o.Warnings)) for o in jm.operations(j)}
+
+    def same_as_full(d, j, what):
+        inc = snap(j)
+        for o in jm.operations(j):
+            o.touch()
+        d.recompute()
+        full = snap(j)
+        bad = [n for n in full if inc.get(n) != full[n]]
+        assert not bad, "%s: stale %s - %s" % (what, bad, [(inc.get(n), full[n]) for n in bad][:1])
+
+    n_ops = len(jm.operations(WF.wf_every_operation(App.newDocument("probe"))[0]))
+    only = os.environ.get("INC_ONLY")           # e.g. "3,4": just those removals (slow machines, in slices)
+    for i in ([int(x) for x in only.split(",") if x != ""] if only is not None else range(n_ops)):
+        d = App.newDocument("inc%d" % i)
+        j = WF.wf_every_operation(d)[0]
+        d.recompute()
+        o = jm.operations(j)[i]
+        kind = o.OpType
+        PRG.remove(j, o)
+        d.recompute()
+        same_as_full(d, j, "removed %s" % kind)
+    if os.environ.get("INC_HOLES", "1") == "0":
+        done = job_for(doc, "RunIncDone", plate(30, 30, 4, [cyl(15, 15, 2.5)]))
+        jm.add(done, OPS.Drill)
+        return done, {}
+    d = App.newDocument("incholes")
+    j = WF.wf_every_operation(d)[0]
+    d.recompute()
+    from jigmaker.geom import holes as H
+    from jigmaker.doc.props import part_shape
+    for o in list(jm.operations(j)):
+        if not getattr(o.Proxy, "HOLES", False):
+            continue
+        keys = [h.key for h, *_ in o.Proxy.selected(o)]
+        if len(keys) < 2:
+            continue
+        o.HoleSelection = "Manual"
+        o.Holes = keys[1:]
+        d.recompute()
+        same_as_full(d, j, "%s without %s" % (o.Label, keys[0]))
+    assert H and part_shape
+    done = job_for(doc, "RunIncDone", plate(30, 30, 4, [cyl(15, 15, 2.5)]))      # the harness wants jigs at the end
+    jm.add(done, OPS.Drill)
+    return done, {}
+
+
 # ------------------------------------------------------------------------------- 1.9.6: from the full workflow run
 @case
 def run_hole_breaks_into_another_hole(doc):

@@ -347,14 +347,78 @@ def profile_template(stock_shape, model_shape, direction, p, offset, insert=0.0,
     return _finish(plate, frame, p, warnings), warnings, notes
 
 
+def _step_down(local_stock):
+    """How far below the stock's top (+Z here) its lowest upward-facing flat face is - a step sawn before this
+    operation - or 0 for flat-topped stock."""
+    try:
+        top = _tbb(local_stock).ZMax
+        low = top
+        for f in local_stock.Faces:
+            if type(f.Surface).__name__ != "Plane" or f.Area < 20.0:
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            if f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1)).z > 0.999:
+                low = min(low, f.CenterOfMass.z)
+        return max(0.0, top - low)
+    except Exception:
+        return 0.0
+
+
+def _valid_pads(shape, frame):
+    """A pad over a curved bit of waste (a scallop) can come out of the booleans as an invalid solid in some OCC
+    builds - a broken STL. A pad with no lips is a flat prism (along the tool axis, +Z in the template's frame):
+    rebuild it from its section halfway up."""
+    try:
+        if all(x.isValid() for x in shape.Solids):
+            return shape
+        return G.xform(_valid_local(G.xform(shape, frame)), frame.inverse())
+    except Exception:
+        return shape
+
+
+def _valid_local(shape):
+    sols = list(shape.Solids)
+    out = []
+    for x in sols:
+        if x.isValid():
+            out.append(x)
+            continue
+        fixed = None
+        try:
+            y = x.copy()
+            y.fix(1e-4, 1e-4, 1e-3)
+            if y.isValid():
+                fixed = y
+        except Exception:
+            pass
+        if fixed is None:
+            try:
+                b = _tbb(x)
+                faces = G.section_faces(x, 0.5 * (b.ZMin + b.ZMax))
+                if faces:
+                    f = faces[0] if len(faces) == 1 else G.fuse2d(faces)
+                    f.translate(App.Vector(0, 0, b.ZMin - 0.5 * (b.ZMin + b.ZMax)))
+                    y = G.extrude(f, App.Vector(0, 0, b.ZMax - b.ZMin))
+                    if y.isValid() and abs(y.Volume - abs(x.Volume)) <= 0.03 * abs(x.Volume) + 1.0:
+                        fixed = y.Solids[0] if len(y.Solids) == 1 else y
+            except Exception:
+                pass
+        out.append(fixed if fixed is not None else x)
+    return Part.makeCompound(out) if len(out) > 1 else out[0]
+
+
 def straightedge_template(stock_shape, model_shape, direction, p, offset):
     """Thin cap on the stock with the part's outline (shrunk by the tool's offset) cut out.
     Push a steel straightedge against an inside edge, clamp it, lift the template off and
     cut with the guard / shoe riding the straightedge."""
     r = regions(stock_shape, model_shape, direction)
     frame = r["frame"]
+    cover = p.get("CoverDepth") or 4.0
+    # a step already cut (a tenon sawn down before this) is lower than the stock's top: the cap comes down to
+    # it too, or its pads float over the step and the straightedge has nothing to slide against there
+    cover += _step_down(G.xform(stock_shape, frame))
     q = dict(p, GuideStyle="Bosses", MinStickout=0.0, TopThickness=p.get("TemplateThickness", 5.0),
-             CoverDepth=p.get("CoverDepth") or 4.0, JigStyle="Cap", Pegs=[])
+             CoverDepth=cover, JigStyle="Cap", Pegs=[])
     shape, pieces, warnings = GD.build_one(stock_shape, [], direction, q)
     warnings = [w for w in warnings if not w.startswith("INFO: ")]
     notes = []
@@ -379,6 +443,7 @@ def straightedge_template(stock_shape, model_shape, direction, p, offset):
                 shape = Part.makeCompound(sols) if len(sols) > 1 else sols[0]
         except Exception:
             pass
+    shape = _valid_pads(shape, frame)
     tied = "__tied__" in notes
     notes = [n for n in notes if n != "__tied__"]
     notes.append("for each straight edge: slide the steel straightedge %sagainst the template's inside edge, clamp "
@@ -431,7 +496,12 @@ def _tie_pads(shape, S, frame, q, p):
 
         def clean(sh):
             try:
-                sh = sh.cut(S)                # never into the stock (a lip beside a step)
+                cut = sh.cut(S)               # never into the stock (a lip beside a step)
+                # ... but the datum lips sit flush on the stock's faces, and that cut can quietly lose whole
+                # pieces in real FreeCAD (a lip and half a pad gone): take it only if it removed just the overlap
+                want = sh.Volume - sh.common(S).Volume
+                if cut.isValid() and abs(cut.Volume - want) <= max(1.0, 0.002 * want):
+                    sh = cut
             except Exception:
                 pass
             try:
@@ -482,9 +552,18 @@ def _tie_pads(shape, S, frame, q, p):
         one = None
         if located:
             try:
-                one = clean(loc.fuse(extra))
-                if one.Solids and len(one.Solids) > 1:
-                    one = max(one.Solids, key=lambda x: x.Volume)
+                one = G.checked_fuse(loc, extra)
+                one = clean(one) if one is not None else None
+                if one is None or len(one.Solids) != 1:
+                    one = None                  # it didn't join up: separate pads below (the biggest piece alone
+                    # was taken before - on real FreeCAD that was one corner pad, the lips and the rest gone)
+                else:
+                    one = one.Solids[0]
+                    # the tie only adds plastic: every pad must still be in it whole (OCC can lose a piece)
+                    for so in loc.Solids:
+                        if one.common(so).Volume < 0.97 * so.Volume:
+                            one = None
+                            break
             except Exception:
                 one = None
         if ok(one, bed):
@@ -496,9 +575,12 @@ def _tie_pads(shape, S, frame, q, p):
             piece = so
             if ls:
                 try:
-                    t = clean(so.fuse(ls))
-                    if t.isValid() and len(t.Solids) == 1:
+                    t = G.checked_fuse(so, ls)
+                    t = clean(t) if t is not None else None
+                    if t is not None and t.isValid() and len(t.Solids) == 1:
                         piece = t.Solids[0]
+                    else:
+                        sides = []                  # the lips didn't go on: this piece doesn't locate
                 except Exception:
                     pass
             if not sides:

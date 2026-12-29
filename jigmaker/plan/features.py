@@ -173,18 +173,54 @@ def plate_axis(shape):
     return None
 
 
+def slice_level(shape, v, lo, hi):
+    """Where to slice a plate across its thin axis v for its outline: not at a flat face's height (a slice lying
+    on a face is ambiguous - a tenon's top at half the thickness showed up as a second 'window', or the outline
+    went missing), but in the middle of the band between flat-face heights with the fullest outline. A plain
+    plate has one band: its middle, as before."""
+    levels = {lo, hi}
+    for f in shape.Faces:
+        try:
+            if type(f.Surface).__name__ == "Plane":
+                u0, u1, v0, v1 = f.ParameterRange
+                n = f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))
+                if abs(n.dot(v)) > 0.999:
+                    levels.add(round(f.CenterOfMass.dot(v), 6))
+        except Exception:
+            pass
+    levels = sorted(x for x in levels if lo - 1e-6 <= x <= hi + 1e-6)
+    bands = [(a, b) for a, b in zip(levels, levels[1:]) if b - a > 0.05]
+    mid = 0.5 * (lo + hi)
+    if len(bands) <= 1:
+        return mid if not bands else 0.5 * sum(bands[0])
+    best, key = mid, None
+    for a, b in bands:
+        z = 0.5 * (a + b)
+        try:
+            area = max(abs(Part.Face(w).Area) for w in shape.slice(v, z) if w.isClosed())
+        except Exception:
+            continue
+        k = (-round(area), abs(z - mid))
+        if key is None or k < key:
+            best, key = z, k
+    return best
+
+
 def outline(shape, axis):
     """(windows, curved, differs) of a plate's outline seen along its thin axis: through openings
     that aren't round holes, whether the outline has curves, whether it differs from a rectangle."""
     bb = _tbb(shape)
     v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
-    mid = dict(X=0.5 * (bb.XMin + bb.XMax), Y=0.5 * (bb.YMin + bb.YMax), Z=0.5 * (bb.ZMin + bb.ZMax))[axis]
+    lo, hi = dict(X=(bb.XMin, bb.XMax), Y=(bb.YMin, bb.YMax), Z=(bb.ZMin, bb.ZMax))[axis]
+    mid = slice_level(shape, v, lo, hi)
     wires = shape.slice(v, mid)
     if not wires:
         return 0, False, False
     areas = []
     for w in wires:
         try:
+            if not w.isClosed():
+                continue
             areas.append((abs(Part.Face(w).Area), w))
         except Exception:
             pass
@@ -221,9 +257,9 @@ def outline_file_only(shape, axis):
         bb = _tbb(shape)
         v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
         thick = dict(X=bb.XLength, Y=bb.YLength, Z=bb.ZLength)[axis]
-        mid = dict(X=0.5 * (bb.XMin + bb.XMax), Y=0.5 * (bb.YMin + bb.YMax), Z=0.5 * (bb.ZMin + bb.ZMax))[axis]
+        mid = slice_level(shape, v, *dict(X=(bb.XMin, bb.XMax), Y=(bb.YMin, bb.YMax), Z=(bb.ZMin, bb.ZMax))[axis])
         wires = shape.slice(v, mid)
-        outer = max((Part.Face(w) for w in wires), key=lambda f_: abs(f_.Area))
+        outer = max((Part.Face(w) for w in wires if w.isClosed()), key=lambda f_: abs(f_.Area))
         ob = _tbb(outer)
         lo = dict(X=bb.XMin, Y=bb.YMin, Z=bb.ZMin)[axis]
         prof = Part.Face(outer.OuterWire)

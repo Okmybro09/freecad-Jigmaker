@@ -47,10 +47,19 @@ class Job(P.Proxy):
                 if "Restore" in (getattr(obj, "State", None) or []) or getattr(obj.Document, "Restoring", False):
                     return
                 ops = tree.operations(obj)
-                key = [o.Name for o in ops]
-                if key != getattr(self, "_ops_seen", None):
+                key = [(o.Name, type(getattr(o, "Proxy", None))) for o in ops]
+                seen = getattr(self, "_ops_seen", None)
+                if key != seen:
                     self._ops_seen = key
-                    for o in ops:
+                    from . import operations as OPS
+                    old = seen or []
+                    kept = [k for k in key if k in old]
+                    if seen is None or kept != [k for k in old if k in key]:
+                        todo = ops                  # first look, or reordered: everything
+                    else:                           # added / deleted: what reads those kinds
+                        changed = [c for _, c in (set(key) ^ set(old)) if c is not None]
+                        todo = {o.Name: o for c in changed for o in OPS.readers(obj, c)}.values()
+                    for o in todo:
                         o.touch()
             except Exception:
                 pass

@@ -349,6 +349,46 @@ def safe_fuse(shapes):
     return Part.makeCompound(shapes)
 
 
+def checked_fuse(a, others):
+    """a fused with others, or None - checked: a union is never smaller than any piece of it. Real FreeCAD's OCC
+    can return a 'valid' union smaller than one of its inputs when faces coincide (a straightedge template's
+    lips on its own walls: 26,700 mm3 of pad + lips came back as 16,000). Tries a plain fuse, then slightly
+    fuzzy ones, then one piece at a time."""
+    others = [x for x in others if x is not None and not x.isNull()]
+    if not others:
+        return a
+
+    def good(r, parts):
+        try:
+            return (not r.isNull() and r.isValid() and r.Solids and
+                    r.Volume >= max(x.Volume for x in parts) - max(0.5, 1e-4 * r.Volume))
+        except Exception:
+            return False
+
+    for tol in (None, 1e-5, 1e-3):
+        try:
+            r = a.fuse(others) if tol is None else a.fuse(others, tol)
+            if good(r, [a] + others):
+                return r
+        except Exception:
+            continue
+    r = a
+    for o in others:
+        nxt = None
+        for tol in (None, 1e-5, 1e-3):
+            try:
+                t = r.fuse(o) if tol is None else r.fuse(o, tol)
+                if good(t, [r, o]):
+                    nxt = t
+                    break
+            except Exception:
+                continue
+        if nxt is None:
+            return None
+        r = nxt
+    return r
+
+
 def tools_of(shape):
     """A cutting tool as a list: a compound of overlapping solids is not a valid single tool."""
     if shape is None:
@@ -406,7 +446,10 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
 def section_faces(shape, z):
     try:
         wires = shape.slice(Z, z)
-        if not wires:
+        # a slice exactly on a flat face / edge can come back with an open wire: no section then (as before),
+        # but checked first - making a face from it raised, and real FreeCAD prints every such error in the
+        # Report view ("Wire is not closed", dozens per job) even though it's caught
+        if not wires or not all(w.isClosed() for w in wires):
             return []
         return Part.makeFace(wires, "Part::FaceMakerBullseye").Faces
     except Exception:
