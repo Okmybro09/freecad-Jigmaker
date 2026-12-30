@@ -916,6 +916,68 @@ def run_countersink_drawn_narrowing_down_reads_90(doc):
 
 
 @case
+def run_your_own_drill_keeps_the_other_holes_suggested(doc):
+    """One hole drilled by your own Drill operation (the end hole of the 1/4" bar sample, from the left), then Add
+    suggested with "Drill the 4 hole(s)" ticked: the other three got nothing - any Drill of yours stopped the
+    suggestions drilling the rest, and Check job listed them as not programmed."""
+    from jigmaker.gui import samples as SM
+    from jigmaker.plan import advisor as AD
+    from jigmaker.geom import holes as H
+    from jigmaker.doc import simulation as SIM
+    p = SM.bar_part(doc)
+    j = jm.new_job(p, doc)
+    doc.recompute()
+    end = [h for h in H.find_holes(p.Shape) if abs(h.axis.x) > 0.9]
+    assert len(end) == 1, [h.key for h in end]
+    mine = jm.add(j, OPS.Drill)
+    mine.Direction = "-X (Left)"
+    mine.HoleSelection = "Manual"
+    mine.Holes = [end[0].key]
+    doc.recompute()
+    AD.add_suggested(j, only=[k for k, _, on in AD.groups(j) if on])
+    doc.recompute()
+    drills = [o for o in jm.operations(j) if o.OpType == "Drill"]
+    assert len(drills) == 2 and mine in drills, [(o.Label, o.Summary) for o in drills]
+    other = [o for o in drills if o is not mine][0]
+    assert "3 hole" in other.Summary and other.Direction.startswith("+Z"), (other.Summary, other.Direction)
+    assert "1 hole" in mine.Summary, mine.Summary          # yours is kept as you made it
+    assert not SIM.simulate(j)["missing"], SIM.simulate(j)["missing"]
+    return j, {}
+
+
+@case
+def run_inch_job_says_it_in_inches(doc):
+    """An inch job: FreeCAD-side texts said mm - the length block's notes ("1.5 mm deeper"), Check job's
+    "Not programmed: Face8 Ø3.26 THRU @ (12.7, 12.7, 3.2)", the tap suggestions ("(Ø2.26) ... drilled 2.26 mm").
+    Now the inch size comes first everywhere (a mm value may follow it in brackets)."""
+    import re
+    from jigmaker.gui import samples as SM
+    from jigmaker.plan import advisor as AD
+    from jigmaker.plan import check as CK
+    p = SM.bar_part(doc)
+    j = jm.new_job(p, doc)
+    j.SheetUnits = "inch"
+    doc.recompute()
+    labels = [t for _, t, _ in AD.groups(j)]
+    jm.add(j, OPS.Cutoff)          # the length block: two sockets, notes with the step between them
+    jm.add(j, OPS.Drill, "+Z (Top)")
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+    texts = list(labels)
+    for x in jm.jigs(j):
+        texts += list(x.Notes) + list(x.Warnings) + list(x.PegInfo)
+    texts += [m for _, m in CK.check_job(j)]
+    bad_mm = re.compile(r'(?<![\w.(])\d+(?:\.\d+)?\s?mm\b(?![23)])')        # a length in mm not after its inch size
+    bare = re.compile(r'Ø\d+\.\d{1,2}(?![\d"])(?!\s?mm)|@ \(-?\d+\.\d, -?\d+\.\d, -?\d+\.\d\)(?! in)')
+    left = [t for t in texts if bad_mm.search(t) or bare.search(t)]
+    assert not left, left[:6]
+    assert any('"' in t for t in texts if "deeper" in t), [t for t in texts if "deeper" in t]
+    assert any("Not programmed" in t and '"' in t for t in texts), [t for t in texts if "Not programmed" in t]
+    return j, {}
+
+
+@case
 def run_suggestions_right_after_a_new_job_from_a_script(doc):
     """A job made from a script / macro, suggestions asked for straight away: real FreeCAD hasn't built the stock
     yet (only touched objects recompute) - the cut to length went missing. The suggestions build it first."""

@@ -183,6 +183,7 @@ class Jig(P.Proxy):
             notes.insert(0, "%d jigs in this set (%s): drill every hole marked A with jig A, then swap to B%s"
                          % (len(passes), ", ".join(passes), ", then C..." if len(passes) > 2 else ""))
         obj.Notes = notes
+        _in_job_units(obj)
         P.set_shape(obj, shape)
 
     def build_template(self, obj):
@@ -213,6 +214,7 @@ class Jig(P.Proxy):
                          "Drill (or ream) a second hole before this step, far from the first, or set the pegs "
                          "to Manual and pick two.")
         obj.Warnings = warns
+        _in_job_units(obj)
         obj.JigType = getattr(op.Proxy, "jig_type", lambda o: obj.Family)(op)
         obj.Program = list(op.Program)
         obj.DrillNames = []
@@ -393,8 +395,26 @@ class _SizedHole(object):
     def best_entry(self, pref):
         return self._h.best_entry(pref)
 
-    def label(self):
-        return self._h.label()
+    def label(self, units="mm"):
+        return self._h.label(units)
+
+
+def _in_job_units(obj):
+    """An inch job reads its jig's notes, pin notes and warnings with the inch size first - '0.059" (1.5 mm)' - in
+    FreeCAD's panels as on the sheet (the jig builders write mm)."""
+    try:
+        from ..doc import tree
+        from ..shop.units import localize
+        u = getattr(tree.find_job(obj), "SheetUnits", "mm")
+        if u != "inch":
+            return
+        for prop in ("Notes", "PegInfo", "Warnings"):
+            v = list(getattr(obj, prop, []) or [])
+            new = [localize(x, u) for x in v]
+            if new != v:
+                setattr(obj, prop, new)
+    except Exception:
+        pass
 
 
 def _sized(h, d):

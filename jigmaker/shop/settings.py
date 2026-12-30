@@ -48,11 +48,25 @@ def _param():
     return FreeCAD.ParamGet(PATH)
 
 
+def freecad_units():
+    """'inch' when FreeCAD itself shows lengths in inches or feet (Preferences > General > Units), else 'mm'."""
+    try:
+        import FreeCAD
+        shown = FreeCAD.Units.Quantity("25.4 mm").UserString
+        return "inch" if ('"' in shown or "in" in shown or "ft" in shown or "'" in shown) else "mm"
+    except Exception:
+        return "mm"
+
+
 def get_all():
-    """Every setting as a string (an empty field means the default)."""
+    """Every setting as a string (an empty field means the default). Units you haven't chosen follow FreeCAD's
+    own unit setting."""
     try:
         par = _param()
-        return {k: (par.GetString(k, v) or v) for k, v in DEFAULTS.items()}
+        out = {k: (par.GetString(k, v) or v) for k, v in DEFAULTS.items()}
+        if not par.GetString("Units", ""):
+            out["Units"] = freecad_units()
+        return out
     except Exception:
         return dict(DEFAULTS)
 

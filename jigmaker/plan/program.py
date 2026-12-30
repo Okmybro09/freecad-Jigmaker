@@ -217,13 +217,30 @@ def job_tools(job):
     return TL.everything(getattr(job, "DrillSet", settings.get("DrillSet")), settings.get("MyDrills"))
 
 
-def auto_program(job):
+MAKES_THE_HOLE = ("Drill", "Tap", "Ream", "MillBushing", "Punch")   # each drills its holes itself
+
+
+def made_by_you(job):
+    """Keys of the holes your own operations already make (drill, tap, ream, mill or punch them)."""
+    keys = set()
+    for o in operations(job):
+        if o.AutoCreated or not getattr(o, "Active", True) or type(o.Proxy).__name__ not in MAKES_THE_HOLE:
+            continue
+        try:
+            keys.update(sel[0].key for sel in o.Proxy.selected(o))
+        except Exception:
+            pass
+    return keys
+
+
+def auto_program(job, skip=()):
     """Drill operations for every hole, one per side (replaces earlier auto-made operations). A through hole too
-    long for one jobber drill gets a drill operation from the other end too (the two meet in the middle)."""
+    long for one jobber drill gets a drill operation from the other end too (the two meet in the middle).
+    skip: hole keys left out (your own operations make them)."""
     for o in operations(job):
         if o.AutoCreated:
             remove(job, o)
-    holes = H.find_holes(part_shape(job.Model))
+    holes = [h for h in H.find_holes(part_shape(job.Model)) if h.key not in set(skip)]
     try:
         job.Stock.touch()
         job.Stock.recompute()
@@ -234,7 +251,7 @@ def auto_program(job):
     sides = H.plan_setups(holes)
     for d, name, keys in sides:
         made.append(add(job, OPS.Drill, name or "+Z (Top)", None if name else d,
-                        holes=None if len(sides) == 1 else keys, auto=True))
+                        holes=None if len(sides) == 1 and not skip else keys, auto=True))
     by_key = {h.key: h for h in holes}
     extra = {}
     for d, name, keys in sides:

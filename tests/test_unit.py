@@ -81,7 +81,13 @@ def test_units():
     assert U.length(25.4, "inch").startswith("1.0")
     assert U.length(3.14159).startswith("3.14")
     assert U.frac_in(6.35).startswith("1/4")
-    assert U.localize("drill 6.35 mm deep", "inch") == 'drill 6.35 mm (0.250") deep'
+    assert U.localize("drill 6.35 mm deep", "inch") == 'drill 0.250" (6.35 mm) deep'
+    assert U.localize('cut to 4.12" (104.6 mm), 1.5 mm left', "inch") == 'cut to 4.12" (104.6 mm), 0.059" (1.5 mm) left'
+    assert U.localize(U.localize("1.5 mm", "inch"), "inch") == '0.059" (1.5 mm)'
+    assert U.localize("within about 0.15 mm (printed guides)", "inch") == 'within about 0.006" (0.15 mm) (printed guides)'
+    r = U.localize("about 0.1-0.2 mm", "inch")
+    assert r == 'about 0.004-0.008" (0.1-0.2 mm)' and U.localize(r, "inch") == r
+    assert U.localize("Ø5.5 mm, 2.5 mm2", "inch") == 'Ø0.217" (5.5 mm), 2.5 mm2'
 
 
 # ------------------------------------------------------------------ catalog

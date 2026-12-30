@@ -187,7 +187,7 @@ def measured_threads(holes, lib, units="mm"):
             out[h.key] = (best[0][0], describe_measured(th, units))
         else:
             notes.append("%s: %s - no tap in the library matches; pick one in Auto-program's question for it."
-                         % (h.label(), describe_measured(th, units)))
+                         % (h.label(units), describe_measured(th, units)))
     return out, notes
 
 

@@ -12,6 +12,23 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.15: inches all the way through
+
+Tested in the real FreeCAD 26.3 window with FreeCAD set to inches and a brand-new profile (the 1/4" x 1" bar
+sample, from job to exported jigs). Fixed:
+
+- **Jig Maker follows FreeCAD's units** until you pick its own in Settings: with FreeCAD in inches a new job is
+  in inches (it started in mm).
+- **Inch jobs say it in inches** in FreeCAD as on the setup sheet, with the inch size first and the mm after it
+  in brackets - `0.059" (1.5 mm)`: the length block's notes, every jig's notes and pin notes, Check job's
+  "Not programmed" list and the simulation's hole list (`Ø0.128" THRU @ (0.500, 0.500, 0.125) in`), the hole lists
+  in the panels, the tap and reamer suggestions, and the sheet's accuracy and clearance lines (a range too:
+  `0.004-0.008" (0.1-0.2 mm)`). Printer settings stay in mm (nozzle, layers, hole compensation) - printers are set
+  up in mm.
+- **Add suggested drills the holes your own operations don't.** One hole drilled by a Drill operation of your own
+  stopped the suggestions drilling any of the others - ticking "Drill the 4 hole(s)" added nothing, and Check job
+  listed three holes as not programmed. Your operations keep their holes; every other hole gets a suggested Drill.
+
 ## What's new in 1.9.14: parts from other CAD programs (STEP)
 
 A clamp block made the way SolidWorks, Fusion or Onshape hand a part over (tests/step_part.py,

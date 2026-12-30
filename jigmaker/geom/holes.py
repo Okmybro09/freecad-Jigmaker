@@ -74,9 +74,14 @@ class Hole(object):
         pref = unit(pref)
         return max(cands, key=lambda c: c[1].dot(pref))
 
-    def label(self):
-        kind = "THRU" if self.through else "blind %.2f" % self.length
+    def label(self, units="mm"):
+        """'Ø5.50 THRU @ (20.0, 10.0, 6.0)' - or in an inch job 'Ø0.217" THRU @ (0.787, 0.394, 0.236) in'."""
         c = self.point(0.5 * (self.t0 + self.t1))
+        if units == "inch":
+            kind = "THRU" if self.through else 'blind %.3f"' % (self.length / 25.4)
+            return 'Ø%.3f" %s @ (%.3f, %.3f, %.3f) in' % (self.diameter / 25.4, kind, c.x / 25.4, c.y / 25.4,
+                                                       c.z / 25.4)
+        kind = "THRU" if self.through else "blind %.2f" % self.length
         return "Ø%.2f %s @ (%.1f, %.1f, %.1f)" % (self.diameter, kind, c.x, c.y, c.z)
 
 

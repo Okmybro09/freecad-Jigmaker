@@ -65,7 +65,8 @@ def simulate(job, upto=0):
             except Exception:
                 pass
     whole = len(ops) == total
-    missing = ["%s  %s" % (h.key, h.label()) for h in holes if h.key not in done] if whole else []
+    u = getattr(job, "SheetUnits", "mm")
+    missing = ["%s  %s" % (h.key, h.label(u)) for h in holes if h.key not in done] if whole else []
     if not ops:
         showing = "the stock before any operation"
     else:

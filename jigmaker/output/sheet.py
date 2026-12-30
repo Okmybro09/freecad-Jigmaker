@@ -460,7 +460,7 @@ def html_sheet(info, rows, missing, extras=None):
                 "this step (grey), what comes off (red)%s." % (", the saw blade lying on the top face (blue), the "
                 "spacer (yellow)" if r.get("steps") and s.Family in ("saw", "cutoff") else "")))
         out.append("<p>Print: %s</p>" % ", ".join("<code>%s</code>" % e(n) for n in r["files"]))
-        where, hold, push, acc = _locates(s, has_length)
+        where, hold, push, acc = (localize(x, units) if x else x for x in _locates(s, has_length))
         if where:
             out.append("<div class='locate'><b>Locates on:</b> %s.<br><b>Push:</b> %s.<br><b>Hold it:</b> %s.%s</div>"
                        % (e(where), e(push), e(hold), ("<br><b>Expect:</b> %s (typical, with care)." % e(acc))

@@ -24,6 +24,16 @@ NUMERIC = ("App::PropertyLength", "App::PropertyDistance", "App::PropertyAngle",
 UNIT_TYPES = ("App::PropertyLength", "App::PropertyDistance", "App::PropertyAngle")
 
 
+def _units(obj):
+    """The job's sheet units ('mm' / 'inch') for an op, a jig, the stock or the job itself."""
+    try:
+        from jigmaker.doc import tree
+        j = obj if hasattr(obj, "SheetUnits") else tree.find_job(obj)
+        return getattr(j, "SheetUnits", "mm") or "mm"
+    except Exception:
+        return "mm"
+
+
 def quantity_box(obj, prop):
     """FreeCAD's own unit-aware number box (follows your unit preference, takes expressions like =6.35*2);
     None outside FreeCAD. Settings where 0 means 'Auto' keep a plain box so they can show the word."""
@@ -527,7 +537,7 @@ class OperationPanel(_Panel, LivePick):
         for i, h in enumerate(self.holes):
             th = getattr(h, "thread", None)
             it = QtWidgets.QListWidgetItem("H%d  %s%s  [%s]" % (
-                i + 1, h.label(), ("  - modelled thread, pitch %.2f" % th["pitch"]) if th and th.get("pitch")
+                i + 1, h.label(_units(self.obj)), ("  - modelled thread, pitch %.2f" % th["pitch"]) if th and th.get("pitch")
                 else ("  - modelled thread" if th else ""), h.key))
             it.setData(QtCore.Qt.UserRole, h.key)
             it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
@@ -1033,7 +1043,7 @@ class StockPanel(_Panel, LivePick):
         self.hole_list.setMinimumHeight(140)
         have = set(obj.ExistingHoles)
         for i, h in enumerate(self.holes):
-            it = QtWidgets.QListWidgetItem("H%d  %s  [%s]" % (i + 1, h.label(), h.key))
+            it = QtWidgets.QListWidgetItem("H%d  %s  [%s]" % (i + 1, h.label(_units(obj)), h.key))
             it.setData(QtCore.Qt.UserRole, h.key)
             it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
             it.setCheckState(QtCore.Qt.Checked if h.key in have else QtCore.Qt.Unchecked)

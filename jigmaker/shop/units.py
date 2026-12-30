@@ -38,15 +38,27 @@ def frac_in(mm):
     return "%.3f" % x
 
 
-_MM = re.compile(r'(?<!" \()(?<![\w.])(\d+(?:\.\d+)?) ?mm\b(?!\s*\()(?![23])')
+_MM = re.compile(r'(?<!" \()(?<!", )(?<![A-Za-z0-9_.-])(\d+(?:\.\d+)?) ?mm\b(?!\s*\(\d*\.?\d+")(?![23])')
+_RANGE = re.compile(r'(?<!" \()(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?) ?mm\b(?!\s*\(\d*\.?\d+")(?![23])')
+_BRACKETED = re.compile(r'\((\d+(?:\.\d+)?) ?mm\)')
 
 
 def localize(text, units):
-    """In an inch job, put the inch size next to every length still written in mm:
-    '49.9 mm' -> '49.9 mm (1.965")'. Areas and volumes (mm2, mm3) are left alone."""
+    """In an inch job, put the inch size first for every length still written in mm:
+    '49.9 mm' -> '1.965" (49.9 mm)'. Areas and volumes (mm2, mm3) are left alone, and so is a length already
+    written both ways."""
     if units != "inch" or not text or "mm" not in text:
         return text
-    return _MM.sub(lambda m: '%s mm (%.3f")' % (m.group(1), float(m.group(1)) / IN), text)
+    text = _BRACKETED.sub(lambda m: m.group(0) if _after_inch(text, m.start()) else
+                          '(%.3f", %s mm)' % (float(m.group(1)) / IN, m.group(1)), text)
+    text = _RANGE.sub(lambda m: '%.3f-%.3f" (%s-%s mm)' % (float(m.group(1)) / IN, float(m.group(2)) / IN,
+                                                           m.group(1), m.group(2)), text)
+    return _MM.sub(lambda m: '%.3f" (%s mm)' % (float(m.group(1)) / IN, m.group(1)), text)
+
+
+def _after_inch(text, i):
+    """'4.12" (104.6 mm)': the bracket already follows the inch size."""
+    return text[max(0, i - 2):i] == '" '
 
 
 def capital(text):

@@ -268,25 +268,27 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
             g = groups.setdefault((kind, t["name"], side, sure, ""), [t, [], sure, None])
             g[1].append(h)
     out = []
+    fu = _f(units if units in ("mm", "inch") else "mm")
+    dia_of = (lambda h: 'Ø%.3f"' % (h.diameter / 25.4)) if units == "inch" else (lambda h: "Ø%.2f" % h.diameter)
     for (kind, name, side, _s, _m), (t, hs, sure, feat) in sorted(groups.items(),
                                                              key=lambda kv: kv[0][:3] + (not kv[0][3],)):
-        dia = ", ".join(sorted({"Ø%.2f" % h.diameter for h in hs}))
+        dia = ", ".join(sorted({dia_of(h) for h in hs}))
         chamf = " (their countersinks are the thread's entry chamfer)" if any(h.csinks for h in hs) else ""
         if kind == "tap" and feat and str(feat).startswith("modelled thread"):
-            text = ("Thread %d hole(s) (%s) %s from %s - a %s: drill %.2f mm and tap in one setup%s"
-                    % (len(hs), dia, t["thread"], side, feat, t["tap_drill"], chamf))
+            text = ("Thread %d hole(s) (%s) %s from %s - a %s: drill %s and tap in one setup%s"
+                    % (len(hs), dia, t["thread"], side, feat, fu(t["tap_drill"]), chamf))
         elif kind == "tap" and feat:
-            text = ("Thread %d hole(s) (%s) %s from %s - modelled threaded (%s): drill %.2f mm and tap in one "
-                    "setup%s" % (len(hs), dia, t["thread"], side, feat, t["tap_drill"], chamf))
+            text = ("Thread %d hole(s) (%s) %s from %s - modelled threaded (%s): drill %s and tap in one "
+                    "setup%s" % (len(hs), dia, t["thread"], side, feat, fu(t["tap_drill"]), chamf))
         elif kind == "tap" and sure:
             text = ("Thread %d hole(s) (%s) %s from %s? They're the tap drill size%s - tick if they're threaded: "
-                    "drilled %.2f mm and tapped in one setup. (A plain hole can't say; model it with the Hole tool, "
+                    "drilled %s and tapped in one setup. (A plain hole can't say; model it with the Hole tool, "
                     "Threaded ticked, and it's tapped without asking.)" % (len(hs), dia, t["thread"], side, chamf,
-                                                                          t["tap_drill"]))
+                                                                          fu(t["tap_drill"])))
         elif kind == "tap":
             text = ("Thread %d hole(s) (%s) %s from %s? Their size is close to that thread - tick only if they "
-                    "are threaded (they'll be drilled %.2f mm first)" % (len(hs), dia, t["thread"], side,
-                                                                          t["tap_drill"]))
+                    "are threaded (they'll be drilled %s first)" % (len(hs), dia, t["thread"], side,
+                                                                        fu(t["tap_drill"])))
         else:
             text = ("Ream %d hole(s) (%s) from %s with the %s - tick only for an accurate fit (dowel pins, a "
                     "shaft): it drills undersize, then reams" % (len(hs), dia, side, name.replace("Reamer ", "")))
@@ -777,8 +779,15 @@ def add_suggested(job, only=None, answers=None):
         made += _add_features(job, pl["features"], mine, saw, lib, ans if answers is not None else None)
         for o in made:
             o.AutoCreated = False
-    if pl["holes"] and OPS.Drill not in mine and want("holes"):
-        made += program.auto_program(job)
+    if pl["holes"] and want("holes"):
+        # your own hole operations keep their holes; every other hole still gets drilled (one drill picked by
+        # hand used to stop the suggestions drilling any of the rest - "Not programmed" for them all)
+        yours = program.made_by_you(job)
+        allkeys = {h.key for hs in pl["holes"].values() for h in hs}
+        if not yours:
+            made += program.auto_program(job)
+        elif allkeys - yours:
+            made += program.auto_program(job, skip=yours)
     for o in made + keep_auto:
         o.AutoCreated = True
     if rd:

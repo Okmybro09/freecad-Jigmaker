@@ -291,3 +291,16 @@ a script: real FreeCAD hadn't built it, so the cut to length went missing). Test
 a skin under 0.05 mm (a 3/8" end mill for a 9.5 counterbore); break_ops `run_suggestions_right_after_a_new_job_
 from_a_script`, `run_through_thread_tapped_from_the_drilling_side`, `run_edge_chamfers_round_rounded_corners_are_
 file_work` (all fail on 1.9.13). Stand-in: `Shape.rotate`, `Shape.makeChamfer`, `DocumentObject.State`.
+
+1.9.15 (inches, real FreeCAD GUI with FreeCAD's unit schema in inches and a fresh profile): `settings.get_all`
+returns `freecad_units()` for Units while the setting is empty (FreeCAD's own UserString for 25.4 mm shows in /
+" / ft). `units.localize` puts the inch size first - `'0.059" (1.5 mm)'` - converts "Ø5.5 mm" (Ø isn't a letter
+to the pattern now), a bracketed "(12.0 mm)" -> `(0.472", 12.0 mm)` and ranges "0.1-0.2 mm", and leaves a length
+already written both ways alone (idempotent). `jig._in_job_units` localizes a jig's Notes / PegInfo / Warnings in
+an inch job; `Hole.label(units)` (simulation's MissingHoles, threads notes, the panels' hole lists);
+`advisor.tap_ream` writes its sizes in the job's units; the sheet's `_locates` lines are localized.
+`program.made_by_you(job)` = holes your own Drill / Tap / Ream / MillBushing / Punch make;
+`program.auto_program(job, skip=)`; `add_suggested` drills every other hole (it skipped drilling altogether when
+you had a Drill of your own). Tests: break_ops `run_your_own_drill_keeps_the_other_holes_suggested`,
+`run_inch_job_says_it_in_inches` (both fail on 1.9.14); test_unit localize cases. GUI driver scenario `inch`
+(private).
