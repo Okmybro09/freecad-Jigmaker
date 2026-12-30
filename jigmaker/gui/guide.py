@@ -17,11 +17,17 @@ files, sander, and grinder or jigsaw. <i>For the grinder or jigsaw, measure the 
 says what's next and has a button for each. A small &#9888; on an icon in the tree means that operation, jig or
 the stock has a problem - double-click it to see what.</p>
 <ol>
-<li><b>New jig job</b>: select your part (or use <b>Part from file</b> for a STEP / STL - it then tells you which
-operations the part needs - or <b>Plate from SVG</b>). This only sets up the job - nothing is
-programmed and no jigs are made. (<b>Auto-program</b> adds a Drill operation for every hole if you want it.)</li>
-<li><b>Choose stock</b>: catalog bar, plate or tube; a custom shape; the part you are modifying (tick the holes
-it already has); or an oversize block.</li>
+<li><b>New manufacture job</b> - making the part from stock: select your part (or use <b>Part from file</b> for a
+STEP / STL - it then tells you which operations the part needs - or <b>Plate from SVG</b>). This only sets up the
+job - nothing is programmed and no jigs are made. (<b>Auto-program</b> adds a Drill operation for every hole if you
+want it.)<br>
+<b>New modify job</b> - changing a part you already have: model the part as it will be (add the hole, notch,
+pocket...), select it and click; then click each change on the part (a face of it is enough - a hole's wall takes
+the whole hole, one wall of a notch the whole notch). What comes off shows red. Only what you changed is cut, and
+the jigs sit on your part as it is now.</li>
+<li><b>Choose stock</b> (manufacture): catalog bar, plate or tube; a custom shape; your own solid; or an oversize
+block. (Modify: the Stock panel is where you pick the changes; or pick a copy of the part as it is now -
+Existing solid - or tick the holes it already has.)</li>
 <li><b>Add operations</b> - press <b>Add suggested operations</b> to have Jig Maker read the part and add what it
 needs, in shop order: cut to length, cut to size, drill and tap, mill (tick the groups you want; faces already
 picked), or add them yourself - <b>Cut</b>, <b>Drill</b>, <b>Tap</b> on the toolbar, the rest under <b>More

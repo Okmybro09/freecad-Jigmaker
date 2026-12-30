@@ -92,7 +92,8 @@ def job_plan(job):
             st.recompute()              # (what _job_plan does anyway) - then the cache can answer
         if st is not None and not (st.Shape.isNull() or "Touched" in st.State):
             key = (getattr(job, "Name", ""), str(st.StockType), getattr(getattr(st, "Source", None), "Name", None),
-                   tuple(getattr(st, "ExistingHoles", []) or []), round_stock(job), _shape_sig(st.Shape),
+                   tuple(getattr(st, "ExistingHoles", []) or []), tuple(getattr(st, "ChangedFaces", []) or []),
+                   round_stock(job), _shape_sig(st.Shape),
                    _shape_sig(part_shape(job.Model)), _thread_sig(job))
     except Exception:
         key = None
@@ -506,7 +507,13 @@ def advise(job):
                    "straight down to the line; a thin one is filed flush in its block instead." %
                    ", ".join(pl["slopes"]))
     if rework and not out:
-        out.append("Nothing to cut: the finished part is the same as the part you have (Source).")
+        out.append("Nothing to cut: the finished part is the same as the part you have (Source)." if
+                   str(getattr(job.Stock, "StockType", "")) != STK.PICKED else
+                   ("Nothing to cut: the changes picked don't put any metal back (see Check job)."
+                    if getattr(job.Stock, "ChangedFaces", None) else
+                    "Nothing to cut yet: no changes picked - double-click Stock and click what you changed."))
+    elif rework:
+        out.insert(0, "Compared with your part as it is now - only what's different is cut:")
     if not out:
         out.append("A plain part: pick the stock size; file / sand it to size.")
     if rd and not rework:
@@ -548,8 +555,8 @@ def groups(job):
     if allh:
         extra = [w for w, has in (("countersink", any(h.csinks for h in allh)),
                                   ("counterbore", any(h.cbore_info for h in allh))) if has]
-        out.append(("holes", "Drill the %d hole(s) (%s)%s" % (
-            len(allh), ", ".join(sorted({"Ø" + f(h.diameter) for h in allh})),
+        out.append(("holes", "Drill the %d %shole(s) (%s)%s" % (
+            len(allh), "new " if rework else "", ", ".join(sorted({"Ø" + f(h.diameter) for h in allh})),
             (" and " + " + ".join(extra)) if extra else ""), True))
     rd = pl["round"]
     if not rd and rework and (pl.get("slopes") or pl.get("outline_straight")) and not pl["features"]:
@@ -665,6 +672,8 @@ def _has_before(job):
     """A part you're modifying with its before picked (Existing solid + Source): it can be sawn shorter /
     narrower like a bar - the "before" is the bar."""
     st = getattr(job, "Stock", None)
+    if st is not None and str(getattr(st, "StockType", "")) == STK.PICKED:
+        return bool(getattr(st, "ChangedFaces", None))
     return st is not None and str(getattr(st, "StockType", "")) == "Existing solid" and \
         getattr(st, "Source", None) is not None
 

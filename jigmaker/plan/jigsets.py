@@ -59,6 +59,11 @@ def generate(job):
     rest = [x for x in job.Group if x not in keep and tree.role(x) != "simulation"]
     sims = [x for x in job.Group if tree.role(x) == "simulation"]
     job.Group = rest + keep + sims
+    try:        # what the jigs are made for (a part you're modifying: Check job says if it changes later)
+        from ..doc import stock as STK
+        job.Stock.JigsMadeFor = STK.shape_tag(job.Stock.Shape)
+    except Exception:
+        pass
     if App.GuiUp:
         for n, jig in enumerate(keep):
             try:

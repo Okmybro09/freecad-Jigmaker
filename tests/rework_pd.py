@@ -167,6 +167,58 @@ def pd_simple_copy_with_a_threaded_hole(doc):
                    lenient=True)
 
 
+def _face_near(shape, p):
+    return "Face%d" % (1 + min(range(len(shape.Faces)), key=lambda i: (shape.Faces[i].CenterOfMass - p).Length))
+
+
+@case
+def pd_modify_pick_on_the_body(doc):
+    """Modify job on one Body: the part as it will be (two old holes + three new Hole features + a corner notch
+    Pocket); one face of the notch and one new hole clicked."""
+    body, _, _ = pd_body(doc, "Plate", 100, 50, 8, pockets=((15, 25, 3.25), (85, 25, 3.25)))
+    hole_feature(doc, body, 8, [(35, 25), (50, 25), (65, 25)], "NewHoles", Diameter=5.5)
+    pocket_rect(doc, body, 8, 80, 35, 101, 51, "Notch")
+    sh = body.Shape
+    picks = [_face_near(sh, V(80, 42.5, 4)), _face_near(sh, V(50, 25, 4))]
+    j = jm.modify_job(body, picks)
+    doc.recompute()
+    AD.add_suggested(j)
+    doc.recompute()
+    return j, dict(kinds=["Drill", "Saw cut"], drilled_only=1)
+
+
+@case
+def pd_modify_new_threaded_hole(doc):
+    """A new Threaded M6 Hole feature picked: drilled and tapped; the old plain holes left alone."""
+    body, _, _ = pd_body(doc, "Tab", 60, 30, 8, pockets=((10, 15, 3.25),))
+    hf = hole_feature(doc, body, 8, [(40, 15)], "Tapped")
+    hf.Threaded, hf.ThreadType, hf.ThreadSize, hf.ModelThread = True, "ISOMetricProfile", "M6x1.0", False
+    hf.DepthType = "ThroughAll"
+    doc.recompute()
+    j = jm.modify_job(body, [_face_near(body.Shape, V(40, 15, 4))])
+    doc.recompute()
+    AD.add_suggested(j)
+    doc.recompute()
+    return j, dict(kinds=["Tap"])
+
+
+@case
+def pd_modify_hole_made_bigger_after_picking(doc):
+    """Pick a new hole, then change its Hole feature from 5.5 to 6.6: the pick follows it."""
+    body, _, _ = pd_body(doc, "Strip", 80, 20, 6)
+    hf = hole_feature(doc, body, 6, [(40, 10)], "Mount", Diameter=5.5)
+    j = jm.modify_job(body, [_face_near(body.Shape, V(40, 10, 3))])
+    doc.recompute()
+    hf.Diameter = 6.6
+    doc.recompute()
+    from jigmaker.doc import stock as STK
+    names, missing = STK.picked_names(j.Stock)
+    assert missing == 0 and names, (names, missing, list(j.Stock.ChangedFaces))
+    AD.add_suggested(j)
+    doc.recompute()
+    return j, dict(kinds=["Drill"], drilled_only=1)
+
+
 def extra(job, exp):
     fails = []
     kinds = [o.Proxy.KIND for o in jm.operations(job)]

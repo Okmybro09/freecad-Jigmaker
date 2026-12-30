@@ -21,6 +21,7 @@ from ..jigs import steps as STEP
 from ..shop import bushings as BU, drills as DR, materials, settings, tools as TL
 from . import props as P
 from . import tree
+from . import stock as STK
 from .props import part_shape
 from ..geom.bbox import tight as _tbb  # noqa: E402
 
@@ -414,7 +415,8 @@ class Operation(P.Proxy):
         if t and t.get("kind") == "Rotary bit (Dremel)" and "carbide" not in t["name"].lower() and mat.steel:
             warnings.append("%s won't cut %s - choose a carbide cutter (tungsten carbide, Dremel 9901 style) for "
                             "this operation." % (t["name"], mat.name.split(" (")[0].lower()))
-        if removes_material(obj) and str(getattr(obj.Stock, "StockType", "")).startswith("Part"):
+        if removes_material(obj) and str(getattr(obj.Stock, "StockType", "")).startswith("Part") and \
+                str(getattr(obj.Stock, "StockType", "")) != STK.PICKED:
             warnings.append("The stock is set to the finished part itself, so there's no metal for this to cut away. "
                             "Choose stock: the bar / plate you start from (or Bounding box).")
         for hd, st in sorted(sized.items()):         # the drills you have vs the hole sizes in the model

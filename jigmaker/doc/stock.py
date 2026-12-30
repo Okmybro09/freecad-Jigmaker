@@ -8,16 +8,21 @@ from . import props as P
 from .props import part_shape
 from ..geom.bbox import tight as _tbb  # noqa: E402
 
+PICKED = "Part - picked changes"
 TYPES = ["Part (holes filled)", "Part - some holes already made", "Standard stock (catalog)",
-         "Custom shape (dimensions)", "Existing solid", "Bounding box", "Cylinder"]
-REWORK = ("Part - some holes already made", "Existing solid")       # you're modifying a part you have
+         "Custom shape (dimensions)", "Existing solid", "Bounding box", "Cylinder", PICKED]
+REWORK = ("Part - some holes already made", "Existing solid", PICKED)       # you're modifying a part you have
+MODIFY_TYPES = (PICKED, "Existing solid", "Part - some holes already made")     # what a Modify job can start from
+MANUFACTURE_TYPES = tuple(t for t in TYPES if t not in (PICKED, "Part - some holes already made"))
 CUT_FROM = ("Standard stock (catalog)", "Custom shape (dimensions)", "Bounding box", "Cylinder")
 TIP = ("Standard stock: bar / plate / tube from a catalog of stock sizes.\n"
        "Custom shape: block / round / tube / angle (L) / channel (U) typed in by dimensions.\n"
        "Bounding box / Cylinder: a block or round bar round the part, with extra material where you want it.\n"
        "Part (holes filled): a blank already cut to the part's shape.\n"
        "Part - some holes already made: a part you already have; tick the holes it has (ExistingHoles).\n"
-       "Existing solid: your own stock shape, or a part you are modifying (holes it has aren't drilled again).")
+       "Existing solid: your own stock shape, or a part you are modifying (holes it has aren't drilled again).\n"
+       "Part - picked changes: a part you are modifying - you pick what you changed on the finished part; the part "
+       "as it is now is worked out from that.")
 
 
 MISFIT = ("The finished part has metal the part you have hasn't (%.0f mm3 outside %s): the two must sit in the "
@@ -150,6 +155,9 @@ class Stock(P.Proxy):
              "Extra length at each end (saw cut, squaring the ends)", 1.5),
             ("App::PropertyStringList", "ExistingHoles", "Existing part",
              "Holes the part you are modifying already has (ids from the hole list)", []),
+            ("App::PropertyStringList", "ChangedFaces", "Existing part",
+             "What you changed on the finished part (Part - picked changes): its faces, found again by shape when "
+             "the model changes", []),
             ("App::PropertyEnumeration", "CustomProfile", "Custom shape", "Shape of your stock", list(C.CUSTOM)),
             ("App::PropertyLength", "CustomWidth", "Custom shape", "Outside width (first side)", 0.0),
             ("App::PropertyLength", "CustomHeight", "Custom shape", "Outside height (second side)", 0.0),
@@ -170,6 +178,9 @@ class Stock(P.Proxy):
             P.add(obj, "App::PropertyLength", n, "Bounding box", "Extra material on this side", 0.0)
         P.add(obj, "App::PropertyString", "CutList", "Result", "What to buy / cut", "", readonly=True)
         P.add(obj, "App::PropertyString", "FitWarning", "Result", "Problems fitting the part", "", readonly=True)
+        P.add(obj, "App::PropertyString", "JigsMadeFor", "Result",
+              "The stock's shape when the jigs were last generated (a part you're modifying: Check job warns if it "
+              "changes)", "", readonly=True)
 
     def onChanged(self, obj, prop):
         if prop in ("Catalog", "Profile") and hasattr(obj, "Size") and hasattr(obj, "Profile"):
@@ -185,7 +196,8 @@ class Stock(P.Proxy):
         if sh is None or sh.isNull():
             obj.Shape = Part.Shape()
             return
-        if obj.Model is not None and obj.StockType not in ("Part (holes filled)", "Part - some holes already made"):
+        if obj.Model is not None and obj.StockType not in ("Part (holes filled)", "Part - some holes already made",
+                                                           PICKED):
             out = _sticks_out(part_shape(obj.Model), sh, rework=obj.StockType == "Existing solid")
             if out and obj.StockType == "Existing solid" and obj.Source is not None:
                 obj.FitWarning = (obj.FitWarning + " " + MISFIT % (out, obj.Source.Label)).strip()
@@ -197,6 +209,8 @@ class Stock(P.Proxy):
 
 def shape_for(obj):
     t = obj.StockType
+    if t == PICKED:
+        return _picked_before(obj)
     if t == "Existing solid":
         if obj.Source is not None:
             obj.CutList = "Existing part / stock: " + obj.Source.Label
@@ -251,6 +265,50 @@ def shape_for(obj):
     return sh
 
 
+_BEFORE = {}
+
+
+def picked_names(obj):
+    """(face names of the changes picked, how many picks are gone from the part)."""
+    from ..geom import changes as CH
+    if obj.Model is None:
+        return [], 0
+    return CH.resolve(part_shape(obj.Model), list(getattr(obj, "ChangedFaces", []) or []))
+
+
+def _picked_before(obj):
+    """Part - picked changes: the finished part with the picked features taken away."""
+    from ..geom import changes as CH
+    if obj.Model is None:
+        return None
+    part = part_shape(obj.Model)
+    names, missing = picked_names(obj)
+    if missing:
+        obj.FitWarning = ("%d of the changes you picked are gone from the part (the model changed) - double-click "
+                          "Stock and pick them again." % missing)
+    if not names:
+        if not missing:
+            obj.FitWarning = ("No changes picked yet: double-click Stock and click what you changed on the part (a "
+                              "face of the new hole, notch, pocket...).")
+        obj.CutList = "Your part as it is now"
+        return part.copy()
+    key = (_sig(part), tuple(sorted(names)))
+    if key not in _BEFORE:
+        if len(_BEFORE) > 16:
+            _BEFORE.clear()
+        try:
+            _BEFORE[key] = (CH.before(part, names), "")
+        except CH.BeforeError as ex:
+            _BEFORE[key] = (None, "Couldn't work out the part as it is now from the changes picked (%s) - pick all "
+                                  "of each change's faces, or use Existing solid with a copy of the part as it is."
+                            % ex)
+    sh, why = _BEFORE[key]
+    if why:
+        obj.FitWarning = (obj.FitWarning + " " + why).strip()
+    obj.CutList = "Your part as it is now - changes picked: %s" % CH.describe(part, names)
+    return sh.copy() if sh is not None else part.copy()
+
+
 def is_rework(stock):
     return str(getattr(stock, "StockType", "")) in REWORK
 
@@ -277,3 +335,12 @@ def datum_point(stock):
                           bb.ZMax if sg[2] > 0 else bb.ZMin)
     except Exception:
         return None
+
+
+def shape_tag(sh):
+    """A short fingerprint of a shape (volume, area, faces, centre)."""
+    try:
+        c = sh.CenterOfMass
+        return "%.2f|%.2f|%d|%.2f|%.2f|%.2f" % (sh.Volume, sh.Area, len(sh.Faces), c.x, c.y, c.z)
+    except Exception:
+        return ""

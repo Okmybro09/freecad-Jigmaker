@@ -139,6 +139,19 @@ def click_through(vobj, on=True):
         pass
 
 
+class VPPreview(_VP):
+    """Modify jobs: what comes off, red on the part. Clicks go through it (you pick faces on the part)."""
+    ICON, COLOR, TRANSPARENCY = "Stock.svg", (0.85, 0.15, 0.12), 15
+
+    def __init__(self, vobj):
+        _VP.__init__(self, vobj)
+        click_through(vobj)
+
+    def attach(self, vobj):
+        _VP.attach(self, vobj)
+        click_through(vobj)
+
+
 class VPSimulation(_VP):
     ICON, COLOR = "Simulate.svg", (0.55, 0.65, 0.85)
 

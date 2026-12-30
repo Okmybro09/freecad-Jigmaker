@@ -17,6 +17,7 @@ from ..shop import settings
 from . import dialogs
 from .common import App, Gui, QtCore, QtGui, QtWidgets, guarded, msg, param, picked_faces, selected_job, status
 from ..doc.props import part_shape
+from ..doc import props as P
 
 
 class Cmd(object):
@@ -30,11 +31,12 @@ class Cmd(object):
     def IsActive(self):
         return not self.NEEDS_DOC or App.ActiveDocument is not None
 
-    def Activated(self):
+    def Activated(self, *_):
+        # (*_: FreeCAD hands a drop-down-style command - More operations - the index of the item clicked)
         if self.NEEDS_JOB:
             job = selected_job()
             if job is None:
-                msg("Select a jig job in the tree first (or make one with New jig job).", code="JM-U501")
+                msg("Select a jig job in the tree first (or make one with New manufacture job / New modify job).", code="JM-U501")
                 return
             return self.run(job)
         return self.run()
@@ -59,16 +61,17 @@ def _in_transaction(name, fn):
 # ====================================================================== the job
 
 class NewJob(Cmd):
-    ICON, MENU = "Job.svg", "New jig job"
-    TIP = ("Select the finished part (a solid or Body), then click. Sets up the job with the part and its stock - "
-           "nothing is programmed and no jigs are made until you add operations.")
+    ICON, MENU = "Job.svg", "New manufacture job"
+    TIP = ("Manufacture: make the part from stock. Select the finished part (a solid or Body), then click. Sets up "
+           "the job with the part and its stock - nothing is programmed and no jigs are made until you add "
+           "operations.")
 
     def run(self):
         sel = [o for o in Gui.Selection.getSelection() if hasattr(o, "Shape") and o.Shape.Solids]
         if not sel:
             msg("Select the finished part (a solid body) first.", code="JM-U502")
             return
-        job = _in_transaction("New jig job", lambda: JOB.make(sel[0]))
+        job = _in_transaction("New manufacture job", lambda: JOB.make(sel[0]))
         try:
             job.Model.ViewObject.Visibility = True          # keep the part visible: you click faces on it
         except Exception:
@@ -82,8 +85,35 @@ class NewJob(Cmd):
             "print), shows what's done and what's next, and has a button for each.",
             "",
             "Order matters: each jig fits the stock as earlier cuts leave it (saw the step, then drill holes",
-            "on it, then cut off). Reorder with Move operation up / down."]), "New jig job")
+            "on it, then cut off). Reorder with Move operation up / down."]), "New manufacture job")
         status("Next: choose the stock (double-click Stock), then Add suggested operations.")
+
+
+class NewModifyJob(Cmd):
+    ICON, MENU = "Modify.svg", "New modify job"
+    TIP = ("Modify: change a part you already have. Model the part as it will be (the new hole, notch, pocket...), "
+           "select it - or click a face of what you changed - then click. Pick each change on the part: only what "
+           "you changed is cut, and the jigs sit on your part as it is now.")
+
+    def run(self):
+        sel = [o for o in Gui.Selection.getSelection() if hasattr(o, "Shape") and o.Shape.Solids]
+        if not sel:
+            msg("Select the finished part (the part as it will be, with your changes modelled) first - or click a "
+                "face of what you changed on it.", code="JM-U502")
+            return
+        model = P.part_root(sel[0])
+        names = [nm for nm, _ in picked_faces(model)]
+        job = _in_transaction("New modify job", lambda: JOB.make(sel[0], mode="Modify", changes=names))
+        try:
+            job.Model.ViewObject.Visibility = True          # you click the changes on it
+            job.Stock.ViewObject.Visibility = False         # the red preview shows what's different
+        except Exception:
+            pass
+        Gui.Selection.clearSelection()
+        App.ActiveDocument.recompute()
+        status("Click each change on the part (a face of it is enough) - what comes off shows red. Then OK, and "
+               "Add suggested operations.")
+        Gui.ActiveDocument.setEdit(job.Stock, 0)            # straight to picking the changes
 
 
 class PartFromFile(Cmd):
@@ -130,7 +160,7 @@ class PartFromFile(Cmd):
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(obj)
         Gui.SendMsgToActiveView("ViewFit")
-        msg("Made %s.\n\n%s\n\nIt's selected - click New jig job next.%s" % (
+        msg("Made %s.\n\n%s\n\nIt's selected - click New manufacture job next.%s" % (
             obj.Label, "\n".join(rep[:25]),
             "" if cad else "\nCheck the sizes against your drawing: a mesh only stores corners, so diameters are as "
                            "exact as the STL export was fine."), "Part from file")
@@ -515,9 +545,16 @@ class MoreOps(Cmd):
 
     def run(self):
         menu = QtWidgets.QMenu(Gui.getMainWindow())
+        try:
+            job = selected_job()
+        except Exception:
+            job = None
+        skip = MANUFACTURE_ONLY if job is not None and JOB.is_modify(job) else ()
         for name in MORE_OPS:
             if name == "Separator":
                 menu.addSeparator()
+                continue
+            if name in skip:
                 continue
             cmd = dict(COMMANDS).get(name)
             if cmd is None:
@@ -640,7 +677,8 @@ class SampleSvg(Cmd):
 # ====================================================================== registration
 
 COMMANDS = [
-    ("JM_ImportMesh", PartFromFile()), ("JM_CreateJob", NewJob()), ("JM_SvgPlate", PlateFromSvg()),
+    ("JM_ImportMesh", PartFromFile()), ("JM_CreateJob", NewJob()), ("JM_CreateModifyJob", NewModifyJob()),
+    ("JM_SvgPlate", PlateFromSvg()),
     ("JM_EditStock", EditStock()), ("JM_ToolLibrary", ToolLibrary()),
     ("JM_AddSuggested", AddSuggested()), ("JM_AutoPlan", AutoProgram()), ("JM_MoveOpUp", MoveUp()),
     ("JM_MoveOpDown", MoveDown()), ("JM_GenerateJigs", GenerateJigs()), ("JM_PrevJig", PrevJig()),
@@ -680,7 +718,9 @@ for _name, _cmd in COMMANDS:
     Gui.addCommand(_name, _cmd)
 
 # The toolbars keep to what most parts need; everything else is one click away in a drop-down / the menu.
-JOB_TOOLBAR = ["JM_CreateJob", "JM_EditStock", "JM_ToolLibrary"]
+JOB_TOOLBAR = ["JM_CreateJob", "JM_CreateModifyJob", "JM_EditStock", "JM_ToolLibrary"]
+# a part you already have isn't cut from a bar: no cut to length, no blank template (in the More menu of a Modify job)
+MANUFACTURE_ONLY = ("JM_OpCutoff", "JM_OpBlankTemplate")
 OPS_TOOLBAR = ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
 MORE_OPS = ["JM_OpMillBushing", "JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore",
             "JM_OpPunch", "Separator", "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",

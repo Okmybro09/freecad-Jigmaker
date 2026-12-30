@@ -256,7 +256,7 @@ def jig_stock(jig):
     if sh is None:
         sh = jig.Stock.Shape
     try:
-        if str(getattr(jig.Stock, "StockType", "")) == "Existing solid":
+        if str(getattr(jig.Stock, "StockType", "")) in ("Existing solid", "Part - picked changes"):
             return _threads_filled(sh)
     except Exception:
         pass

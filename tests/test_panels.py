@@ -744,3 +744,53 @@ def test_fit_coupon_keeps_to_a_few_sizes():
     c = post.fit_coupon(got, 0.1, post.COUPON_THICK, 0.25)
     bb = c.BoundBox
     assert bb.ZLength == post.COUPON_THICK and bb.XLength < 110 and bb.YLength < 60, (bb.XLength, bb.YLength)
+
+
+def _modify_job(name):
+    import rework as RW
+    doc = App.newDocument(name)
+    j = RW.modify(doc, name, RW.notch_plate(), [(80, 42.5, 4)], suggest=False)
+    return doc, j, RW
+
+
+def test_modify_stock_panel_lists_and_toggles_changes():
+    """A Modify job's Stock panel: only Modify stock types; the change list; a click on a new hole adds it, a click
+    on it again drops it; Cancel puts the picks back."""
+    doc, j, RW = _modify_job("modpanel")
+    from jigmaker.doc import stock as STK
+    p = PN.StockPanel(j.Stock)
+    kinds = [p.type.itemText(i) for i in range(p.type.count())]
+    assert kinds[0] == STK.PICKED and "Standard stock (catalog)" not in kinds, kinds
+    assert p.live_enabled() and not p.boxes["Changes"].isHidden()
+    rows = lambda: [p.change_list.item(i).text() for i in range(p.change_list.count())]
+    assert any("Notch" in r for r in rows()), rows()
+    hole = RW.face_where(j.Model.Shape, (50, 25, 4))
+    before = list(j.Stock.ChangedFaces)
+    p._pick_change([hole])
+    assert any(r.startswith("Hole") for r in rows()), rows()
+    p._pick_change([hole])
+    assert not any(r.startswith("Hole") for r in rows()), rows()
+    p._pick_change([hole])
+    p.reject()
+    assert list(j.Stock.ChangedFaces) == before
+
+
+def test_manufacture_stock_panel_has_no_modify_types(job):
+    from jigmaker.doc import stock as STK
+    p = PN.StockPanel(job.Stock)
+    kinds = [p.type.itemText(i) for i in range(p.type.count())]
+    assert STK.PICKED not in kinds and "Part - some holes already made" not in kinds, kinds
+    p.reject()
+
+
+def test_more_operations_takes_an_index_and_hides_stock_only_ops_in_modify(monkeypatch):
+    from jigmaker.gui import commands as CM
+    doc, j, RW = _modify_job("modmore")
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMenu, "exec_", lambda self, *a: shown.extend(x.text() for x in self.actions()),
+                        raising=False)
+    monkeypatch.setattr(QtWidgets.QMenu, "exec", lambda self, *a: shown.extend(x.text() for x in self.actions()),
+                        raising=False)
+    monkeypatch.setattr(CM, "selected_job", lambda: j)
+    CM.MoreOps().Activated(0)                 # FreeCAD hands a drop-down command the item's index
+    assert shown and not any("Cut to length" in t or "Blank template" in t for t in shown), shown

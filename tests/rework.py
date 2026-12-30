@@ -29,6 +29,7 @@ from jigmaker.plan import advisor as AD  # noqa: E402
 from jigmaker.plan import shopsteps  # noqa: E402
 from jigmaker.doc import simulation as SIM  # noqa: E402
 from jigmaker.doc.props import part_shape  # noqa: E402
+from jigmaker.geom import holes as H_  # noqa: E402
 
 CASES = []
 _JOB = {}
@@ -342,6 +343,147 @@ def bracket_many_changes(doc):
                    kinds_any=[["Saw cut", "Chain drill"], ["Chain drill", "Dremel pocket", "Filing guide"]])
 
 
+# ---------------------------------------------------------------------------------------- Modify mode: picked changes
+def modify(doc, name, after, picks, suggest=True):
+    """A Modify job the way you'd make one: the finished part only, one face clicked per change."""
+    new = feature(doc, name, after)
+    sh = new.Shape          # (faces are named on the object - removeSplitter renumbers them)
+    j = jm.modify_job(new, [n for p in picks for n in (p(sh) if callable(p) else [face_where(sh, p)])])
+    doc.recompute()
+    if suggest:
+        AD.add_suggested(j)
+        doc.recompute()
+    return j
+
+
+def face_where(shape, want):
+    """The face whose centre is nearest a point (x, y, z), or a face name as it is."""
+    if isinstance(want, str):
+        return want
+    p = V(*want)
+    best = min(range(len(shape.Faces)), key=lambda i: (shape.Faces[i].CenterOfMass - p).Length)
+    return "Face%d" % (best + 1)
+
+
+def notch_plate():
+    return plate().cut(Part.makeBox(20, 15, 20, V(80, 35, -5))).cut([cyl(x, 25, 2.75) for x in (35, 50, 65)])
+
+
+@case
+def modify_pick_notch_and_one_hole(doc):
+    """Three new holes modelled but only one picked, plus the notch (one wall clicked): the other two count as there
+    already."""
+    j = modify(doc, "ModNotch", notch_plate(), [(80, 42.5, 4), (50, 25, 4)])
+    return j, dict(kinds=["Drill", "Saw cut"], drilled_only=1, modify=True)
+
+
+@case
+def modify_pick_v_notch(doc):
+    a = square_bar().cut(Part.Face(Part.makePolygon([V(54, -1, 26), V(66, -1, 26), V(60, -1, 20), V(54, -1, 26)]))
+                         .extrude(V(0, 27, 0)))
+    j = modify(doc, "ModVee", a, [(57, 12.5, 23)])                  # one slope
+    return j, dict(kinds=["Saw cut"], modify=True)
+
+
+@case
+def modify_pick_chamfer(doc):
+    p = plate()
+    e = [e for e in p.Edges if abs(e.BoundBox.ZMin - 8) < 1e-6 and abs(e.BoundBox.YMin - 50) < 1e-6 and
+         e.BoundBox.XLength > 90][0]
+    j = modify(doc, "ModChamfer", p.makeChamfer(3.0, [e]), [(50, 48.5, 6.5)])
+    return j, dict(kinds_any=[["Saw cut", "Filing guide"]], modify=True)
+
+
+@case
+def modify_pick_countersink_cones(doc):
+    """Countersinks on the two holes the plate has: click each cone - only Countersink, no drilling."""
+    a = plate().cut([Part.makeCone(3.25, 7.25, 4, V(x, 25, 4.0)) for x in (15, 85)])
+    cones = lambda sh: ["Face%d" % (i + 1) for i, f in enumerate(sh.Faces) if f.Surface.__class__.__name__ == "Cone"]
+    j = modify(doc, "ModCsink", a, [cones])
+    return j, dict(kinds=["Countersink"], no_drill=True, modify=True)
+
+
+@case
+def modify_pick_counterbores(doc):
+    a = plate().cut([cyl(x, 25, 5.5, z0=4, h=10) for x in (15, 85)])
+    walls = lambda sh: ["Face%d" % (i + 1) for i, f in enumerate(sh.Faces)
+                        if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Radius - 5.5) < 0.01]
+    j = modify(doc, "ModCbore", a, [walls])
+    return j, dict(kinds_any=[["Counterbore", "Mill (bushing)"]], no_drill=True, modify=True)
+
+
+@case
+def modify_pick_pocket_floor(doc):
+    a = plate().cut(Part.makeBox(30, 20, 10, V(35, 15, 5)))
+    j = modify(doc, "ModPocket", a, [(50, 25, 5)])
+    return j, dict(kinds_any=[["Dremel pocket", "Chain drill", "Mill (bushing)"]], modify=True)
+
+
+@case
+def modify_pick_slot_wall(doc):
+    a = plate().cut(Part.makeBox(30, 8, 20, V(35, 21, -5)))
+    j = modify(doc, "ModSlot", a, [(35, 25, 4)])
+    return j, dict(kinds_any=[["Chain drill", "Dremel pocket", "Dremel profile"]], modify=True)
+
+
+@case
+def modify_bracket_holes_in_upright(doc):
+    a = l_bracket().cut([Part.makeCylinder(2.75, 10, V(x, -2, 35), V(0, 1, 0)) for x in (20, 40, 60)])
+    hs = lambda sh: [h.key for h in H_.find_holes(sh) if abs(h.diameter - 5.5) < 0.01]
+    j = modify(doc, "ModUpright", a, [hs])
+    return j, dict(kinds=["Drill"], drilled_only=3, modify=True)
+
+
+@case
+def modify_nothing_picked(doc):
+    j = modify(doc, "ModNone", notch_plate(), [])
+    return j, dict(lenient=True, same_ok=True, no_jigs_ok=True, expect_text="No changes picked yet", modify=True)
+
+
+@case
+def modify_end_face_cant_be_put_back(doc):
+    """A shortened end can't be picked back on (there's nothing to heal it from): said plainly - use Existing
+    solid with a copy of the longer part."""
+    j = modify(doc, "ModEnd", plate(), [(100, 25, 4)])
+    return j, dict(lenient=True, same_ok=True, no_jigs_ok=True, overcut_ok=True, modify=True,
+                   expect_any=["Couldn't work out the part as it is now", "No changes picked yet"])
+
+
+@case
+def modify_model_edited_after_picking(doc):
+    """Pick the notch and a hole, then edit the model (an extra hole somewhere else renumbers the faces): the picks
+    are found again. Then the notch is taken out of the model: said (JM-E117)."""
+    a = notch_plate()
+    j = modify(doc, "ModEdit", a, [(80, 42.5, 4), (50, 25, 4)], suggest=False)
+    m = j.Model
+    m.Shape = a.cut(cyl(10, 10, 2.0))           # an extra hole: faces renumbered
+    doc.recompute()
+    from jigmaker.doc import stock as STK
+    names, missing = STK.picked_names(j.Stock)
+    assert missing == 0 and len(names) >= 3, (names, missing)
+    assert "notch" in j.Stock.CutList.lower() and "1 hole" in j.Stock.CutList, j.Stock.CutList
+    m.Shape = plate().cut([cyl(x, 25, 2.75) for x in (35, 50, 65)]).cut(cyl(10, 10, 2.0))   # notch gone
+    doc.recompute()
+    return j, dict(lenient=True, same_ok=True, no_jigs_ok=True, overcut_ok=True, modify=True,
+                   expect_text="of the changes you picked are gone from the part")
+
+
+@case
+def modify_change_after_jigs(doc):
+    """Jigs generated, then another change picked: Check job says to generate again (JM-W210)."""
+    j = modify(doc, "ModLater", notch_plate(), [(50, 25, 4)])
+    jm.generate(j)
+    doc.recompute()
+    from jigmaker.doc import job as JOB
+    JOB.set_changes(j, [face_where(j.Model.Shape, (80, 42.5, 4))], add=True)
+    doc.recompute()
+    said = [m for _, m in jm.check(j)]
+    assert any("JM-W210" in m for m in said), said        # (the harness generates again next: then it's gone)
+    AD.add_suggested(j)
+    doc.recompute()
+    return j, dict(kinds=["Drill", "Saw cut"], modify=True)
+
+
 # ---------------------------------------------------------------------------------------- the walk-through
 @case
 def walkthrough_v_notch_and_holes(doc):
@@ -443,6 +585,25 @@ def extra_checks(job, exp):
     res = jm.check(job)
     left = [m for l, m in res if "isn't cut by any operation" in m]
     errs = [m for l, m in res if l == "error"]
+    if exp.get("no_drill") and "Drill" in kinds:
+        fails.append("drills holes the part already has: %s" % kinds)
+    if exp.get("modify"):
+        if str(getattr(job, "Mode", "")) != "Modify":
+            fails.append("not a Modify job")
+        if any(k in kinds for k in ("Cut-off", "Blank template")):
+            fails.append("a Modify job got a stock-only operation: %s" % kinds)
+        pv = [o for o in job.Group if getattr(getattr(o, "Proxy", None), "ROLE", None) == "preview"]
+        if not pv:
+            fails.append("no 'What comes off' preview")
+        elif job.Stock.ChangedFaces and not exp.get("lenient"):
+            want = job.Stock.Shape.cut(part_shape(job.Model)).Volume
+            got = pv[0].Shape.Volume if not pv[0].Shape.isNull() else 0.0
+            if abs(want - got) > 0.5:
+                fails.append("preview shows %.0f mm3, what comes off is %.0f" % (got, want))
+    if exp.get("expect_any"):
+        said_ = " ".join([m for _, m in jm.check(job)] + [str(job.Stock.FitWarning)])
+        if not any(t in said_ for t in exp["expect_any"]):
+            fails.append("didn't say any of %s: %s" % (exp["expect_any"], said_[:300]))
     if exp.get("no_tap") and "Tap" in kinds:
         fails.append("tapped a hole the part already has: %s" % kinds)
     if exp.get("no_saw") and "Saw cut" in kinds:

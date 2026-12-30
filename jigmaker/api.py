@@ -40,8 +40,14 @@ simulate = _sim.simulate
 svg_plate = _svg.make
 
 
-def new_job(part, doc=None):
-    return _job.make(part, doc)
+def new_job(part, doc=None, mode="Manufacture", changes=()):
+    """A job for the part. mode="Modify" + changes (face names on the finished part, one per change is enough):
+    changing a part you already have."""
+    return _job.make(part, doc, mode=mode, changes=changes)
+
+
+def modify_job(part, changes, doc=None):
+    return _job.make(part, doc, mode="Modify", changes=changes)
 
 
 def set_stock(job, **props):

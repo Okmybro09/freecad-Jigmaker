@@ -51,6 +51,20 @@ CATALOG = [
     E("JM-W208", "The finished part is the same as the part you have",
       "In Source pick the part as it is now, and make the job from the changed copy.",
       r"same as the part you have"),
+    E("JM-E116", "Modify job: no changes picked yet",
+      "Double-click Stock and click what you changed on the part - a face of the new hole, notch or pocket is "
+      "enough, the rest of it is picked with it.",
+      r"No changes picked yet"),
+    E("JM-E117", "Picked changes are gone from the part",
+      "The model changed and some faces you picked aren't there any more: double-click Stock and pick them again.",
+      r"of the changes you picked are gone from the part"),
+    E("JM-E118", "The part as it is now couldn't be worked out",
+      "Pick every face of each change (the walls and floor of a pocket), or use Existing solid with a copy of the "
+      "part as it is.",
+      r"Couldn't work out the part as it is now"),
+    E("JM-W210", "The part as it is now changed after the jigs were made",
+      "Generate jigs again - they were made for the part as it was.",
+      r"changed after the jigs were made"),
     E("JM-W209", "Threaded holes on a plain copy: tapped already or not?",
       "Add a Tap operation for them if they aren't tapped yet, or pick the original Body (with its Hole features) in "
       "Source.",
@@ -318,9 +332,9 @@ CATALOG = [
       "From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have "
       "about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set "
       "the jig's Bushing length to Short.", r"is too short to reach: the bushing"),
-    E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New jig job).",
+    E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New manufacture job / New modify job).",
       r"Select a jig job in the tree"),
-    E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New jig job.",
+    E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have).",
       r"Select the finished part"),
     E("JM-U503", "The SVG couldn't be read", "Save it again as plain SVG and try again.", r"Could not read the SVG"),
     E("JM-U504", "Nothing usable in the SVG",

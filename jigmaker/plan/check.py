@@ -15,6 +15,7 @@ from ..doc import operations as OPS
 from ..doc import props as P
 from ..doc import simulation as SIM
 from ..doc import tree
+from ..doc import stock as STK
 from ..geom import base as G
 from ..jigs import guide as GD
 from ..output import printing
@@ -96,7 +97,7 @@ def check_job(job):
         try:
             adv = advisor.advise(job)
             nothing = len(adv) == 1 and (adv[0].startswith("Nothing to cut") or "doesn't fit inside" in adv[0])
-            out += [("ok", ("" if nothing else "Suggested: ") + a) for a in adv]
+            out += [("ok", ("" if nothing or a.startswith("Compared with") else "Suggested: ") + a) for a in adv]
             if not nothing:
                 out.append(("ok", "Press Add suggested operations to add these (faces already picked), or add your "
                                   "own."))
@@ -128,6 +129,15 @@ def check_job(job):
         out.append(("warn", "%d threaded hole(s) the part you have already has a hole for: Source is a plain copy, "
                             "so Jig Maker can't tell whether they're tapped yet - add a Tap operation for them if "
                             "not (or pick the original Body in Source)." % unsure))
+    try:
+        st_ = job.Stock
+        made = str(getattr(st_, "JigsMadeFor", "") or "")
+        if made and tree.jigs(job) and STK.is_rework(st_) and STK.shape_tag(st_.Shape) != made:
+            out.append(("warn", "The part as it is now changed after the jigs were made (%s) - generate the jigs "
+                                "again." % (st_.Source.Label if getattr(st_, "Source", None) is not None
+                                            else "the changes picked")))
+    except Exception:
+        pass
     same = _same_as_before(job)
     if same:
         out.append(("warn", "The finished part is the same as the part you have (%s) - nothing to cut. In Source "
@@ -149,7 +159,8 @@ def check_job(job):
     for j in jigs:
         if j.Shape.isNull() or not j.Shape.Solids:
             why = list(j.Warnings)
-            if j.Family in OPS.REMOVES_MATERIAL and st is not None and st.StockType.startswith("Part"):
+            if j.Family in OPS.REMOVES_MATERIAL and st is not None and st.StockType.startswith("Part") and \
+                    st.StockType != STK.PICKED:
                 why.insert(0, "the stock is the finished part itself (Stock type '%s'), so there is no metal to cut "
                               "away - double-click Stock and choose the bar / plate you start from, or Bounding box"
                            % st.StockType)

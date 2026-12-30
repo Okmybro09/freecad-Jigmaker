@@ -287,6 +287,21 @@ class Shape(object):
     def common(self, others, tol=None):
         return self._bop(BRepAlgoAPI_Common, others, tol)
 
+    def defeaturing(self, faces):
+        """Like FreeCAD's TopoShape.defeaturing: the shape with these faces (a hole's, a notch's) removed and the
+        gap healed from the faces round them. Raises if OCC can't."""
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+        d = BRepAlgoAPI_Defeaturing()
+        d.SetShape(self.wrapped)
+        for f in faces:
+            d.AddFaceToRemove(f.wrapped)
+        d.SetRunParallel(False)
+        d.SetToFillHistory(False)
+        d.Build()
+        if not d.IsDone():
+            raise RuntimeError("defeaturing failed")
+        return _wrap(d.Shape())
+
     def removeSplitter(self):
         u = ShapeUpgrade_UnifySameDomain(self.wrapped, True, True, False)
         u.Build()
@@ -445,6 +460,23 @@ class Edge(Shape):
     def Degenerated(self):
         from OCP.BRep import BRep_Tool
         return bool(BRep_Tool.Degenerated_s(TopoDS.Edge(self.wrapped)))
+
+    @property
+    def FirstParameter(self):
+        return self._curve().FirstParameter()
+
+    @property
+    def LastParameter(self):
+        return self._curve().LastParameter()
+
+    def valueAt(self, t):
+        return _v(self._curve().Value(t))
+
+    def tangentAt(self, t):
+        from OCP.gp import gp_Pnt, gp_Vec
+        p, v = gp_Pnt(), gp_Vec()
+        self._curve().D1(t, p, v)
+        return App.Vector(v.X(), v.Y(), v.Z())
 
     def discretize(self, *a, **k):
         if self.Degenerated:                  # like real FreeCAD (OCC): a cone tip / sphere pole can't be sampled

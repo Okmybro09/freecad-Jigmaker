@@ -342,3 +342,22 @@ solid's modelled-thread holes (`_threads_filled`). Saw blocks for a tilted part:
 takes a one-face compound. Speed: `advisor._PLAN_CACHE` (key: volume / area / faces / centre - not the quick
 BoundBox, which wobbles), `holes._STILL`, `stock._sticks_out` cache + `_inside_by_faces` for a rework. Advisor:
 `_straightedge_tool` (a suggested Straightedge cut had no tool). Tests: break_ops V-notch case reads block notes.
+
+1.9.18 (Manufacture / Modify modes). `Job.Mode` ("Manufacture" / "Modify"); `job.make(model, doc, mode, changes)`,
+`job.set_changes` / `unpick`, `job.Preview` (ROLE "preview", "What comes off" = Stock.Shape minus the part, red,
+click-through `VPPreview`); `api.modify_job`. Stock type `PICKED` ("Part - picked changes", in REWORK,
+`MODIFY_TYPES` / `MANUFACTURE_TYPES` for the panel): `Stock.ChangedFaces` = face fingerprints
+(`geom/changes.face_sig`: name|kind|area|centre|normal; `resolve` by name, else by shape, else - not planes - by
+kind + centre, any size); `_picked_before` = `changes.before` (OCC defeaturing - `Shape.defeaturing`, added to the
+stand-in - checked to hold the finished part and to put metal back, else `BeforeError`; holes alone fall back to
+`fill_holes`), cached with its message. `changes.expand_pick`: a hole's wall -> `hole_faces_all` (walls + cones +
+counterbore floors - the hole finder keeps those apart), a cone on a hole -> itself, a counterbore wall -> it + its
+floor, else growth across `concave` edges (<= 40 faces). `changes.features` / `describe` for the panel and CutList.
+StockPanel: Start-from list by mode, "What you changed" box (`_pick_change` toggles, `_drop_change`, live preview
+recompute); `live_enabled` by stock type (isVisibleTo(list) raised); the selection observer unwatches itself when the
+panel's widgets are gone. Commands: JM_CreateJob = "New manufacture job", JM_CreateModifyJob = "New modify job"
+(faces clicked come with it; opens the Stock panel); `MANUFACTURE_ONLY` left out of More operations in a Modify job;
+`Cmd.Activated(*_)` (a drop-down command gets the item index). Stock-is-the-part checks (operations, check) skip
+PICKED. `Stock.JigsMadeFor` / `shape_tag` set by `jigsets.generate` -> JM-W210; JM-E116 / E117 / E118. Shop steps: fit
+check for rework jobs. Advisor: "Compared with your part as it is now" header, "new hole(s)". Tests: rework.py
+`modify_*` (12), rework_pd.py `pd_modify_*` (3), test_panels Modify cases, GUI driver scenario `modify` (private).

@@ -233,6 +233,10 @@ def stages(job):
                          "it sets the depth of the milled holes.")
     if rework:
         add("Cut to length", "Clean and deburr the part you're modifying - burrs stop the jig from seating.")
+        if jigs:
+            add("Cut to length", "Before you cut anything, try each jig on your part: it should go on without forcing "
+                                 "and sit flat, with no rocking. If one doesn't, your part isn't quite like the model "
+                                 "- measure it, fix the model and generate the jigs again.")
     elif not has_blank and STK.is_cut_from_bar(st):
         if has_length:
             add("Cut to length", "Saw a blank off the bar: %s (a tape measure is fine - the length jig sets the "

@@ -232,7 +232,10 @@ class LivePick(object):
 
         class _Obs(object):
             def addSelection(self, doc, obj, sub, pnt):
-                panel.on_pick(sub)
+                try:
+                    panel.on_pick(sub)
+                except RuntimeError:          # the panel was closed without OK / Cancel: its widgets are gone
+                    panel.unwatch()
 
         self._observer = _Obs()
         try:
@@ -1005,7 +1008,13 @@ class StockPanel(_Panel, LivePick):
         self.add_header("Stock", "What you start from. The part sits inside it; everything the jigs cut comes off it.")
         fl = QtWidgets.QFormLayout()
         self.type = QtWidgets.QComboBox()
-        self.type.addItems(obj.getEnumerationsOfProperty("StockType"))
+        self._job = tree.find_job(obj)
+        self._modify = self._job is not None and str(getattr(self._job, "Mode", "")) == "Modify"
+        kinds = [t for t in obj.getEnumerationsOfProperty("StockType")
+                 if t in (STK.MODIFY_TYPES if self._modify else STK.MANUFACTURE_TYPES) or t == obj.StockType]
+        if self._modify:          # picked changes first: it's what a Modify job is for
+            kinds = sorted(kinds, key=lambda t: STK.MODIFY_TYPES.index(t) if t in STK.MODIFY_TYPES else 9)
+        self.type.addItems(kinds)
         self.type.setCurrentIndex(max(0, self.type.findText(obj.StockType)))
         self.type.currentIndexChanged.connect(self._type_changed)
         self.type.setToolTip("\n".join("%s: %s" % kv for kv in STOCK_HINTS.items()))
@@ -1056,6 +1065,22 @@ class StockPanel(_Panel, LivePick):
         hl.addWidget(self.hole_list)
         self.boxes["Existing holes"] = hb
         self.lay.addWidget(hb)
+        cb = QtWidgets.QGroupBox("What you changed (click it on the part)")
+        cl = QtWidgets.QVBoxLayout(cb)
+        tip = QtWidgets.QLabel("Click a face of each change on the part: a hole's wall takes the whole hole, a "
+                               "countersink's cone just the countersink, one wall of a notch or pocket the whole of "
+                               "it. Click a picked one again to drop it. What comes off shows red.")
+        tip.setWordWrap(True)
+        cl.addWidget(tip)
+        self.change_list = QtWidgets.QListWidget()
+        self.change_list.setMinimumHeight(110)
+        self.change_list.currentRowChanged.connect(self._show_change)
+        cl.addWidget(self.change_list)
+        rb = QtWidgets.QPushButton("Drop the selected change")
+        rb.clicked.connect(self._drop_change)
+        cl.addWidget(rb)
+        self.boxes["Changes"] = cb
+        self.lay.addWidget(cb)
         self._custom_fields()
         self._relevant_rows()
         self.add_info()
@@ -1080,6 +1105,9 @@ class StockPanel(_Panel, LivePick):
         self.boxes["Custom shape (dimensions)"].setVisible(t.startswith("Custom"))
         self.boxes["Placement on the part"].setVisible(t.startswith(("Standard", "Custom")))
         self.boxes["Existing holes"].setVisible(t.startswith("Part - some"))
+        self.boxes["Changes"].setVisible(t == STK.PICKED)
+        if t == STK.PICKED:
+            self._fill_changes()
         self.boxes["Bounding box"].setVisible(t == "Bounding box")
         self.boxes["Cylinder"].setVisible(t == "Cylinder")
         self._relevant_rows()
@@ -1148,13 +1176,75 @@ class StockPanel(_Panel, LivePick):
         self.info.setText("Smallest that fits: <b>%s</b>" % best[0])
 
     def live_enabled(self):
-        return self.boxes["Existing holes"].isVisibleTo(self.form)
+        # (by the stock type chosen: isVisibleTo() wants a widget, and the panel's form is a list of them)
+        return self.type.currentText() in ("Part - some holes already made", STK.PICKED)
 
     def live_pick(self):
+        if self.type.currentText() == STK.PICKED:
+            return self._pick_change(list(getattr(self, "_clicked", []) or []))
         names = {nm for nm, _ in picked_faces(self.obj.Model)}
         for i, h in enumerate(self.holes):
             if names.intersection(h.faces):
                 self.hole_list.item(i).setCheckState(QtCore.Qt.Checked)
+
+    # ---- Modify: the changes picked on the part
+    def _changes(self):
+        from ..geom import changes as CH
+        if self.obj.Model is None:
+            return []
+        names, _ = STK.picked_names(self.obj)
+        return CH.features(part_shape(self.obj.Model), names, _units(self.obj))
+
+    def _fill_changes(self):
+        self.change_list.blockSignals(True)
+        self.change_list.clear()
+        self._feats = self._changes()
+        for words, names in self._feats:
+            it = QtWidgets.QListWidgetItem(words)
+            it.setData(QtCore.Qt.UserRole, names)
+            self.change_list.addItem(it)
+        if not self._feats:
+            self.change_list.addItem("(nothing picked yet - click what you changed on the part)")
+        self.change_list.blockSignals(False)
+
+    def _show_change(self, r):
+        if 0 <= r < len(getattr(self, "_feats", [])):
+            self.select_quietly(self._feats[r][1])
+
+    def _pick_change(self, clicked):
+        """A click on the part: a face of a picked change drops that change; any other face adds its feature."""
+        from ..doc import job as JOB
+        if self._job is None or not clicked:
+            return
+        self.obj.StockType = STK.PICKED
+        have, _ = STK.picked_names(self.obj)
+        for nm in clicked:
+            if nm in have:
+                JOB.unpick(self._job, [nm])
+            else:
+                JOB.set_changes(self._job, [nm], add=True)
+            have, _ = STK.picked_names(self.obj)
+        self._refresh_preview()
+
+    def _drop_change(self):
+        from ..doc import job as JOB
+        r = self.change_list.currentRow()
+        if self._job is not None and 0 <= r < len(getattr(self, "_feats", [])):
+            JOB.unpick(self._job, self._feats[r][1])
+            self._refresh_preview()
+
+    def _refresh_preview(self):
+        from ..doc import job as JOB
+        try:
+            self.obj.recompute()
+            pv = JOB.preview(self._job)
+            if pv is not None:
+                pv.recompute()
+        except Exception:
+            pass
+        self._fill_changes()
+        self.select_quietly([])
+        self._show_result()
 
     def _show_result(self):
         text = ("<b>%s</b>" % self.obj.CutList) if self.obj.CutList else ""

@@ -1,11 +1,19 @@
 """The Job: the part, its stock, the program and the jigs - like a CAM job."""
 import FreeCAD as App
+import Part
 
 from ..shop import drills, materials, settings
 from ..shop import units as U
 from . import props as P
 from . import stock as STK
 from . import tree
+
+
+MODES = ["Manufacture", "Modify"]
+
+
+def is_modify(job):
+    return str(getattr(job, "Mode", "Manufacture")) == "Modify"
 
 
 class Job(P.Proxy):
@@ -15,6 +23,9 @@ class Job(P.Proxy):
         fresh = not hasattr(obj, "Material")
         P.add_part_link(obj, "Model", "Job", "Finished part to make")
         P.add(obj, "App::PropertyLink", "Stock", "Job", "Stock object")
+        P.add(obj, "App::PropertyEnumeration", "Mode", "Job",
+              "Manufacture: make the part from stock. Modify: change a part you already have - only what you "
+              "changed is cut", enum=MODES)
         P.add(obj, "App::PropertyString", "Notes", "Job", "Notes printed on the setup sheet", "")
         P.add(obj, "App::PropertyEnumeration", "Material", "Shop", "Stock material (sets drill speeds and tips)",
               enum=materials.NAMES)
@@ -75,20 +86,92 @@ class Job(P.Proxy):
         pass
 
 
-def make(model, doc=None):
+def make(model, doc=None, mode="Manufacture", changes=()):
     """A new job: the part and its stock only. Nothing is programmed and no jigs are made until you add
-    operations (or press Add suggested operations) and Generate jigs."""
+    operations (or press Add suggested operations) and Generate jigs.
+    mode="Modify": changing a part you already have - the stock is the part as it is now, worked out from the
+    changes picked on the finished part (face names: each pick grows to its whole feature), and a red preview
+    shows what comes off."""
     doc = doc or App.ActiveDocument
     job = doc.addObject("App::DocumentObjectGroupPython", "JigJob")
     Job(job)
     P.view_provider(job, "VPJob")
     model = P.part_root(model)
-    job.Label = "Jigs for " + U.readable_name(model.Label)
+    job.Label = ("Modify " if mode == "Modify" else "Jigs for ") + U.readable_name(model.Label)
+    job.Mode = mode
     job.Model = model
     job.Stock = _new_stock(job)
     job.Group = [job.Stock]
-    default_stock(job)
+    if mode == "Modify":
+        job.Stock.StockType = STK.PICKED
+        set_changes(job, changes)
+        job.Group = [job.Stock, _new_preview(job)]
+    else:
+        default_stock(job)
     return job
+
+
+def set_changes(job, face_names, add=False):
+    """Pick these faces (each grown to its whole feature) as the changes; add=True keeps the earlier picks."""
+    from ..geom import changes as CH
+    part = P.part_shape(job.Model)
+    names = list(STK.picked_names(job.Stock)[0]) if add else []
+    for n in face_names or ():
+        try:
+            names += CH.expand_pick(part, n)
+        except Exception:
+            names.append(n)
+    job.Stock.ChangedFaces = CH.sigs_for(part, list(dict.fromkeys(names)))
+    job.Stock.touch()
+    return names
+
+
+def unpick(job, face_names):
+    """Drop the features these faces belong to from the changes."""
+    from ..geom import changes as CH
+    part = P.part_shape(job.Model)
+    names, _ = STK.picked_names(job.Stock)
+    drop = set()
+    for n in face_names or ():
+        drop.update(CH.expand_pick(part, n))
+        drop.add(n)
+    job.Stock.ChangedFaces = CH.sigs_for(part, [n for n in names if n not in drop])
+    job.Stock.touch()
+
+
+class Preview(P.Proxy):
+    """Modify jobs: what comes off (the part as it is now minus the finished part), shown red on the part. Shown
+    only - clicks go through it."""
+    ROLE = "preview"
+
+    def setup(self, obj):
+        P.add(obj, "App::PropertyLink", "Stock", "Preview", "The job's stock (the part as it is now)")
+        P.add_part_link(obj, "Model", "Preview", "The finished part")
+
+    def run(self, obj):
+        st, m = obj.Stock, obj.Model
+        if st is None or m is None or st.Shape.isNull():
+            obj.Shape = Part.Shape()
+            return
+        try:
+            cut = st.Shape.cut(P.part_shape(m))
+            sol = [x for x in cut.Solids if x.Volume > 1e-3]
+            obj.Shape = Part.makeCompound(sol) if sol else Part.Shape()
+        except Exception:
+            obj.Shape = Part.Shape()
+
+
+def _new_preview(job):
+    pv = job.Document.addObject("Part::FeaturePython", "WhatComesOff")
+    Preview(pv)
+    pv.Label = "What comes off"
+    pv.Stock, pv.Model = job.Stock, job.Model
+    P.view_provider(pv, "VPPreview")
+    return pv
+
+
+def preview(job):
+    return next((o for o in getattr(job, "Group", []) if tree.role(o) == "preview"), None)
 
 
 BAR_PROFILES = ("Flat bar", "Square bar", "Round bar")
@@ -153,6 +236,8 @@ def heal(job):
         elif job.Model is not None:
             st = _new_stock(job)
             job.Stock = st
+            if is_modify(job):
+                st.StockType = STK.PICKED
             job.Group = [st] + [o for o in job.Group if o is not st]
             try:
                 st.recompute()
