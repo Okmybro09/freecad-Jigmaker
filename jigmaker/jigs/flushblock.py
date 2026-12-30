@@ -80,7 +80,7 @@ def _straight(face):
 
 def _offset(face, d, sharp=False):
     try:
-        return face.makeOffset2D(d, 2 if sharp else 0, False, False, False)
+        return G.offset2d(face, d, 2 if sharp else 0)
     except Exception:
         return None
 

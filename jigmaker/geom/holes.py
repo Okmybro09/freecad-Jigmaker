@@ -647,6 +647,77 @@ def still_to_drill(h, stock_shape):
     return False
 
 
+CONE_OVER = 0.03          # mm: a countersink's plug, this much bigger all round (off the part's own cone)
+
+
+def _walls_cover(shape, h, gap=0.3):
+    """The hole's own round walls (and cones) cover its length end to end - no stretch of air across it.
+    Cheap: the walls' edges, measured along the axis."""
+    spans = []
+    try:
+        for nm in h.faces:
+            if not nm.startswith("Face"):
+                continue
+            f = shape.Faces[int(nm[4:]) - 1]
+            ts = [(q - h.center).dot(h.axis) for e in f.Edges for q in edge_pts(e, 5)]
+            if ts:
+                spans.append((min(ts), max(ts)))
+    except Exception:
+        return False
+    if not spans:
+        return False
+    spans.sort()
+    reach = spans[0][0]
+    if reach > h.t0 + gap:
+        return False
+    end = spans[0][1]
+    for lo, hi in spans[1:]:
+        if lo > end + gap:
+            return False
+        end = max(end, hi)
+    return end >= h.t1 - gap
+
+
+def metal_spans(shape, h, r):
+    """The stretches [(t0, t1)] along a hole where it runs through metal: lines just outside it (r + 0.3, four
+    ways round), parallel to its axis, through the part. A hole across both walls of a channel crosses the air
+    between them - plugged end to end, the blank got a floating plug in the channel, and Check job read the hole
+    as having '0.00 mm of metal between it and the edge'."""
+    L = h.t1 - h.t0
+    if L <= 1e-6:
+        return []
+    if _walls_cover(shape, h):
+        return [(h.t0, h.t1)]            # the hole's own walls run its whole length: no gap (nearly every hole)
+    a = unit(h.axis)
+    u = a.cross(App.Vector(0, 0, 1)) if abs(a.z) < 0.9 else a.cross(App.Vector(1, 0, 0))
+    u = unit(u)
+    w = a.cross(u)
+    spans = []
+    try:
+        for d in (u, u * -1.0, w, w * -1.0):
+            start = h.point(h.t0 - 1.0) + d * (r + 0.3)
+            for lo, hi in ray_segments(shape, start, a, maxlen=L + 2.0):
+                lo, hi = max(h.t0, h.t0 - 1.0 + lo), min(h.t1, h.t0 - 1.0 + hi)
+                if hi - lo > 1e-6:
+                    spans.append((lo, hi))
+    except Exception:
+        spans = []
+    if not spans:
+        return [(h.t0, h.t1)]
+    spans.sort()
+    out = [list(spans[0])]
+    for lo, hi in spans[1:]:
+        if lo <= out[-1][1] + 0.3:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    if out[0][0] - h.t0 < 0.3:            # the ends: right to the hole's own ends (no lip left at an entry)
+        out[0][0] = h.t0
+    if h.t1 - out[-1][1] < 0.3:
+        out[-1][1] = h.t1
+    return [tuple(s) for s in out]
+
+
 def fill_holes(shape, holes=None):
     """The blank before drilling: the part with every detected hole filled."""
     holes = find_holes(shape) if holes is None else holes
@@ -660,17 +731,32 @@ def fill_holes(shape, holes=None):
             # out to the thread's major diameter: the grooves are filled too (the blank before drilling), and
             # no helical faces are left for every slice and boolean after this to wade through (an imported M8
             # and M6 made Check job ~80 s)
-            r = max(r, 0.5 * th["major"] + 0.02)
-        L = h.t1 - h.t0
-        if L > 1e-6:
-            plugs.append(Part.makeCylinder(r, L, h.point(h.t0), h.axis))
+            # ... and a third of a pitch more: FreeCAD's modelled thread starts with a full-depth groove where it meets
+            # a countersink, past the major (3.28 on an M6) - 0.6 mm3 'not cut' that no tap makes
+            r = max(r, 0.5 * th["major"] + max(0.02, th.get("pitch", 0.0) / 3.0))
+        spans = metal_spans(shape, h, r)
+        if th and spans:
+            # a modelled thread runs on up into a countersink at its end (FreeCAD's does, ~1 mm): the plug goes
+            # through the countersink's length too - it stopped where the cone starts, leaving the thread's
+            # first turn in the cone 'not cut' (0.6 mm3)
+            lo, hi = spans[0][0], spans[-1][1]
+            for _dm, _ang, c0, c1 in getattr(h, "csinks", []):
+                lo, hi = min(lo, c0, c1), max(hi, c0, c1)
+            spans[0] = (lo, spans[0][1])
+            spans[-1] = (spans[-1][0], hi)
+        for a, b in spans:
+            plugs.append(Part.makeCylinder(r, b - a, h.point(a), h.axis))
         for dmax, ang, c0, c1 in getattr(h, "csinks", []):
             try:   # cone plug: wide end at whichever end is further from the hole
                 ends = sorted(((c0, abs(c0 - 0.5 * (h.t0 + h.t1))), (c1, abs(c1 - 0.5 * (h.t0 + h.t1)))),
                               key=lambda e: e[1])
                 narrow, wide = ends[0][0], ends[1][0]
                 dirn = h.axis if wide > narrow else -vec(h.axis)
-                plugs.append(Part.makeCone(h.radius, dmax / 2, abs(wide - narrow), h.point(narrow), dirn))
+                # CONE_OVER bigger all round: a plug lying exactly on the part's own cone (and on the
+                # countersink's, in the leftover check) left OCC a sliver - 0.7 mm3 'not cut' round a modelled
+                # thread under a countersink
+                plugs.append(Part.makeCone(h.radius + CONE_OVER, dmax / 2 + CONE_OVER, abs(wide - narrow),
+                                           h.point(narrow), dirn))
             except Exception:
                 pass
     if not plugs:

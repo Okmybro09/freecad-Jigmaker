@@ -15,7 +15,24 @@ def side_name(D):
     for k, v in SIDE_NAMES.items():
         if (App.Vector(*k) - D).Length < 1e-6:
             return v
-    return "direction (%.2f, %.2f, %.2f)" % (D.x, D.y, D.z)
+    return slant_name(D)
+
+
+def slant_name(D):
+    """A slanting direction in words, as you'd hold the saw: 'top-right, 45 degrees off vertical'. The two biggest
+    components name the sides it comes between; the angle is off the nearest axis."""
+    import math
+    words = (("right", "left"), ("back", "front"), ("top", "bottom"))
+    comps = sorted(((abs(c), i, c) for i, c in enumerate((D.x, D.y, D.z))), reverse=True)
+    near = [(words[i][0] if c > 0 else words[i][1]) for a, i, c in comps if a > 0.05]
+    if not near:
+        return "direction (%.2f, %.2f, %.2f)" % (D.x, D.y, D.z)
+    order = sorted(near[:2], key=lambda w: 0 if w in ("top", "bottom") else 1)
+    if abs(D.z) > 0.05:                    # tilted: from vertical, the way you'd tilt the saw
+        return "%s, %.0f degrees off vertical" % ("-".join(order), math.degrees(math.acos(min(1.0, abs(D.z)))))
+    main = comps[0]
+    return "%s, %.0f degrees round from the %s" % ("-".join(order), math.degrees(math.acos(min(1.0, main[0]))),
+                                                    words[main[1]][0 if main[2] > 0 else 1])
 
 
 def describe_face(shape, name):

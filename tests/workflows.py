@@ -212,6 +212,39 @@ def wf_channel(doc):
     return job, dict(min_jigs=2, checks=pushed_home)
 
 
+def wf_channel_cross_hole(doc):
+    """A U-channel (walls 5, channel 10, floor 5) with one Ø6 hole through both walls, drilled in one pass. The
+    drill guide is E-shaped: plastic in front of the first wall, in the channel and behind the second wall, the
+    guide bore open through all three - the drill is guided across the gap, the walls can't flex in under the clamp.
+    Check job said "0.00 mm of metal between it and the edge": the blank's picture plugged the hole across the gap
+    too (a floating plug in the channel)."""
+    s = Part.makeBox(60, 20, 30).cut(Part.makeBox(62, 10, 30, V(-1, 5, 5)))
+    s = s.cut(Part.makeCylinder(3.0, 30, V(30, -5, 20), V(0, 1, 0)))
+    job = jm.new_job(feature(doc, "UChannel", s), doc)
+    set_stock(job, StockType="Custom shape (dimensions)", CustomProfile="Channel (U)", CustomWidth=20,
+              CustomHeight=30, CustomThickness=5)
+    jm.add(job, OPS.Drill, direction="-Y (Front)")
+
+    def checks(job_):
+        from jigmaker.geom import holes as H
+        g = [x for x in jm.jigs(job_) if "Drill guide" in x.Label]
+        rows = [("one drill guide", len(g) == 1, [x.Label for x in jm.jigs(job_)])]
+        if g:
+            sh = g[0].Shape
+            off = V(30 + 4.5, -60, 20)                     # a line beside the drill's, 4.5 off its axis
+            segs = [(round(a - 60, 1), round(b - 60, 1)) for a, b in H.ray_segments(sh, off, V(0, 1, 0), 140)]
+            front = any(b <= 0.01 and b > -3 for _, b in segs)
+            middle = any(a >= 4.9 and b <= 15.1 and b - a > 8.0 for a, b in segs)
+            back = any(a >= 19.9 for a, _ in segs)
+            rows.append(("E-shaped: plastic in front, in the channel and behind", front and middle and back, segs))
+            rows.append(("the bore open through all three",
+                         not any(sh.isInside(V(30, y, 20), 1e-3, True) for y in (-3.0, 10.0, 23.0)), ""))
+        warns = [w for o in jm.operations(job_) for w in o.Warnings if "edge of the part" in w]
+        rows.append(("no 'metal to the edge' warning", not warns, warns))
+        return rows
+    return job, dict(min_jigs=1, checks=checks)
+
+
 def wf_slot_bar(doc):
     """Flat bar with a 30 x 8 slot: chain-drill it, then file to the line."""
     s = Part.makeBox(100, 25, 6)
@@ -895,6 +928,62 @@ def wf_pd_bracket(doc):
                ("the edge holes punched", "Punch template" in by and "2 hole" in by["Punch template"].Summary, "")]
         return out + straightedge_located(job)
     return j, dict(min_jigs=13, checks=checks, expect_warn="measure your angle grinder", exact=True)
+
+
+LOWES_SET = "Fractional 1/64 (1/16-1/2)"     # a 29-piece set from Lowe's (Irwin, DeWalt...): 1/16"-1/2" by 64ths
+
+
+def wf_lowes_bracket(doc):
+    """A first bench test with what Lowe's sells (tests/lowes_bracket.py): a 4" strap from 1" x 1/8" aluminium flat
+    bar, a 29-piece fractional drill set, a 6-32 tap. Two 13/64" screw holes, a 1/4" bolt hole, a #6-32 threaded
+    Hole feature on the round end's centre, the full round end. Programmed with Jig Maker's own suggestions only, in
+    inches. Real FreeCAD builds the PartDesign Body; elsewhere tests/data/lowes_bracket.brep (from FreeCAD 26.3)."""
+    if REAL_FREECAD:
+        import lowes_bracket
+        model = lowes_bracket.build(doc)
+    else:
+        model = feature(doc, "Strap", Part.read(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                             "data", "lowes_bracket.brep")))
+    j = jm.new_job(model, doc)
+    j.DrillSet = LOWES_SET
+    j.SheetUnits = "inch"
+    j.Material = "Aluminum"
+    set_stock(j, StockType="Standard stock (catalog)", Catalog="Inch", Profile="Flat bar")
+    groups = {k: on for k, _, on in AD.groups(j)}
+    keys = [k for k, on in groups.items() if on]
+    AD.add_suggested(j, only=sorted(set(keys)))
+    if not REAL_FREECAD:
+        # the brep has no Hole feature to say it's threaded (FreeCAD draws a plain #6-32 hole 0.112", nearest a
+        # 6-40's tap drill): you add the 6-32 tap from the toolbar on that hole
+        from jigmaker.geom import holes as H
+        from jigmaker.doc.props import part_shape
+        k = [h.key for h in H.find_holes(part_shape(model)) if abs(h.diameter - 2.85) < 0.05]
+        jm.add(j, OPS.Tap, "+Z (Top)", tool=tool("Tap #6-32 UNC"), holes=k)
+    doc.recompute()
+    real = REAL_FREECAD
+
+    def checks(job):
+        from jigmaker.plan import check as CK
+        part_row = next((m for _, m in CK.check_job(job) if m.startswith("Part ")), "")
+        by = {}
+        for o in jm.operations(job):
+            by.setdefault(o.OpType, []).append(o)
+        taps = by.get("Tap", [])
+        drilled = sorted({n for x in jm.jigs(job) for n in getattr(x, "DrillNames", [])
+                          if "UNC" not in n and "UNF" not in n})          # the tap is listed with the drills
+        return [("1/8 x 1 flat bar", '1/8" x 1" flat bar' in part_row, part_row),
+                ("the threaded Hole feature ticks the 6-32 tap by itself" if real else "the 6-32 tap added by hand",
+                 (groups.get("tap:Tap #6-32 UNC:+Z (Top)") is True) if real else True,
+                 {k: v for k, v in groups.items() if k.startswith("tap")}),
+                ("one 6-32 tap, 1 hole", len(taps) == 1 and "#6-32" in taps[0].ToolName and "1 hole" in taps[0].Summary,
+                 [(o.ToolName, o.Summary) for o in taps]),
+                ("every drill from the 29-piece set (7/64\", 13/64\", 1/4\")",
+                 set(drilled) >= {'7/64"', '13/64"', '1/4"'} and all(n.endswith('"') and "#" not in n for n in drilled),
+                 drilled),
+                ("cut to length suggested", bool(by.get("Cut-off")), list(by)),
+                ("the round end shaped", bool(by.get("Filing guide") or by.get("Sander radius") or
+                                             by.get("Dremel profile")), list(by))]
+    return j, dict(min_jigs=3, checks=checks)
 
 
 def wf_step_clamp(doc):

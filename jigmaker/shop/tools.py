@@ -163,9 +163,11 @@ def defaults():
           tool("Straightedge tool", "Angle grinder 1 mm cut-off (measure offset!)", offset=0.0, kerf=1.0),
           tool("Straightedge tool", "Jigsaw, metal blade (measure offset!)", offset=0.0, kerf=1.5),
           tool("Sander", "Disc sander")]
-    # the shank sizes the bushing: small metric end mills have a 6 mm shank, small inch ones 3/8"
+    # the shank sizes the bushing: small metric end mills have a 6 mm shank, small inch ones 3/8".
+    # Metric end mills come in every whole millimetre (McMaster-Carr, 2-20, then 22 / 25): FreeCAD's screw-standard
+    # counterbores need them - ISO 4762 + 7089 (cap screw + washer) is 9 / 10 / 13 / 15 / 18 / 24 mm for M3-M10
     L += [tool("End mill", "End mill %g mm" % d, diameter=float(d), shank=float(max(d, 6)),
-               max_depth=end_mill_size(d)[0], length=end_mill_size(d)[1]) for d in (2, 3, 4, 5, 6, 8, 10, 12, 16)]
+               max_depth=end_mill_size(d)[0], length=end_mill_size(d)[1]) for d in METRIC_END_MILLS]
     L += [tool("End mill", 'End mill %s' % n, diameter=round(d * IN, 3), shank=round(sh * IN, 3),
                max_depth=end_mill_size(d * IN, True)[0], length=end_mill_size(d * IN, True)[1])
           for n, d, sh in (('1/8"', .125, .375), ('3/16"', .1875, .375), ('1/4"', .25, .375), ('5/16"', .3125, .375),
@@ -180,6 +182,9 @@ END_MILL_METRIC = [(2, 7, 51), (3, 8, 52), (4, 11, 55), (5, 13, 57), (6, 13, 57)
                    (12, 26, 83), (14, 26, 83), (16, 32, 92), (18, 32, 92), (20, 38, 104)]
 END_MILL_INCH = [(.125, .375, 2.3125), (.1875, .5, 2.375), (.25, .625, 2.4375), (.3125, .75, 2.5), (.375, .75, 2.5),
                  (.4375, 1.0, 3.0), (.5, 1.0, 3.0), (.625, 1.625, 3.75), (.75, 1.625, 3.875), (1.0, 2.0, 4.5)]
+
+
+METRIC_END_MILLS = tuple(range(2, 21)) + (22, 24, 25)
 
 
 def end_mill_size(d, inch=False):

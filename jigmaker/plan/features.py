@@ -299,11 +299,13 @@ def dedupe(features, stock_shape, shape):
     return kept
 
 
-def plan(shape, stock_shape=None):
+def plan(shape, stock_shape=None, allow_round=True):
+    """allow_round=False: a round part cut from square / flat stock (a disc from flat bar) is planned like any
+    plate - its round outline is shaped (round-bar planning has no outline step: it was left square)."""
     out = dict(round=None, flats=[], holes={}, size=None, features=[], plate=None, outline=None)
     bb = _tbb(shape)
     out["size"] = (bb.XLength, bb.YLength, bb.ZLength)
-    ra = round_axis(shape)
+    ra = round_axis(shape) if allow_round else None
     if ra:
         c, a, cyl = ra
         rmax = max(r for r, _, _ in cyl)

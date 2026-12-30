@@ -15,27 +15,65 @@ SIDE_WORDS = (("top", 2, 1), ("bottom", 2, -1), ("right end (+X)", 0, 1), ("left
 UNCUT = "isn't cut by any operation"
 
 
+_PARTS_CACHE = {}
+
+
+def _state(job):
+    """What parts() depends on, cheaply: the stock, the model and every active operation's shape (volume, box,
+    face count) - the same job asked twice in a row (summary, advice, both shop-step passes, Check job: 4-6 times
+    a job) gets the answer from the cache."""
+    def sig(sh):
+        try:
+            if sh is None or sh.isNull():
+                return None
+            b = sh.BoundBox
+            return (round(sh.Volume, 3), len(sh.Faces), round(b.XMin, 3), round(b.YMin, 3), round(b.ZMin, 3),
+                    round(b.XMax, 3), round(b.YMax, 3), round(b.ZMax, 3))
+        except Exception:
+            return None
+    ops = []
+    for o in tree.active_operations(job):
+        ops.append((o.Name, sig(o.Shape), tuple(getattr(o.Proxy, "FAMILIES", ()))))
+    return (getattr(job, "Name", ""), sig(job.Stock.Shape), sig(part_shape(job.Model)), tuple(ops))
+
+
 def parts(job):
     """(sides [(word, mm)], pieces [(volume, kind)]) - kind 'corner' for waste outside a rounded / chamfered
     edge (filed round by hand), 'hand:<what>' for waste an operation leaves for the hand, 'inner' for the rest."""
     st, m = job.Stock, job.Model
     if st is None or m is None or st.Shape.isNull():
         return [], []
+    try:
+        key = _state(job)
+    except Exception:
+        key = None
+    if key is not None and key in _PARTS_CACHE:
+        sides, pieces = _PARTS_CACHE[key]
+        return list(sides), list(pieces)
+    sides, pieces = _parts(job)
+    if key is not None:
+        if len(_PARTS_CACHE) > 16:
+            _PARTS_CACHE.clear()
+        _PARTS_CACHE[key] = (list(sides), list(pieces))
+    return sides, pieces
+
+
+def _parts(job):
+    st, m = job.Stock, job.Model
     final = st.Shape
     cutters = []
     for o in tree.active_operations(job):
-        # drills count here (a slot end drilled from the side, chain holes) though later operations don't see them
-        if OPS.removes_material(o) or "drill" in o.Proxy.FAMILIES:
+        # drills count here (a slot end drilled from the side, chain holes) though later operations don't see them;
+        # so do the other hole steps - a countersink's cone was left out: a thread's entry chamfer over a tapped hole
+        # (nothing else cuts it) read as "3 mm3 isn't cut by any operation"
+        if OPS.removes_material(o) or any(f in HOLE_FAMILIES for f in o.Proxy.FAMILIES):
             try:
                 if not o.Shape.isNull() and o.Shape.Volume > 1e-3:
                     cutters += G.tools_of(o.Shape)
             except Exception:
                 pass
     if cutters:
-        try:
-            final = final.cut(cutters)
-        except Exception:
-            pass
+        final = _cut_all(final, cutters)
     M = H.fill_holes(part_shape(m))
     fb, mb = _tbb(final), _tbb(M)
     sides = []
@@ -73,6 +111,38 @@ def parts(job):
     return sides, pieces
 
 
+SEQ_CUT_MAX = 16          # more cutters than this and a clean single boolean is trusted (no one-at-a-time recheck)
+
+
+def _cut_all(shape, cutters):
+    """shape minus every cutter. One boolean first; if real FreeCAD's OCC gets it wrong (coincident cones - a drill
+    point and a countersink - came back with a sliver 'not cut'), one cutter at a time, each kept only if the
+    result is valid and no bigger. The recheck runs for a hole's few cutters (where coincident cones occur);
+    a job with more than SEQ_CUT_MAX trusts a clean single boolean."""
+    try:
+        r = shape.cut(cutters)
+        if r.isValid() and r.Volume <= shape.Volume + 1e-6:
+            one = r
+        else:
+            one = None
+    except Exception:
+        one = None
+    if one is not None and len(cutters) > SEQ_CUT_MAX:
+        return one              # a chain drill's dozens of cutters: one at a time took twice as long as the job
+    seq = shape
+    for c in cutters:
+        try:
+            t = seq.cut(c)
+            if t.isValid() and t.Volume <= seq.Volume + 1e-6:
+                seq = t
+        except Exception:
+            continue
+    if one is None:
+        return seq
+    return seq if seq.Volume < one.Volume - 0.05 else one
+
+
+HOLE_FAMILIES = ("drill", "countersink", "counterbore", "mill", "tap", "ream", "punch", "chain")
 EDGE_SKIN = 6.0     # mm: waste this close to two of the part's outside faces at once is an edge round / chamfer
 
 
@@ -163,7 +233,7 @@ def _inner(job, inner):
              % ", ".join(labels)) if labels else ""
     try:
         from . import advisor
-        rd = advisor.plan(part_shape(job.Model))["round"]
+        rd = advisor.plan(part_shape(job.Model), allow_round=advisor.round_stock(job))["round"]
         diam = sorted({round(2 * r, 2) for r, _, _ in rd["cyl"]}) if rd else []
     except Exception:
         diam = []

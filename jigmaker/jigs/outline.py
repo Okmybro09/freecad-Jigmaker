@@ -76,7 +76,7 @@ def offset_faces(faces, d, join=0):
             out.append(f)
             continue
         try:
-            o = f.makeOffset2D(d, join, False, False, False)
+            o = G.offset2d(f, d, join)
             out.extend(o.Faces)
         except Exception:
             out.append(f)
@@ -88,7 +88,7 @@ def _offset_faces(faces, d):
     out = []
     for f in faces:
         try:
-            out += list(f.makeOffset2D(d, 0, False, False, False).Faces)
+            out += list(G.offset2d(f, d, 0).Faces)
         except Exception:
             if d < 0:
                 continue                  # shrank to nothing

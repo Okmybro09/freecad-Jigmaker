@@ -5,7 +5,7 @@ import math
 import FreeCAD as App
 import Part
 
-from ..geom.base import Z, dist2d, fuse2d, section_faces, setup_frame, unit, xform, z_levels
+from ..geom.base import Z, dist2d, fuse2d, offset2d, section_faces, setup_frame, unit, xform, z_levels
 from ..geom.holes import fill_holes, ray_segments
 from ..shop import drills as DR
 from .steps import DrillOp, Feature, pick_drill
@@ -44,7 +44,7 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
             continue
         for f in region.Faces:
             try:
-                off = f.makeOffset2D(r + allow, 0, False, False, False)
+                off = offset2d(f, r + allow, 0)
             except Exception:
                 continue
             for of in off.Faces:
@@ -115,7 +115,7 @@ def chain_ops(model_shape, stock_shape, direction, p, region=None):
         step = pitch * 1.05
         for w in pocket_loops:
             try:
-                inner = Part.Face(w).makeOffset2D(-0.9 * pitch, 0, False, False, False)
+                inner = offset2d(Part.Face(w), -0.9 * pitch, 0)
             except Exception:
                 continue
             for f in inner.Faces:
@@ -249,7 +249,7 @@ def chain_region(model_shape, stock_shape, direction, p, region):
     for f in feet:
         placed = 0
         try:
-            inner = f.makeOffset2D(-(r + allow), 0, False, False, False)
+            inner = offset2d(f, -(r + allow), 0)
             inner_faces = list(inner.Faces)
         except Exception:
             inner_faces = []

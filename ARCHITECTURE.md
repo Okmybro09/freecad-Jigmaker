@@ -304,3 +304,20 @@ an inch job; `Hole.label(units)` (simulation's MissingHoles, threads notes, the 
 you had a Drill of your own). Tests: break_ops `run_your_own_drill_keeps_the_other_holes_suggested`,
 `run_inch_job_says_it_in_inches` (both fail on 1.9.14); test_unit localize cases. GUI driver scenario `inch`
 (private).
+
+1.9.16 (the PartDesign Hole matrix, tests/hole_matrix.py: 55 cases under the real FreeCAD 26.3, 52 pass, counterdrill
+/ tapered / blind-square-to-a-slope known). `threads`: TAPPED_KINDS / HAND_ONLY - left-hand, BSP / BSW / BSF and
+ISOTyre declined with a note (`thread_features` returns the declined keys); NPT by name; `_inch_size`; `_tool_shapes`
+carries the feature's Placement; `_pattern_cuts` taps Polar / Linear / Mirrored / MultiTransform copies. `advisor`:
+CBORE_OVER / `_end_mill_over`, `_my_drills`, `round_stock`; `tap_ream` gets drill_set / my_drills / declined and names
+the set's tap drill (else "not in your set"); angled taps along the hole's axis. `holes.metal_spans(shape, h, r)` -
+four rays at r + 0.3, spans merged, `_walls_cover` fast path - so `fill_holes` plugs each wall, not the channel
+between (U-channel cross hole: E-shaped guide, no false JM-W425); thread plugs r = major/2 + max(0.02, pitch/3) and
+run through the hole's countersinks (modelled threads run ~1 mm up the cone); CONE_OVER 0.03. `tools.METRIC_END_MILLS`
+2-20, 22, 24, 25. `saw._plane_span`: a sloped face's cut starts where its plane leaves the stock (V-notch depth);
+`faces.slant_name`. `leftover`: every HOLE_FAMILIES feature is a cutter; `_cut_all` sequential recheck skipped past
+SEQ_CUT_MAX cutters; `parts()` memoized on `_state(job)` (stock, model and active ops' shapes). `base.offset2d`:
+orientation-safe makeOffset2D. `units._MM` converts a leading minus. Stand-in: `_discretize` passes theNbPoints /
+theAbscissa by keyword (OCP 8 lists the float overload first: a bare 36 meant 36 mm spacing, round-bar spans read 0).
+Tests: workflows `lowes_bracket`, `channel_cross_hole`; break_ops `run_v_notch_in_an_existing_bar_saw_depth` (both
+fail on 1.9.15).

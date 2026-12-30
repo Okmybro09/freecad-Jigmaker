@@ -161,6 +161,23 @@ def _through_first(stock_shape, M, c, n):
     return key
 
 
+def _axis(v, tol=1e-6):
+    """v is along X, Y or Z."""
+    return max(abs(v.x), abs(v.y), abs(v.z)) > 1.0 - tol
+
+
+def _plane_span(shape, p, n, D, fallback):
+    """How far along D the shape's section by the plane through p (normal n) reaches: its high end."""
+    try:
+        pts = []
+        for w in shape.slice(n, p.dot(n)):
+            for e in w.Edges:
+                pts += e.discretize(24) if not isinstance(e.Curve, Part.Line) else [v.Point for v in e.Vertexes]
+        return max(q.dot(D) for q in pts) if pts else fallback
+    except Exception:
+        return fallback
+
+
 def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
     """For each selected flat face of the part: which side the saw comes from and how deep it cuts.
     The saw runs in the face's plane, so it comes from a side square to the face's normal; of the
@@ -195,6 +212,10 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
             seen.append(D)
             s_lo, s_hi = span(stock_shape, D)
             f_lo, f_hi = span(f, D)
+            # a sloped face (a V-notch's side): the blade comes in where the face's own plane leaves the stock,
+            # not at the stock's farthest corner along D - a 5 mm deep 90-degree notch read "saw 31.8 mm deep"
+            if not _axis(n) or not _axis(D):
+                s_hi = min(s_hi, _plane_span(stock_shape, c + n * 0.3, n, D, s_hi))
             depth = s_hi - f_lo
             # the blade runs in the face's plane, a hair into the waste, and sweeps its whole stroke
             # across the cut from where it comes in (the stock's side) down to the bottom of the cut.
@@ -465,8 +486,7 @@ def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=No
         names.append("cut%d" % (k + 1))
         side = side_name(D)
         what = (" - along " + describe_face(model_shape, nm)) if nm else ""
-        _, s_hi_ = span(stock_shape, D)
-        end = s_hi_ - depth                            # where this cut stops, along D
+        end = span(f, D)[0]                            # where this cut stops, along D (the face's far end)
         met = [i + 1 for i, (Dp, _, fp, np_, _) in enumerate(cuts[:k])
                if abs(abs(np_.dot(D)) - 1) < 1e-6 and abs(end - face_frame(fp)[0].dot(D)) < 1.0]
         stop = ("until you meet cut %d" % met[-1]) if met else ("%.1f mm deep, to the line" % depth)

@@ -401,6 +401,23 @@ def tools_of(shape):
     return [shape]
 
 
+def offset2d(face, d, join=0):
+    """face.makeOffset2D(d) the way it's meant: d > 0 grows it, d < 0 shrinks it. Real FreeCAD offsets by the
+    face's orientation - a section whose face came out reversed (a round bar's slices fused into one) grew INWARD:
+    a sleeve's bore 14.75 mm in radius on a 15 mm bar, the jig 0.25 mm into the metal all round. So the result is
+    checked by its area and the offset turned round if it went the wrong way. Raises like makeOffset2D."""
+    o = face.makeOffset2D(d, join, False, False, False)
+    try:
+        a0, a1 = face.Area, o.Area
+        if abs(d) > 1e-9 and a0 > 1e-9 and ((d > 0 and a1 < a0 - 1e-6) or (d < 0 and a1 > a0 + 1e-6)):
+            o2 = face.makeOffset2D(-d, join, False, False, False)
+            if (d > 0 and o2.Area > a0) or (d < 0 and o2.Area < a0):
+                return o2
+    except Exception:
+        pass
+    return o
+
+
 def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
     """Volume 'shadowed' by shape when a jig half is pulled off along sign*Z.
     sign=+1: every section between z_lo and z_hi is extruded down to z_lo-1.
@@ -416,7 +433,7 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
         for f in outer_faces(shape, z):
             if grow2d > 1e-6:
                 try:
-                    f = f.makeOffset2D(grow2d, 0, False, False, False)
+                    f = offset2d(f, grow2d, 0)
                 except Exception:
                     pass
             try:

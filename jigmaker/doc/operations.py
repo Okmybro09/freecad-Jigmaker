@@ -1536,7 +1536,7 @@ class DremelPocket(TemplateOp):
                            "the same floor), Dremel the top %.0f mm and file the rest - or swap in a longer bit and "
                            "set its reach in the tool library." % (nm, d, t["name"], reach, reach))
             try:
-                inner = op_.makeOffset2D(-(t["bushing_od"] / 2.0 + 0.05), 0, False, False, False)
+                inner = G.offset2d(op_, -(t["bushing_od"] / 2.0 + 0.05), 0)
                 too_small = inner.isNull() or inner.Area < 1e-3
             except Exception:
                 too_small = False

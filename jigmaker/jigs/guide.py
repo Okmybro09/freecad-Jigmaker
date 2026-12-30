@@ -4,7 +4,7 @@ import math
 import FreeCAD as App
 import Part
 
-from ..geom.base import (Z, analytic, extrude, fuse2d, grow, has_flat_base, is_boxlike, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
+from ..geom.base import (Z, analytic, extrude, fuse2d, grow, has_flat_base, is_boxlike, offset2d, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
@@ -647,7 +647,7 @@ def build_one(stock_shape, ops, direction, p):
         if prof:
             sec = fuse2d(prof)
             try:
-                sec = sec.makeOffset2D(clr, 2, False, False, False)
+                sec = offset2d(sec, clr, 2)
             except Exception:
                 pass
             xa = (xs0 - clr) if stop else (jx0 - 1.0)

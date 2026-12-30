@@ -476,10 +476,18 @@ class Wire(Shape):
 def _discretize(curve, Number=None, Distance=None):
     if Number is None and Distance is None:
         Number = 100
+    # keywords: OCP 8 lists the float (spacing) overload first, so a bare 36 meant "every 36 mm" - a small
+    # circle came back as 2 points and round-bar spans read as 0
     if Number is not None:
-        u = GCPnts_UniformAbscissa(curve, int(Number))
+        try:
+            u = GCPnts_UniformAbscissa(curve, theNbPoints=int(Number))
+        except TypeError:
+            u = GCPnts_UniformAbscissa(curve, int(Number))
     else:
-        u = GCPnts_UniformAbscissa(curve, float(Distance))
+        try:
+            u = GCPnts_UniformAbscissa(curve, theAbscissa=float(Distance))
+        except TypeError:
+            u = GCPnts_UniformAbscissa(curve, float(Distance))
     if not u.IsDone():
         return []
     return [_v(curve.Value(u.Parameter(i))) for i in range(1, u.NbPoints() + 1)]

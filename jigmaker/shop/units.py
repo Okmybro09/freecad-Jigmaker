@@ -38,7 +38,7 @@ def frac_in(mm):
     return "%.3f" % x
 
 
-_MM = re.compile(r'(?<!" \()(?<!", )(?<![A-Za-z0-9_.-])(\d+(?:\.\d+)?) ?mm\b(?!\s*\(\d*\.?\d+")(?![23])')
+_MM = re.compile(r'(?<!" \()(?<!", )(?<![A-Za-z0-9_.-])(-?\d+(?:\.\d+)?) ?mm\b(?!\s*\(\d*\.?\d+")(?![23])')
 _RANGE = re.compile(r'(?<!" \()(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?) ?mm\b(?!\s*\(\d*\.?\d+")(?![23])')
 _BRACKETED = re.compile(r'\((\d+(?:\.\d+)?) ?mm\)')
 
@@ -53,6 +53,7 @@ def localize(text, units):
                           '(%.3f", %s mm)' % (float(m.group(1)) / IN, m.group(1)), text)
     text = _RANGE.sub(lambda m: '%.3f-%.3f" (%s-%s mm)' % (float(m.group(1)) / IN, float(m.group(2)) / IN,
                                                            m.group(1), m.group(2)), text)
+    # a leading minus is a negative length ("move -2 mm"); one after a letter or digit is a name or range ("M6-1")
     return _MM.sub(lambda m: '%.3f" (%s mm)' % (float(m.group(1)) / IN, m.group(1)), text)
 
 

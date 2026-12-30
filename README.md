@@ -12,6 +12,31 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.16: every kind of Hole, U-channels and V-notches
+
+Tested with a matrix of 55 PartDesign Hole cases in the real FreeCAD 26.3 (tests/hole_matrix.py): plain,
+stepped, reversed, on an angled face, through a tube and in patterns, with every thread standard and every
+counterbore / countersink screw standard FreeCAD offers. 52 pass; 3 are known limits (below). Fixed:
+
+- **Threaded holes are tapped, not countersunk.** A threaded Hole with a modelled countersink was read as a
+  countersink only, and Add suggested skipped the tap. Threads in Polar / Linear / Mirrored / MultiTransform
+  copies are tapped too, NPT is read by name, and angled holes are tapped along their own axis.
+- **Threads Jig Maker can't tap are said so**: left-hand, British (BSP / BSW / BSF) and tyre-valve threads get a
+  note to cut them by hand instead of a wrong tap.
+- **The tap drill is named from your drill set** - "not in your set" when you don't have it.
+- **Counterbores for every ISO screw size**: metric end mills 2-20, 22, 24 and 25 mm are in the tool library (an
+  ISO 4762 + washer M6 counterbore needs 15 mm). Saved libraries get the new sizes.
+- **A hole through both walls of a U-channel** makes an E-shaped drill guide: plastic in front, in the channel and
+  behind, with the bore open the whole way. It used to warn "0.00 mm of metal" (JM-W425) because it plugged the
+  gap between the walls.
+- **A V-notch sawn into a bar** says the right depth - a 5 mm deep notch read "saw 31.8 mm deep" - and names the
+  slant: "from the top-right, 45 degrees off vertical".
+- **Negative lengths in inch jobs** are converted too.
+- Faster checking on parts with many holes or a big pocket.
+
+Known limits: a Counterdrill Hole needs a cutter you'd buy for it; a tapered Hole isn't read as a hole; a blind
+hole square to a sloped face gets a guide that doesn't reach the face.
+
 ## What's new in 1.9.15: inches all the way through
 
 Tested in the real FreeCAD 26.3 window with FreeCAD set to inches and a brand-new profile (the 1/4" x 1" bar

@@ -916,6 +916,40 @@ def run_countersink_drawn_narrowing_down_reads_90(doc):
 
 
 @case
+def run_v_notch_in_an_existing_bar_saw_depth(doc):
+    """A 90-degree V-notch 5 deep across the top of a bar you already have (Existing solid), both sides picked for a
+    Saw cut: each fence said "saw 31.8 mm deep" - measured to the bar's farthest corner along the slant, not to
+    where the cut's own plane leaves the bar (7.07 mm along the slope) - and "from the direction (0.71, -0.00,
+    0.71)". Now about 6.8 deep (the blade runs 0.3 into the waste) and "top-right, 45 degrees off vertical"."""
+    import re
+    before = Part.makeBox(80, 20, 10)
+    w = Part.makePolygon([V(35, -1, 10.01), V(45, -1, 10.01), V(40, -1, 5), V(35, -1, 10.01)])
+    after = before.cut(Part.Face(w).extrude(V(0, 22, 0)))
+    b = doc.addObject("Part::Feature", "BarBefore")
+    b.Shape = before
+    a = doc.addObject("Part::Feature", "BarAfter")
+    a.Shape = after
+    j = jm.new_job(a, doc)
+    j.Stock.StockType = "Existing solid"
+    j.Stock.Source = b
+    doc.recompute()
+    faces = ["Face%d" % i for i, f in enumerate(after.Faces, 1)
+             if abs(f.normalAt(0, 0).x) > 0.3 and abs(f.normalAt(0, 0).z) > 0.3]
+    assert len(faces) == 2, faces
+    jm.add(j, OPS.SawCut, direction="+Z (Top)", faces=faces)
+    doc.recompute()
+    jm.generate(j)
+    doc.recompute()
+    notes = [n for x in jm.jigs(j) for n in x.Notes if n.startswith("cut ")]
+    assert len(notes) == 2, notes
+    for n in notes:
+        d = float(re.search(r"saw ([\d.]+) mm deep", n).group(1))
+        assert 6.0 < d < 7.2, n
+        assert "45 degrees off vertical" in n and "direction (" not in n, n
+    return j, {}
+
+
+@case
 def run_your_own_drill_keeps_the_other_holes_suggested(doc):
     """One hole drilled by your own Drill operation (the end hole of the 1/4" bar sample, from the left), then Add
     suggested with "Drill the 4 hole(s)" ticked: the other three got nothing - any Drill of yours stopped the

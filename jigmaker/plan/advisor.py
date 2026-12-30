@@ -34,6 +34,23 @@ def _units(job):
     return "inch" if settings.get("Units") == "inch" else "mm"
 
 
+CBORE_OVER = 0.3          # mm: an end mill this much bigger still makes a screw head's counterbore
+
+
+def _end_mill_over(lib, d):
+    """The smallest end mill from d - 0.05 to d + CBORE_OVER (11 mm -> 7/16", FreeCAD's ISO 14583 12.6 -> 1/2")."""
+    ems = [t for t in TL.of_kind(lib, "End mill") if d - 0.05 <= t["diameter"] <= d + CBORE_OVER]
+    return min(ems, key=lambda t: t["diameter"]) if ems else None
+
+
+def _my_drills():
+    try:
+        from ..shop import settings
+        return settings.get("MyDrills")
+    except Exception:
+        return ""
+
+
 def _f(units):
     return (lambda mm: '%.3f"' % (mm / 25.4)) if units == "inch" else (lambda mm: "%.2f mm" % mm)
 
@@ -63,10 +80,25 @@ def job_plan(job):
         stock = None if rework or st is None or st.Shape.isNull() else st.Shape
     except Exception:
         stock = None
-    pl = plan(part_shape(job.Model), stock)
+    pl = plan(part_shape(job.Model), stock, allow_round=round_stock(job))
     if rework:
         pl["features"], pl["outline"] = [], None        # reworking a finished part: only its new holes
     return pl, stock, rework
+
+
+ROUND_PROFILES = ("Round bar", "Round tube")
+
+
+def round_stock(job):
+    """False when the job's stock is standard stock that isn't round (flat bar, plate, square...): a round part
+    from it is shaped like a plate, not turned-and-sliced like one from round bar."""
+    st = getattr(job, "Stock", None)
+    try:
+        if st is not None and str(st.StockType).startswith("Standard"):
+            return st.Profile in ROUND_PROFILES
+    except Exception:
+        pass
+    return True
 
 
 def cutoff_room(job):
@@ -231,7 +263,7 @@ def thread_chamfer(h, t):
     return bool(h.csinks) and all(c[0] <= 1.35 * t["diameter"] + 0.5 for c in h.csinks)
 
 
-def tap_ream(holes, lib=None, units=None, modelled=None):
+def tap_ream(holes, lib=None, units=None, modelled=None, drill_set=None, my_drills="", declined=()):
     """Holes that look threaded or reamed: [(key, kind, tool, side, [hole keys], text, ticked)].
     modelled = {hole key: (tap, feature)} from Threaded Hole features (plan/threads): tapped for sure.
     Otherwise threads are ticked when the hole is modelled at a common thread's tap drill; holes only near a
@@ -239,8 +271,12 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
     chamfer doesn't stop a hole being a thread."""
     lib = lib if lib is not None else TL.load()
     modelled = modelled or {}
+    declined = set(declined or ())
     groups = {}
     for h in holes:
+        if h.key in declined:
+            continue                  # threaded, but not a thread the library can tap (left-hand, BSW...): a
+            #                           size-matched tap would be the wrong one - the note says to tap it by hand
         side = tap_side(h) if h.key in modelled else hole_side(h)
         if side is None or h.open_side or (h.cbore_info and h.key not in modelled):
             continue                  # a screw head's counterbore (unless it's over a modelled thread), a slot's end
@@ -268,7 +304,19 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
             g = groups.setdefault((kind, t["name"], side, sure, ""), [t, [], sure, None])
             g[1].append(h)
     out = []
-    fu = _f(units if units in ("mm", "inch") else "mm")
+    fu0 = _f(units if units in ("mm", "inch") else "mm")
+
+    def tap_dr(t):
+        """The drill from your set the tap will get (7/64" from a fractional set for a 6-32, not #36's 0.106")."""
+        if drill_set:
+            try:
+                from ..shop import drills as DR
+                from ..shop.units import localize
+                name, mm, _pct, in_set = DR.tap_drill(t, drill_set, my_drills)
+                return localize(name, units) if in_set else fu0(mm) + " (not in your set)"
+            except Exception:
+                pass
+        return fu0(t["tap_drill"])
     dia_of = (lambda h: 'Ø%.3f"' % (h.diameter / 25.4)) if units == "inch" else (lambda h: "Ø%.2f" % h.diameter)
     for (kind, name, side, _s, _m), (t, hs, sure, feat) in sorted(groups.items(),
                                                              key=lambda kv: kv[0][:3] + (not kv[0][3],)):
@@ -276,19 +324,19 @@ def tap_ream(holes, lib=None, units=None, modelled=None):
         chamf = " (their countersinks are the thread's entry chamfer)" if any(h.csinks for h in hs) else ""
         if kind == "tap" and feat and str(feat).startswith("modelled thread"):
             text = ("Thread %d hole(s) (%s) %s from %s - a %s: drill %s and tap in one setup%s"
-                    % (len(hs), dia, t["thread"], side, feat, fu(t["tap_drill"]), chamf))
+                    % (len(hs), dia, t["thread"], side, feat, tap_dr(t), chamf))
         elif kind == "tap" and feat:
             text = ("Thread %d hole(s) (%s) %s from %s - modelled threaded (%s): drill %s and tap in one "
-                    "setup%s" % (len(hs), dia, t["thread"], side, feat, fu(t["tap_drill"]), chamf))
+                    "setup%s" % (len(hs), dia, t["thread"], side, feat, tap_dr(t), chamf))
         elif kind == "tap" and sure:
             text = ("Thread %d hole(s) (%s) %s from %s? They're the tap drill size%s - tick if they're threaded: "
                     "drilled %s and tapped in one setup. (A plain hole can't say; model it with the Hole tool, "
                     "Threaded ticked, and it's tapped without asking.)" % (len(hs), dia, t["thread"], side, chamf,
-                                                                          fu(t["tap_drill"])))
+                                                                          tap_dr(t)))
         elif kind == "tap":
             text = ("Thread %d hole(s) (%s) %s from %s? Their size is close to that thread - tick only if they "
                     "are threaded (they'll be drilled %s first)" % (len(hs), dia, t["thread"], side,
-                                                                        fu(t["tap_drill"])))
+                                                                        tap_dr(t)))
         else:
             text = ("Ream %d hole(s) (%s) from %s with the %s - tick only for an accurate fit (dowel pins, a "
                     "shaft): it drills undersize, then reams" % (len(hs), dia, side, name.replace("Reamer ", "")))
@@ -441,10 +489,12 @@ def groups(job):
     if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
         out.append(("outline", "Cut the outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""), True))
     try:
-        modelled, notes = THR.modelled_threads(job, allh)
+        modelled, notes, declined = THR.thread_features(job, allh)
     except Exception:
-        modelled, notes = {}, []
-    for key, kind, t, side, keys, text, sure in tap_ream(allh, units=_units(job), modelled=modelled):
+        modelled, notes, declined = {}, [], set()
+    for key, kind, t, side, keys, text, sure in tap_ream(allh, units=_units(job), modelled=modelled,
+                                                         drill_set=getattr(job, "DrillSet", None),
+                                                         my_drills=_my_drills(), declined=declined):
         out.append((key, text, sure))
     for key, t, side, keys, text, sure in mill_holes(allh):
         out.append((key, text, sure))
@@ -534,9 +584,9 @@ def _hole_groups(job, pl, lib, units):
         modelled = {}
     groups = {}
     for h in allh:
-        if h.key in milled:
-            continue
         m = modelled.get(h.key)
+        if h.key in milled and not m:
+            continue                  # (a threaded flat-bottom hole is milled flat AND tapped: asked about too)
         side = (tap_side(h) if m else hole_side(h)) or "+Z (Top)"
         k = (side, round(h.diameter, 2), m[0]["name"] if m else "", bool(h.cbore_info))
         groups.setdefault(k, [side, [], m])[1].append(h)
@@ -822,7 +872,7 @@ def add_suggested(job, only=None, answers=None):
                 cbs = [t for t in TL.of_kind(lib, "Counterbore") if abs(t["diameter"] - dcb) <= 0.3 and
                        (not t.get("pilot") or dh - 0.5 <= t["pilot"] <= dh + 0.05)]
                 cb = min(cbs, key=lambda t: abs(t["diameter"] - dcb)) if cbs else None
-                em = TL.match_diameter(lib, "End mill", dcb, tol=0.05)
+                em = TL.match_diameter(lib, "End mill", dcb, tol=0.05) or _end_mill_over(lib, dcb)
                 keys = [h.key for h in allh if h.cbore_info and abs(h.diameter - dh) < 0.01 and
                         abs(max(h.cbore_info, key=lambda c: c[0])[0] - dcb) < 0.01]
                 if cb is not None or em is None:
@@ -850,19 +900,27 @@ def add_suggested(job, only=None, answers=None):
             t = TL.find(lib, tname or (q["extra"]["tap"] if base == "tap" else q["extra"]["reamer"]))
             if t is None:
                 continue
-            side = (tap_side(_hole(allh, keys[0])) if base == "tap" else hole_side(_hole(allh, keys[0]))) or \
-                "+Z (Top)"
-            made.append(program.add(job, OPS.Tap if base == "tap" else OPS.Ream, side, tool=t, holes=keys,
-                                    auto=True))
+            h0 = _hole(allh, keys[0])
+            side = tap_side(h0) if base == "tap" else hole_side(h0)
+            custom = None
+            if side is None:
+                # an angled hole (square to a slope): tapped / reamed along its own axis, like it's drilled - it
+                # was tapped straight down (+Z) from the top
+                ent = h0.best_entry(App.Vector(0, 0, 1))
+                custom = ent[1] if ent else None
+            made.append(program.add(job, OPS.Tap if base == "tap" else OPS.Ream, side or "+Z (Top)", custom,
+                                    tool=t, holes=keys, auto=True))
             drop += keys                         # the tap / ream operation drills its own pilot
         _drop_from_drills(job, drop, made)
         _drop_from(job, skipped, made, (OPS.Countersink, OPS.Counterbore, OPS.MillBushing))
     # taps / reamers you ticked: their operation drills the right pilot, so the drill ops leave those holes
     try:
-        modelled, _n = THR.modelled_threads(job, allh, lib)
+        modelled, _n, declined = THR.thread_features(job, allh, lib)
     except Exception:
-        modelled = {}
-    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job), modelled)
+        modelled, declined = {}, set()
+    for key, kind, t, side, keys, text, _sure in [x for x in tap_ream(allh, lib, _units(job), modelled,
+                                                                     getattr(job, "DrillSet", None), _my_drills(),
+                                                                     declined)
                                                   if want(x[0]) and answers is None]:
         made.append(program.add(job, OPS.Tap if kind == "tap" else OPS.Ream, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:
