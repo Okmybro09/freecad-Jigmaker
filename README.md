@@ -12,6 +12,47 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.17: modifying a part you already have
+
+Tested with a new suite of 35 jobs on parts you have (tests/rework.py) and 7 made the PartDesign way
+(tests/rework_pd.py): a drilled plate, an L bracket, square and round bar, a U-channel, a rectangular tube and a
+STEP import, each getting the changes you'd make at the bench, plus the setup mistakes. All pass in the real
+FreeCAD 26.3, and in its window: Edit > Duplicate selection on a Body, change the copy, Existing solid in the
+Stock panel, Add suggested, Generate jigs. Fixed:
+
+- **Add suggested plans the change, not just new holes.** With Stock = Existing solid it compares the finished
+  part with the part you have and programs only what's different: notches, steps and rebates, slots and windows,
+  pockets, an end sawn off, rounded or chamfered corners, a V-notch, a flat on a round bar. Before, a part you have
+  only ever got its new holes - a notch got nothing at all.
+- **Straight new edges are sawn in a flush-cut block** (a corner notch, an end sawn shorter) - no straightedge
+  tool to measure. Sloped faces (a V-notch, a chamfer) go in a block that holds the part tilted, so you saw
+  straight down to the line; a thin one is just filed flush.
+- **Existing holes are left alone** - unless the finished part changes them: drilled out bigger, a countersink
+  or counterbore added, or (with the original Body as the before) a plain hole made Threaded. A threaded hole the
+  part already has isn't tapped again.
+- **Countersinking an existing hole** sank the cutter from the bottom of the new cone - 4 mm into the part.
+- **Setup mistakes are said plainly**: a before copy that was moved, or a finished part with added metal
+  (JM-E115 - Jig Maker only takes metal away, and nothing is suggested until it fits); before and after the same
+  (JM-W208, "nothing to cut"); a plain copy as the before of a part with threaded holes (JM-W209 - it can't tell
+  whether they're tapped yet).
+- **The Stock panel picks the part as it is now by itself** when you choose Existing solid, and its list shows
+  whole parts only - the features inside a Body (a Pad is the part before its later features: picked by mistake it
+  was a part with no holes yet) are gone from it.
+- **Saw blocks for a tilted part fit**: the socket was up to 0.4 mm too small along a slanted bar, and on a drilled
+  bar it couldn't be made at all (the job fell back to slow saw fences - a V-notch took 80 s, now 6 s).
+- A part you have from a STEP file with modelled threads: planning took over 10 minutes, a drill guide over 2 -
+  now about a minute each.
+
+### Modifying a part you have
+
+1. Select the part's Body and use **Edit > Duplicate selection** (answer OK). Change the copy - add the holes,
+   pockets, notches - and leave the original as it is: it's the part as it is now. (Part > Create simple copy works
+   too, but a plain copy loses which holes are threaded.)
+2. Select the **copy** and click **New jig job**.
+3. Double-click **Stock**, choose **Existing solid**: the original is picked for you. OK.
+4. **Add suggested operations** (or Auto-program), **Generate jigs**. Only what's different is cut, and the jigs sit
+   on your part as it is at each step.
+
 ## What's new in 1.9.16: every kind of Hole, U-channels and V-notches
 
 Tested with a matrix of 55 PartDesign Hole cases in the real FreeCAD 26.3 (tests/hole_matrix.py): plain,
@@ -766,8 +807,10 @@ Every job goes the same way, and the setup sheet is laid out in these stages:
 4. **Choose stock** if the suggested bar isn't what you have:
    * *Standard stock*: inch or metric catalog sizes, auto-sized, with a cut list
    * *Custom shape*: block, round, tube, angle or channel, by dimensions
-   * *Part – some holes already made*: when you're modifying a part you already have
-   * *Existing solid*, *Part (holes filled)*, or an oversize *Bounding box*
+   * *Existing solid*: when you're modifying a part you already have - pick it as it is now (see "Modifying a
+     part you have" above): only what's different is cut
+   * *Part – some holes already made*: a part you have that only gets new holes - tick the ones it has
+   * *Part (holes filled)*, or an oversize *Bounding box*
 5. **Program it:** **Auto-program** walks through the part one question at a time in the task panel, lighting up the faces it's asking about: for each side and step - saw then file flush, saw only, file it down or skip; for each group of holes - plain, threaded (pick the tap; a modelled thread is measured from a 2D section) or reamed. **Add suggested operations** offers each stage as a group you tick instead. Or add operations yourself: **Cut**, **Drill**, **Tap** on the toolbar, everything else under **More operations...**. Order matters: each operation works on the stock the ones before it leave, and holes drilled earlier become **locating pegs** for later jigs.
 6. **Generate jigs:** operations are grouped into physical jigs, one per kind of guide and side. Double-click a jig to change how it fits and looks: clearance, walls, printed holes or steel bushings, pegs, labels, clamp tabs, jig style.
 7. **How to use the jigs (step by step):** every jig and saw block numbered in order, standing as you clamp it,
@@ -885,6 +928,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-E102` | The stock has no shape | Double-click Stock, choose a stock type and size, then recompute (Ctrl+R). |
 | `JM-E104` | The part sticks out of the stock | Choose bigger stock, or check the part sits where you expect (Stock > Alignment / FlushCorner). |
 | `JM-E105` | No catalog size is big enough | Pick another profile or catalog, or use Custom shape / Bounding box for the stock. |
+| `JM-E115` | The finished part doesn't fit inside the part you have | Pick the part as it is now in Source, at the same place as the finished part (copy it - don't move the copy). Jig Maker only takes metal away. |
 | `JM-E106` | Existing-solid stock has no solid picked | Double-click Stock and pick the solid to use in Source. |
 | `JM-E107` | Rework stock with no existing holes ticked | Double-click Stock and tick the holes your part already has. |
 | `JM-E103` | The stock doesn't suit the part | Read the rest of the message, then double-click Stock to change it. |
@@ -905,6 +949,8 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W127` | Walls thinner than the printer can do well | Raise Walls / clearance settings on the jig, or check your nozzle size. |
 | `JM-W128` | Couldn't check the jigs are printable | Recompute and run Check job again; send a problem report if it repeats. |
 | `JM-W201` | Broken links were repaired | Recompute (Ctrl+R) before trusting the jigs. |
+| `JM-W208` | The finished part is the same as the part you have | In Source pick the part as it is now, and make the job from the changed copy. |
+| `JM-W209` | Threaded holes on a plain copy: tapped already or not? | Add a Tap operation for them if they aren't tapped yet, or pick the original Body (with its Hole features) in Source. |
 | `JM-W202` | No operations yet | Press Add suggested operations or use the operation toolbars. |
 | `JM-W203` | A hole isn't drilled by any operation | Add a Drill operation from that side, or tick the hole in an existing one. |
 | `JM-W204` | Material is left that no operation cuts | Add the operation the message suggests (saw cut, filing guide, Dremel pocket...). |

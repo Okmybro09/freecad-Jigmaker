@@ -940,12 +940,15 @@ def run_v_notch_in_an_existing_bar_saw_depth(doc):
     doc.recompute()
     jm.generate(j)
     doc.recompute()
-    notes = [n for x in jm.jigs(j) for n in x.Notes if n.startswith("cut ")]
+    # flush-cut blocks since 1.9.17 (they used to fail on the tilted bar's socket and fall back to fences)
+    notes = [n for x in jm.jigs(j) for n in x.Notes if n.startswith(("cut ", "block "))]
     assert len(notes) == 2, notes
     for n in notes:
-        d = float(re.search(r"saw ([\d.]+) mm deep", n).group(1))
+        m = re.search(r"saw ([\d.]+) mm deep", n) or re.search(r"\(([\d.]+) mm deep\)", n)
+        d = float(m.group(1))
         assert 6.0 < d < 7.2, n
         assert "45 degrees off vertical" in n and "direction (" not in n, n
+    assert any(x.Notes and "saw blocks" in x.Notes[0] for x in jm.jigs(j)), "fell back to saw fences"
     return j, {}
 
 

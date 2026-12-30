@@ -207,6 +207,41 @@ def thread_features(job, holes, lib=None):
     return out, notes + n2, declined
 
 
+def threaded_in(model, holes):
+    """Keys of the holes a Threaded PartDesign Hole of this model's body makes (its pattern copies too), by place -
+    any size: for telling which of a part's holes its before already had threaded."""
+    feats, body = hole_features(model)
+    out = set()
+    for ft in feats:
+        if not getattr(ft, "Threaded", False):
+            continue
+        shapes = _tool_shapes(getattr(ft, "AddSubShape", None), body, ft) + _pattern_cuts(body, ft)
+        for h in holes:
+            if any(_inside(sh, h.point(0.5 * (h.t0 + h.t1))) for sh in shapes):
+                out.add(h.key)
+    return out
+
+
+def rework_threads(job, holes, lib=None):
+    """A part you're modifying (Existing solid): (keys of holes the finished part's Hole features thread that the
+    before's don't - to tap now; keys threaded in the finished part where the before is a plain shape, so whether
+    they're tapped already can't be told)."""
+    st = getattr(job, "Stock", None)
+    src = getattr(st, "Source", None) if st is not None else None
+    if src is None:
+        return set(), set()
+    try:
+        now = set(thread_features(job, holes, lib)[0])
+    except Exception:
+        return set(), set()
+    if not now:
+        return set(), set()
+    feats, _body = hole_features(src)
+    if not _body_of(src):
+        return set(), now                 # a simple copy: no features to tell by
+    return now - threaded_in(src, holes), set()
+
+
 def modelled_threads(job, holes, lib=None):
     """{hole key: (tap, feature label)} for holes a Threaded Hole feature made (and its pattern copies) or a
     measured helix; plus [notes] for features that couldn't be used."""

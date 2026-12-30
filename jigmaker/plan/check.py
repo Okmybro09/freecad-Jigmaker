@@ -94,8 +94,12 @@ def check_job(job):
     ops = tree.operations(job)
     if job.Model is not None and not ops:      # nothing programmed yet: suggestions only - nothing is added
         try:
-            out += [("ok", "Suggested: " + a) for a in advisor.advise(job)]
-            out.append(("ok", "Press Add suggested operations to add these (faces already picked), or add your own."))
+            adv = advisor.advise(job)
+            nothing = len(adv) == 1 and (adv[0].startswith("Nothing to cut") or "doesn't fit inside" in adv[0])
+            out += [("ok", ("" if nothing else "Suggested: ") + a) for a in adv]
+            if not nothing:
+                out.append(("ok", "Press Add suggested operations to add these (faces already picked), or add your "
+                                  "own."))
         except Exception:
             pass
     st, m = job.Stock, job.Model
@@ -116,7 +120,19 @@ def check_job(job):
             else:
                 size = "%.1f x %.1f x %.1f mm" % (bb.XLength, bb.YLength, bb.ZLength)
             out.append(("ok", "Part %s, stock: %s" % (size, stock_text(job) or st.StockType)))
-    if not ops:
+    try:
+        unsure = _unsure_threads(job)
+    except Exception:
+        unsure = 0
+    if unsure:
+        out.append(("warn", "%d threaded hole(s) the part you have already has a hole for: Source is a plain copy, "
+                            "so Jig Maker can't tell whether they're tapped yet - add a Tap operation for them if "
+                            "not (or pick the original Body in Source)." % unsure))
+    same = _same_as_before(job)
+    if same:
+        out.append(("warn", "The finished part is the same as the part you have (%s) - nothing to cut. In Source "
+                            "pick the part as it is now, and make the job from the changed copy." % same))
+    elif not ops:
         out.append(("warn", "No operations yet - press Add suggested operations or use the operation toolbars."))
     for o in tree.active_operations(job):
         out += [("warn", "%s: %s" % (o.Label, w)) for w in o.Warnings]
@@ -373,3 +389,36 @@ def problem_report():
             codes.append(c)
     lines.insert(3, "Error codes: %s" % (", ".join(codes) if codes else "none"))
     return "\n".join(lines + errs)
+
+
+def _same_as_before(job):
+    """The Source's label when a part you're modifying (Existing solid) is the same shape as the finished part."""
+    st = getattr(job, "Stock", None)
+    try:
+        if st is None or st.StockType != "Existing solid" or st.Source is None or job.Model is None:
+            return None
+        a, b = P.part_shape(job.Model), st.Shape
+        if abs(a.Volume - b.Volume) < 0.05 and b.cut(a).Volume < 0.05:
+            return st.Source.Label
+    except Exception:
+        pass
+    return None
+
+
+def _unsure_threads(job):
+    """How many holes the finished part threads that the part you have (a plain copy, no features) already has a
+    hole for, with no Tap operation for them."""
+    st = getattr(job, "Stock", None)
+    if st is None or st.StockType != "Existing solid" or st.Source is None or st.Shape.isNull():
+        return 0
+    from ..geom import holes as H
+    from . import threads as THR
+    hs = H.find_holes(P.part_shape(job.Model))
+    keys = THR.rework_threads(job, hs)[1]
+    if not keys:
+        return 0
+    tapped = set()
+    for o in tree.active_operations(job):
+        if isinstance(o.Proxy, OPS.Tap):
+            tapped.update(h.key for h, *_ in o.Proxy.selected(o))
+    return len([h for h in hs if h.key in keys and h.key not in tapped and not H.still_to_drill(h, st.Shape)])

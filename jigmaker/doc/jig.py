@@ -242,13 +242,61 @@ def frame_of(text):
 
 
 def jig_stock(jig):
-    """The stock as it is when this jig is used: earlier saw / router cuts already taken off."""
+    """The stock as it is when this jig is used: earlier saw / router cuts already taken off. A part you're
+    modifying (Existing solid) keeps its plain holes - a jig can peg into them - but its modelled threads are
+    filled to the major diameter: a jig never goes into a thread, and building round a STEP part's spline thread
+    faces took minutes a jig."""
+    sh = None
     for op in jig.Operations or []:
         try:
-            return OPS.work_stock(op)
+            sh = OPS.work_stock(op)
         except Exception:
-            break
-    return jig.Stock.Shape
+            pass
+        break
+    if sh is None:
+        sh = jig.Stock.Shape
+    try:
+        if str(getattr(jig.Stock, "StockType", "")) == "Existing solid":
+            return _threads_filled(sh)
+    except Exception:
+        pass
+    return sh
+
+
+_FILLED = {}
+
+
+def _threads_filled(sh):
+    from ..geom import holes as H
+    try:
+        key = (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces))
+    except Exception:
+        return sh
+    if key in _FILLED:
+        return _FILLED[key]
+    out = sh
+    try:
+        threaded = [h for h in H.find_holes(sh) if getattr(h, "thread", None) is not None or _spline_walls(sh, h)]
+        if threaded:
+            out = H.fill_holes(sh, threaded)       # only these: the plain holes stay open for pegs
+    except Exception:
+        out = sh
+    if len(_FILLED) > 32:
+        _FILLED.clear()
+    _FILLED[key] = out
+    return out
+
+
+def _spline_walls(sh, h):
+    for nm in h.faces:
+        try:
+            f = sh.Faces[int(nm[4:]) - 1]
+            if f.Surface.__class__.__name__ not in ("Cylinder", "Cone", "Plane"):
+                return True
+        except Exception:
+            pass
+    return False
+
 
 
 def locate_on_datum_edges(jig):

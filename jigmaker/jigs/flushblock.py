@@ -62,13 +62,108 @@ def footprint(stock_local, z_lo, z_hi):
         return None
     f = f.copy()
     f.translate(App.Vector(0, 0, -_tbb(f).ZMin))
-    fs = f.Faces
+    # a fuse can leave a sliver face beside the outline (0.02 mm2 on a tilted, drilled bar): not part of it
+    big = max([x.Area for x in f.Faces] or [0.0])
+    fs = [x for x in f.Faces if x.Area > max(0.5, 1e-3 * big)]
+    if len(fs) == 1:
+        return fs[0]
     if len(fs) > 1:
         try:
             f = Part.makeCompound(fs).fuse(fs[0]).removeSplitter()
+            fs2 = [x for x in f.Faces if x.Area > max(0.5, 1e-3 * big)]
+            if len(fs2) == 1:
+                return fs2[0]
         except Exception:
             pass
     return f
+
+
+def projected_footprint(stock_local, z_lo, z_hi):
+    """footprint() exactly, for a part held tilted (a block for a sloped face): its flat faces between z_lo and
+    z_hi dropped straight down and merged, plus the sections for any curved ones. Sections at a few heights miss
+    what a tilted bar shows between them - the socket came out up to 0.4 mm too small all along the bar."""
+    try:
+        bb = _tbb(stock_local)
+        box = Part.makeBox(bb.XLength + 2, bb.YLength + 2, z_hi - z_lo, App.Vector(bb.XMin - 1, bb.YMin - 1, z_lo))
+        slab = stock_local.common(box)
+        faces, curved = [], False
+        for f in slab.Faces:
+            if not isinstance(f.Surface, Part.Plane):
+                curved = True
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            if abs(G.unit(f.normalAt(0.5 * (u0 + u1), 0.5 * (v0 + v1))).z) < 1e-6:
+                continue                          # a vertical face drops to a line: the others cover it
+            pts = []
+            for q in f.OuterWire.discretize(Distance=0.5):
+                q2 = App.Vector(q.x, q.y, 0)
+                if not pts or (q2 - pts[-1]).Length > 1e-4:
+                    pts.append(q2)
+            if len(pts) > 2 and (pts[0] - pts[-1]).Length < 1e-4:
+                pts.pop()
+            pts = _drop_collinear(pts)
+            if len(pts) < 3:
+                continue
+            try:
+                pf = Part.Face(Part.makePolygon(pts + [pts[0]]))
+                if pf.Area > 1e-3:
+                    faces.append(pf)
+            except Exception:
+                curved = True
+        if curved:
+            for z in G.z_levels(stock_local, z_lo, z_hi, 8):
+                for g in G.outer_faces(stock_local, z):
+                    g = g.copy()
+                    g.translate(App.Vector(0, 0, -z))
+                    faces.append(g)
+        if not faces:
+            return footprint(stock_local, z_lo, z_hi)
+        f = G.fuse2d(faces)
+        if f is None:
+            return footprint(stock_local, z_lo, z_hi)
+        f = f.copy()
+        f.translate(App.Vector(0, 0, -_tbb(f).ZMin))
+        if len([x for x in f.Faces if x.Area > 0.5]) > 1:
+            f = _merge_touching(f) or f
+        big = max([x.Area for x in f.Faces] or [0.0])
+        fs = [x for x in f.Faces if x.Area > max(0.5, 1e-3 * big)]
+        if len(fs) == 1:
+            # round voids filled: the part sits in the socket by its outside
+            return Part.Face(fs[0].OuterWire) if len(fs[0].Wires) > 1 else fs[0]
+        return f
+    except Exception:
+        return footprint(stock_local, z_lo, z_hi)
+
+
+def _drop_collinear(pts, tol=1e-4):
+    """A closed polygon's points without the ones on a straight run between their neighbours."""
+    out = list(pts)
+    changed = True
+    while changed and len(out) > 3:
+        changed = False
+        for i in range(len(out)):
+            a, b, c = out[i - 1], out[i], out[(i + 1) % len(out)]
+            ab, bc = b - a, c - b
+            if ab.Length < tol or bc.Length < tol or ab.cross(bc).Length <= tol * max(ab.Length, bc.Length):
+                if ab.Length < tol or bc.Length < tol or ab.dot(bc) > 0:
+                    out.pop(i)
+                    changed = True
+                    break
+    return out
+
+
+def _merge_touching(f):
+    """Flat faces that touch along an edge as one face (a 2D fuse can leave them side by side): as thin solids,
+    fused and unified, then the bottom face."""
+    try:
+        sol = [x.extrude(App.Vector(0, 0, 1)) for x in f.Faces if x.Area > 0.5]
+        u = sol[0].fuse(sol[1:]).removeSplitter()
+        bot = [x for x in u.Faces if abs(_tbb(x).ZMax - _tbb(f).ZMin) < 1e-6 and _tbb(x).ZLength < 1e-6]
+        if len(bot) == 1:
+            return bot[0]
+        return Part.makeCompound(bot) if bot else None
+    except Exception:
+        return None
 
 
 def _straight(face):

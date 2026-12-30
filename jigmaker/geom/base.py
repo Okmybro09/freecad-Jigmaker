@@ -405,7 +405,13 @@ def offset2d(face, d, join=0):
     """face.makeOffset2D(d) the way it's meant: d > 0 grows it, d < 0 shrinks it. Real FreeCAD offsets by the
     face's orientation - a section whose face came out reversed (a round bar's slices fused into one) grew INWARD:
     a sleeve's bore 14.75 mm in radius on a 15 mm bar, the jig 0.25 mm into the metal all round. So the result is
-    checked by its area and the offset turned round if it went the wrong way. Raises like makeOffset2D."""
+    checked by its area and the offset turned round if it went the wrong way. Raises like makeOffset2D.
+    A compound holding one face is offset as that face."""
+    try:
+        if not isinstance(face, Part.Face) and len(face.Faces) == 1:
+            face = face.Faces[0]
+    except Exception:
+        pass
     o = face.makeOffset2D(d, join, False, False, False)
     try:
         a0, a1 = face.Area, o.Area

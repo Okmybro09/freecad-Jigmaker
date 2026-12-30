@@ -8,6 +8,7 @@ from ..doc import operations as OPS
 from ..doc import stock as STK
 from ..geom import base as G
 from ..geom import holes as H
+from ..geom import faces as FACES
 from ..jigs import saw as JSAW
 from ..jigs import cutoff as JCO
 from ..shop import catalog as CAT, materials, tools as TL
@@ -61,8 +62,63 @@ def _side(n):
 
 # ====================================================================== reading the job
 
+_PLAN_CACHE = {}
+
+
+def _shape_sig(sh):
+    """Volume, area, face count and centre (not the quick BoundBox: it wobbles with the display mesh)."""
+    try:
+        if sh is None or sh.isNull():
+            return None
+        c = sh.CenterOfMass if hasattr(sh, "CenterOfMass") else None
+        return (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces)) + \
+            ((round(c.x, 2), round(c.y, 2), round(c.z, 2)) if c is not None else ())
+    except Exception:
+        return None
+
+
 def job_plan(job):
-    """(plan, stock shape or None, rework?) - the Stock is put back first if it was deleted."""
+    """(plan, stock shape or None, rework?) - the Stock is put back first if it was deleted. Remembered while the
+    part, the stock and the stock's settings stay the same: the summary, the groups, Add suggested and the walk-
+    through each ask (a part you're modifying from a STEP file took minutes a time)."""
+    try:
+        JOB.heal(job)
+    except Exception:
+        pass
+    key = None
+    try:
+        st = job.Stock
+        if st is not None and "Touched" in st.State:
+            st.recompute()              # (what _job_plan does anyway) - then the cache can answer
+        if st is not None and not (st.Shape.isNull() or "Touched" in st.State):
+            key = (getattr(job, "Name", ""), str(st.StockType), getattr(getattr(st, "Source", None), "Name", None),
+                   tuple(getattr(st, "ExistingHoles", []) or []), round_stock(job), _shape_sig(st.Shape),
+                   _shape_sig(part_shape(job.Model)), _thread_sig(job))
+    except Exception:
+        key = None
+    if key is not None and key in _PLAN_CACHE:
+        pl, stock, rework = _PLAN_CACHE[key]
+        return dict(pl, holes={ax: list(hs) for ax, hs in pl["holes"].items()}), stock, rework
+    out = _job_plan(job)
+    if key is not None:
+        if len(_PLAN_CACHE) > 32:
+            _PLAN_CACHE.clear()
+        _PLAN_CACHE[key] = out
+        pl, stock, rework = out
+        return dict(pl, holes={ax: list(hs) for ax, hs in pl["holes"].items()}), stock, rework
+    return out
+
+
+def _thread_sig(job):
+    """The Hole features' thread settings (a hole made Threaded changes the plan, not the shape)."""
+    try:
+        feats, _b = THR.hole_features(job.Model)
+        return tuple((f.Name, bool(getattr(f, "Threaded", False)), str(getattr(f, "ThreadSize", ""))) for f in feats)
+    except Exception:
+        return ()
+
+
+def _job_plan(job):
     try:
         JOB.heal(job)
     except Exception:
@@ -77,12 +133,26 @@ def job_plan(job):
     except Exception:
         pass
     try:
-        stock = None if rework or st is None or st.Shape.isNull() else st.Shape
+        stock = None if st is None or st.Shape.isNull() else st.Shape
     except Exception:
         stock = None
-    pl = plan(part_shape(job.Model), stock, allow_round=round_stock(job))
-    if rework:
-        pl["features"], pl["outline"] = [], None        # reworking a finished part: only its new holes
+    if rework and stock is not None:
+        # reworking a part you have: the stock IS the part as it is, so only what differs is planned (a notch,
+        # a step, a pocket, an end sawn off, a window) - its existing faces and holes are left alone
+        pl = plan(part_shape(job.Model), stock, allow_round=round_stock(job), rework=True)
+        # holes it already has (as big, with their countersinks / counterbores) aren't suggested again - unless
+        # the finished part's Hole feature threads one the before's doesn't (tap an existing hole)
+        try:
+            tap_now = THR.rework_threads(job, [h for hs in pl["holes"].values() for h in hs])[0]
+        except Exception:
+            tap_now = set()
+        pl["holes"] = {ax: [h for h in hs if h.key in tap_now or _still_to_make(h, stock)]
+                       for ax, hs in pl["holes"].items()}
+        pl["holes"] = {ax: hs for ax, hs in pl["holes"].items() if hs}
+    else:
+        pl = plan(part_shape(job.Model), None if rework else stock, allow_round=round_stock(job))
+        if rework:
+            pl["features"], pl["outline"] = [], None        # no before to compare with: only the holes
     return pl, stock, rework
 
 
@@ -190,7 +260,7 @@ def size_sides(job):
     """Where the stock is bigger than the part: [(side, mm extra, part face name)] - the faces to bring the
     stock down to (sawn when there's 3 mm or more, filed when less). Not for round parts or rework."""
     st = job.Stock
-    if st is None or STK.is_rework(st) or st.Shape.isNull():
+    if st is None or st.Shape.isNull() or (STK.is_rework(st) and not _has_before(job)):
         return []
     shape = part_shape(job.Model)
     sb, mb = _tbb(st.Shape), _tbb(shape)
@@ -355,6 +425,9 @@ def advise(job):
     """Plain-words advice for a part (judged against the job's stock). Nothing is added."""
     pl, stock, rework = job_plan(job)
     f = _f(getattr(job, "SheetUnits", "mm"))
+    if rework and STK.misfit(job.Stock):
+        return ["The finished part doesn't fit inside the part you have (see Check job): nothing is suggested until "
+                "it does - pick the part as it is now in Source, in the same place as the finished part."]
     out = []
     sx, sy, sz = pl["size"]
     rd = pl["round"]
@@ -396,6 +469,9 @@ def advise(job):
         if differs and pl.get("outline_file"):
             out.append("Rounded / chamfered corners: only a little metal, so straight to a Filing guide (saw the "
                        "corner off close to the line first if you like).")
+        elif differs and rework and pl.get("outline_straight") and not curved:
+            out.append("New straight edge(s) %s: Saw cut in a printed block, sawn and filed flush with its top." %
+                       ", ".join(pl["outline_straight"]))
         elif differs:
             out.append("A shaped outline: %s, then a Filing guide (or Sander radius for round ends round holes)." %
                        ("Dremel profile (it has curves)" if curved else "Straightedge cut (all straight edges)"))
@@ -425,10 +501,16 @@ def advise(job):
     if any(h.flat_bottom for h in [h for hs in pl["holes"].values() for h in hs]):
         out.append("Flat-bottom hole(s): Mill (bushing) - drill out, then plunge an end mill whose shank runs in a "
                    "steel bushing; a printed spacer sets the depth.")
+    if rework and pl.get("slopes"):
+        out.append("Sloped face(s) %s (a V-notch, a chamfer): Saw cut - the block holds the part tilted so you saw "
+                   "straight down to the line; a thin one is filed flush in its block instead." %
+                   ", ".join(pl["slopes"]))
+    if rework and not out:
+        out.append("Nothing to cut: the finished part is the same as the part you have (Source).")
     if not out:
         out.append("A plain part: pick the stock size; file / sand it to size.")
-    if rd:
-        out.append("Pins, punches, firing pins and other small hard parts: O1 drill rod, hardened and tempered after "
+    if rd and not rework:
+        out.append("Pins, punches, drifts and other small hard parts: O1 drill rod, hardened and tempered after "
                    "shaping (set Material to Tool steel - the sheet has the heat-treat steps).")
     return out
 
@@ -470,6 +552,9 @@ def groups(job):
             len(allh), ", ".join(sorted({"Ø" + f(h.diameter) for h in allh})),
             (" and " + " + ".join(extra)) if extra else ""), True))
     rd = pl["round"]
+    if not rd and rework and (pl.get("slopes") or pl.get("outline_straight")) and not pl["features"]:
+        out.append(("shaping", "Saw (or file) the new %s in printed blocks" % (
+            "sloped faces (a V-notch / chamfer)" if pl.get("slopes") else "straight edges"), True))
     if not rd and pl["features"]:
         n_steps = sum(1 for ft in pl["features"] if ft["kind"] == "step")
         n_pockets = len(pl["features"]) - n_steps
@@ -523,9 +608,70 @@ def mill_holes(holes, lib=None):
     return out
 
 
+def _still_to_make(h, stock):
+    """A hole of the after that the part you have hasn't got yet - or has smaller, or without its countersink /
+    counterbore."""
+    try:
+        if H.still_to_drill(h, stock):
+            return True
+        return bool(_steps_to_make(h, stock))
+    except Exception:
+        return True
+
+
+def _steps_to_make(h, stock):
+    """Countersinks / counterbores of hole h that the part you have hasn't got: [('csink' | 'cbore', i)]."""
+    a = G.unit(h.axis)
+    u = G.unit(a.cross(App.Vector(0, 0, 1)) if abs(a.z) < 0.9 else a.cross(App.Vector(1, 0, 0)))
+    w = a.cross(u)
+    out = []
+
+    def metal(r, t):
+        return any(stock.isInside(h.point(t) + d * r, 1e-4, False) for d in (u, u * -1.0, w, w * -1.0))
+    for i, (dmax, _ang, t0, t1) in enumerate(h.csinks or []):
+        # half way down the cone it's (r + R) / 2 across: a quarter of the way out from the hole is inside it
+        # whichever way the cone faces (sampled near its narrow end, the before's own metal round an existing
+        # countersink read as a countersink still to cut)
+        r = h.radius + 0.25 * (0.5 * dmax - h.radius)
+        if metal(r, 0.5 * (t0 + t1)):
+            out.append(("csink", i))
+    for i, (d, t0, t1) in enumerate(h.cbore_info or []):
+        if metal(0.5 * (h.radius + 0.5 * d), 0.5 * (t0 + t1)):
+            out.append(("cbore", i))
+    return out
+
+
+def _straightedge_tool(lib):
+    """The first straightedge tool in the library (its offset is measured on the bench - the op says so)."""
+    ts = TL.of_kind(lib, "Straightedge tool")
+    return ts[0] if ts else None
+
+
+def _slope_side(job, faces):
+    """The side the sloped faces look out to most (the saw comes in from there)."""
+    shape = part_shape(job.Model)
+    tot = App.Vector(0, 0, 0)
+    for nm in faces:
+        try:
+            _, n = FACES.face_frame(shape.Faces[int(nm[4:]) - 1])
+            tot = tot + n
+        except Exception:
+            pass
+    best = max(SIDES, key=lambda s_: (tot.x, tot.y, tot.z)[s_[1]] * s_[2])
+    return best[0]
+
+
+def _has_before(job):
+    """A part you're modifying with its before picked (Existing solid + Source): it can be sawn shorter /
+    narrower like a bar - the "before" is the bar."""
+    st = getattr(job, "Stock", None)
+    return st is not None and str(getattr(st, "StockType", "")) == "Existing solid" and \
+        getattr(st, "Source", None) is not None
+
+
 def _size_plan(job, rework):
     """size_sides without the bar end the cut-off saws off (when there's room for one)."""
-    if rework:
+    if rework and not _has_before(job):
         return []
     sides = size_sides(job)
     le = length_ends(job)
@@ -651,6 +797,11 @@ def questions(job):
                               ("chain", "Chain drill it, then file", "A row of drilled holes, the webs broken "
                                "out and filed to the line."),
                               ("skip", "Skip it", "")], "dremel", faces=names))
+    if not rd and rework and pl.get("slopes"):
+        qs.append(_q("feature:slopes", "%d sloped face(s) - a V-notch or chamfer" % len(pl["slopes"]),
+                     "Sawn in a printed block that holds the part tilted, so the blade goes straight down to the "
+                     "line; a thin one is just filed flush with the block's top.",
+                     _finish_options(5.0, "the sloped face(s)"), "saw_file", faces=list(pl["slopes"])))
     for side, hs, m in _hole_groups(job, pl, lib, units):
         d = hs[0].diameter
         keys = [h.key for h in hs]
@@ -771,6 +922,8 @@ def add_suggested(job, only=None, answers=None):
     each side / step's finish, each hole group's drill / tap (which) / ream / skip, and what's skipped.
     No jigs are generated. Returns the operations made."""
     pl, stock, rework = job_plan(job)
+    if rework and STK.misfit(job.Stock):
+        return []                   # a moved copy / added metal: planning against it cuts into the part
     qs, ans = None, {}
     if answers is not None:
         qs = questions(job)
@@ -953,15 +1106,35 @@ def add_suggested(job, only=None, answers=None):
             made.append(program.add(job, OPS.SanderRadius, side, auto=True))
         if sand and sand_only(job, pl):
             differs = False                         # the disc finishes every round end: nothing to file
+        straight_new = pl.get("outline_straight") if rework else None
+        if rework and differs and straight_new and not curved and not pl.get("outline_file") and not sand:
+            # a part you have: its new straight edges (a notch, a corner off) are sawn flush in a block and filed
+            # like any step - no straightedge tool to measure
+            if OPS.SawCut not in mine:
+                made.append(program.add(job, OPS.SawCut, side, tool=saw, faces=list(straight_new), auto=True))
+            differs = bool(pl.get("outline_curved"))
+            curved = differs
         if differs and not pl.get("outline_file") and not sand:   # small corners only: the file does them
             cls = OPS.DremelProfile if curved else OPS.Straightedge
             if cls not in mine:
                 th = {"X": _tbb(stock).XLength, "Y": _tbb(stock).YLength,
                       "Z": stock.BoundBox.ZLength}[pl["plate"]] if stock is not None else 0.0
                 made.append(program.add(job, cls, side, auto=True,
-                                        tool=_dremel_bit(job, lib, th) if cls is OPS.DremelProfile else None))
+                                        tool=_dremel_bit(job, lib, th) if cls is OPS.DremelProfile else
+                                        _straightedge_tool(lib)))
         if (windows or differs) and OPS.FileGuide not in mine:
             made.append(program.add(job, OPS.FileGuide, side, auto=True))
+    if rework and pl.get("slopes") and want("shaping") and OPS.SawCut not in mine:
+        # sloped new faces (a V-notch's sides, a chamfer): sawn in a block tilted to the slope, a thin one
+        # filed in its block instead (the saw plan decides)
+        a = ans.get("feature:slopes")
+        if a != "skip":
+            made.append(program.add(job, OPS.SawCut, _slope_side(job, pl["slopes"]), tool=saw,
+                                    faces=list(pl["slopes"]), auto=True))
+            try:
+                made[-1].Finish = FINISH_OF.get(a, JSAW.SAW_FILE)
+            except Exception:
+                pass
     for key, t, side, keys, text, _sure in [x for x in mill_holes(allh, lib) if want(x[0])]:
         made.append(program.add(job, OPS.MillBushing, side, tool=t, holes=keys, auto=True))
         for d in [x for x in program.operations(job) if isinstance(x.Proxy, OPS.Drill) and x.HoleSelection == "Manual"]:

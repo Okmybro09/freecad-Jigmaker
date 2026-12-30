@@ -20,6 +20,110 @@ TIP = ("Standard stock: bar / plate / tube from a catalog of stock sizes.\n"
        "Existing solid: your own stock shape, or a part you are modifying (holes it has aren't drilled again).")
 
 
+MISFIT = ("The finished part has metal the part you have hasn't (%.0f mm3 outside %s): the two must sit in the "
+          "same place - copy the part, change the copy, don't move it - and the finished part can only have metal "
+          "taken away (no bosses or added length).")
+
+
+def misfit(stock):
+    """A part you're modifying whose finished version doesn't fit inside it (moved copy, added metal)."""
+    return "the finished part has metal the part you have hasn't" in str(getattr(stock, "FitWarning", "")).lower()
+
+
+_OUT_CACHE = {}
+
+
+def _sig(sh):
+    # (the quick BoundBox wobbles with the display mesh: volume, area and face count only)
+    return (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces))
+
+
+def _sticks_out(part, stock, rework=False):
+    """GS.sticks_out, remembered for the same two shapes. rework: the finished part inside the part you have
+    shares most of its faces - a boolean through hundreds of identical faces took a minute on a STEP part - so
+    only the faces the change made are probed; the boolean (for the mm3) only when one really is outside."""
+    try:
+        key = (_sig(part), _sig(stock), rework)
+    except Exception:
+        return GS.sticks_out(part, stock)
+    if key not in _OUT_CACHE:
+        if len(_OUT_CACHE) > 64:
+            _OUT_CACHE.clear()
+        if rework and _inside_by_faces(part, stock):
+            _OUT_CACHE[key] = 0.0
+        else:
+            _OUT_CACHE[key] = GS.sticks_out(part, stock)
+    return _OUT_CACHE[key]
+
+
+def _inside_by_faces(part, stock, tol=0.02):
+    """Every face of the part is one of the stock's own (same area and centre) or lies in / on it."""
+    try:
+        pb, sb = part.BoundBox, stock.BoundBox
+        if pb.XMin < sb.XMin - 0.5 or pb.YMin < sb.YMin - 0.5 or pb.ZMin < sb.ZMin - 0.5 or \
+                pb.XMax > sb.XMax + 0.5 or pb.YMax > sb.YMax + 0.5 or pb.ZMax > sb.ZMax + 0.5:
+            return False
+        old = set()
+        for g in stock.Faces:
+            c = g.CenterOfMass
+            old.add((round(g.Area, 2), round(c.x, 2), round(c.y, 2), round(c.z, 2)))
+        for f in part.Faces:
+            c = f.CenterOfMass
+            if (round(f.Area, 2), round(c.x, 2), round(c.y, 2), round(c.z, 2)) in old:
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            for a in (0.15, 0.5, 0.85):
+                for b in (0.15, 0.5, 0.85):
+                    q = f.valueAt(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b)
+                    if f.isInside(q, 1e-4, True) and not stock.isInside(q, tol, True):
+                        return False
+        return True
+    except Exception:
+        return False
+
+
+def source_candidate(o, model=None):
+    """Can o be an Existing solid's Source: a whole solid - a Body, a Part feature, an import - not a feature
+    inside a Body (a Pad's shape is the part before its later features: picked by mistake it's a part with no
+    holes yet), not the job's own part, not a sketch."""
+    try:
+        if o is model or not hasattr(o, "Shape") or not o.Shape.Solids:
+            return False
+        tid = getattr(o, "TypeId", "")
+        if tid.startswith(("Sketcher::", "App::Origin", "PartDesign::Additive", "PartDesign::Subtractive")):
+            return False
+        par = o.getParentGeoFeatureGroup() if hasattr(o, "getParentGeoFeatureGroup") else None
+        if par is not None and getattr(par, "TypeId", "") == "PartDesign::Body":
+            return False
+        if model is not None and P.part_root(model) is o:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def guess_source(candidates, model):
+    """The candidate the finished part fits inside (nothing sticking out) with the least metal to take off - the
+    part as it is now, most likely. None if none fits."""
+    if model is None:
+        return None
+    part = part_shape(model)
+    best, waste = None, None
+    for o in candidates:
+        try:
+            sh = o.Shape
+            if sh.isNull() or _sticks_out(part, sh, rework=True):
+                continue
+            w = sh.Volume - part.Volume
+            if w < 0.05:
+                continue                    # the same part: nothing to cut
+            if waste is None or w < waste:
+                best, waste = o, w
+        except Exception:
+            continue
+    return best
+
+
 class Stock(P.Proxy):
     def setup(self, obj):
         P.add_part_link(obj, "Model", "Stock", "Finished part")
@@ -82,8 +186,10 @@ class Stock(P.Proxy):
             obj.Shape = Part.Shape()
             return
         if obj.Model is not None and obj.StockType not in ("Part (holes filled)", "Part - some holes already made"):
-            out = GS.sticks_out(part_shape(obj.Model), sh)
-            if out:
+            out = _sticks_out(part_shape(obj.Model), sh, rework=obj.StockType == "Existing solid")
+            if out and obj.StockType == "Existing solid" and obj.Source is not None:
+                obj.FitWarning = (obj.FitWarning + " " + MISFIT % (out, obj.Source.Label)).strip()
+            elif out:
                 obj.FitWarning = (obj.FitWarning + " The part sticks out of the stock (%.0f mm3) - check the stock "
                                   "size, BarAxis, Turn and Alignment." % out).strip()
         P.set_shape(obj, sh)

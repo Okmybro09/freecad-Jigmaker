@@ -44,6 +44,17 @@ CATALOG = [
     E("JM-E106", "Existing-solid stock has no solid picked",
       "Double-click Stock and pick the solid to use in Source.",
       r"Pick the solid to use in Source"),
+    E("JM-E115", "The finished part doesn't fit inside the part you have",
+      "Pick the part as it is now in Source, at the same place as the finished part (copy it - don't move the copy). "
+      "Jig Maker only takes metal away.",
+      r"finished part has metal the part you have hasn't"),
+    E("JM-W208", "The finished part is the same as the part you have",
+      "In Source pick the part as it is now, and make the job from the changed copy.",
+      r"same as the part you have"),
+    E("JM-W209", "Threaded holes on a plain copy: tapped already or not?",
+      "Add a Tap operation for them if they aren't tapped yet, or pick the original Body (with its Hole features) in "
+      "Source.",
+      r"can't tell whether they're tapped yet"),
     E("JM-E107", "Rework stock with no existing holes ticked",
       "Double-click Stock and tick the holes your part already has.",
       r"Tick the holes your part already has"),

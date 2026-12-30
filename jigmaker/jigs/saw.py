@@ -503,6 +503,26 @@ def saw_fences(stock_shape, model_shape, direction, p, kerf, allowance, faces=No
 
 # ====================================================================== saw blocks (1.7)
 
+def _footprint(stock_shape, F, S, z_lo, z_hi, tilted=False, top_extra=0.0):
+    """The socket's outline. Drilled holes come out of it: a bar tilted to a slope is cut across at an angle, so
+    its holes leave little bites in the outline that the clearance offset can't follow ("could not offset the
+    socket outline" - a V-notch in a drilled bar fell back to slow saw fences). The part sits in the socket by
+    its outside; its holes don't matter there."""
+    if tilted:
+        # up to the block's top, not just the line: a slanted bar crossing the spacer's height above the
+        # line is wider there (0.6 mm at 45 degrees) and ran into the block's rim
+        return FB.projected_footprint(S, z_lo, z_hi + top_extra)
+    try:
+        if H.find_holes(stock_shape):
+            filled = G.xform(H.fill_holes(stock_shape), F)
+            foot = FB.footprint(filled, z_lo, z_hi)
+            if foot is not None:
+                return foot
+    except Exception:
+        pass
+    return FB.footprint(S, z_lo, z_hi)
+
+
 def cut_stop(stock_shape, D, depth):
     """Where a cut stops along D (the side the saw comes from), or None if it goes right through."""
     s_lo, s_hi = span(stock_shape, D)
@@ -538,7 +558,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces, finish=
         plane = F.multVec(c).z
         if plane - sb.ZMin + lift + FB.FLOOR > FB.MAX_DEPTH:
             return None
-        foot = FB.footprint(S, sb.ZMin, plane)
+        foot = _footprint(stock_shape, F, S, sb.ZMin, plane, tilted=not (_axis(n) and _axis(D)), top_extra=lift + 0.1)
         if foot is None:
             return None
         stop = cut_stop(stock_shape, D, depth)
@@ -579,7 +599,7 @@ def saw_blocks(stock_shape, model_shape, direction, p, allowance, faces, finish=
         plane = F.multVec(c).z
         if plane - sb.ZMin + FB.FLOOR > FB.MAX_DEPTH:
             return None
-        foot = FB.footprint(S, sb.ZMin, plane)
+        foot = _footprint(stock_shape, F, S, sb.ZMin, plane, tilted=not (_axis(n) and _axis(D)), top_extra=0.1)
         if foot is None:
             return None
         stop = cut_stop(stock_shape, D, depth)

@@ -246,10 +246,148 @@ def outline(shape, axis):
     return windows, curved, differs
 
 
+def _outline_wires(shape, axis):
+    """(outer area, outer wire, [non-round inner wires]) of the slice through a plate along its thin axis."""
+    bb = _tbb(shape)
+    v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1))[axis]
+    lo, hi = dict(X=(bb.XMin, bb.XMax), Y=(bb.YMin, bb.YMax), Z=(bb.ZMin, bb.ZMax))[axis]
+    areas = []
+    for w in shape.slice(v, slice_level(shape, v, lo, hi)):
+        try:
+            if w.isClosed():
+                areas.append((abs(Part.Face(w).Area), w))
+        except Exception:
+            pass
+    if not areas:
+        return None
+    areas.sort(key=lambda a_: -a_[0])
+    inner = []
+    for a_, w in areas[1:]:
+        per = sum(e.Length for e in w.Edges)
+        if per <= 0 or 4 * math.pi * a_ / (per * per) < 0.97:
+            inner.append(w)
+    return areas[0][0], areas[0][1], inner
+
+
+def new_faces(shape, before):
+    """Faces of the after that the before hasn't got - its new surfaces, the ones a tool has to make: metal of
+    the before lies just outside them now. (A face the before already has has air outside it.)"""
+    out = []
+    try:
+        hole_faces = {fn for h in H.find_holes(shape) for fn in h.faces}
+    except Exception:
+        hole_faces = set()
+    # a face the cut left alone is the before's own face: same area, same centre - no need to probe it (a STEP
+    # part's 320 split faces took 36 s of inside-tests)
+    old = set()
+    for g in before.Faces:
+        try:
+            c = g.CenterOfMass
+            old.add((round(g.Area, 2), round(c.x, 2), round(c.y, 2), round(c.z, 2)))
+        except Exception:
+            pass
+    planes = []          # the before's flat faces: a face of the after in one of their planes, on it, is old
+    for g in before.Faces:
+        try:
+            if isinstance(g.Surface, Part.Plane):
+                gc, gn = face_frame(g)
+                planes.append((gn, gc.dot(gn), g))
+        except Exception:
+            pass
+    for i, f in enumerate(shape.Faces):
+        name = "Face%d" % (i + 1)
+        if name in hole_faces:
+            continue
+        try:
+            c = f.CenterOfMass
+            if (round(f.Area, 2), round(c.x, 2), round(c.y, 2), round(c.z, 2)) in old:
+                continue
+            if isinstance(f.Surface, Part.Plane):
+                fc, fn = face_frame(f)
+                q = fc if f.isInside(fc, 1e-4, True) else None
+                if q is not None and any(gn.dot(fn) > 1 - 1e-7 and abs(q.dot(gn) - d) < 1e-4 and
+                                         g.isInside(q, 1e-4, True) for gn, d, g in planes):
+                    continue            # a face the before has, only trimmed (a new hole through it)
+        except Exception:
+            pass
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            hits = tot = 0
+            for a in (0.2, 0.5, 0.8):
+                for b in (0.2, 0.5, 0.8):
+                    uu, vv = u0 + (u1 - u0) * a, v0 + (v1 - v0) * b
+                    q = f.valueAt(uu, vv)
+                    if not f.isInside(q, 1e-4, True):
+                        continue
+                    tot += 1
+                    if before.isInside(q + G.unit(f.normalAt(uu, vv)) * 0.05, 1e-6, False):
+                        hits += 1
+            if tot and hits * 2 > tot:
+                out.append(name)
+        except Exception:
+            pass
+    return out
+
+
+def rework_faces(shape, before, axis):
+    """The after's new faces sorted the way they're made: (sloped flat faces - a V-notch's sides, a chamfer;
+    flat faces square to a plate's outline - a notch or end along its edge; curved faces round the outline)."""
+    slopes, straight, curved = [], [], []
+    v = dict(X=App.Vector(1, 0, 0), Y=App.Vector(0, 1, 0), Z=App.Vector(0, 0, 1)).get(axis) if axis else None
+    for name in new_faces(shape, before):
+        f = shape.Faces[int(name[4:]) - 1]
+        if isinstance(f.Surface, Part.Plane):
+            _, n = face_frame(f)
+            if axis_name(n) is None:
+                slopes.append(name)
+            elif v is not None and abs(n.dot(v)) < 1e-6:
+                straight.append(name)
+        elif v is not None and (f.Surface.__class__.__name__ in ("Cylinder", "SurfaceOfExtrusion") or
+                                "Cylinder" in str(type(f.Surface))):
+            curved.append(name)
+    return slopes, straight, curved
+
+
+def rework_outline(shape, before, axis):
+    """outline() for a part you're modifying: (new windows, the new edges curved?, outline smaller than the
+    before's?). A window the before already has, and edges it already has, aren't cut again."""
+    a = _outline_wires(shape, axis)
+    bb = _tbb(shape)
+    try:        # what's past the after's box is sawn to size, not routed round
+        before = before.common(Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, App.Vector(bb.XMin, bb.YMin,
+                                                                                            bb.ZMin)))
+    except Exception:
+        pass
+    b = _outline_wires(before, axis)
+    if a is None:
+        return 0, False, False
+    if b is None:
+        return outline(shape, axis)
+    windows = 0
+    for w in a[2]:
+        c = Part.Face(w).CenterOfMass
+        if before.isInside(c, 1e-6, True):      # metal there now: a new window
+            windows += 1
+    differs = a[0] < b[0] - max(1.0, 0.005 * b[0])
+    curved = False
+    if differs:
+        try:
+            for e in a[1].Edges:                # a curved edge inside the before's material is a new one
+                if e.Curve.__class__.__name__ in ("Line", "LineSegment") or isinstance(e.Curve, Part.Line):
+                    continue
+                p = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+                if before.isInside(p, 1e-6, False):
+                    curved = True
+                    break
+        except Exception:
+            curved = outline(shape, axis)[1]
+    return windows, curved, differs
+
+
 FILE_ONLY_MM3 = 300.0     # a corner radius / chamfer up to this much metal is filed to the template: no router
 
 
-def outline_file_only(shape, axis):
+def outline_file_only(shape, axis, before=None):
     """Is everything outside the plate's outline (inside its bounding rectangle) in small pieces - rounded or
     chamfered corners - that a file takes off in a minute or two? Then routing with a Dremel first is just more
     work (and another jig)."""
@@ -269,7 +407,10 @@ def outline_file_only(shape, axis):
                            ob.ZLength if axis != "Z" else thick,
                            App.Vector(ob.XMin if axis != "X" else lo, ob.YMin if axis != "Y" else lo,
                                       ob.ZMin if axis != "Z" else lo))
-        pieces = [x for x in box.cut(body).Solids if x.Volume > 1e-3]
+        waste = box.cut(body)
+        if before is not None:              # reworking: only what's still there to take off
+            waste = waste.common(before)
+        pieces = [x for x in waste.Solids if x.Volume > 1e-3]
         return bool(pieces) and all(x.Volume <= FILE_ONLY_MM3 for x in pieces)
     except Exception:
         return False
@@ -299,10 +440,14 @@ def dedupe(features, stock_shape, shape):
     return kept
 
 
-def plan(shape, stock_shape=None, allow_round=True):
+def plan(shape, stock_shape=None, allow_round=True, rework=False):
     """allow_round=False: a round part cut from square / flat stock (a disc from flat bar) is planned like any
-    plate - its round outline is shaped (round-bar planning has no outline step: it was left square)."""
-    out = dict(round=None, flats=[], holes={}, size=None, features=[], plate=None, outline=None)
+    plate - its round outline is shaped (round-bar planning has no outline step: it was left square).
+    rework=True: stock_shape is the part as it is now (before) and shape the part as it will be (after) - only
+    what differs is planned: steps / pockets whose waste is in the before, an outline only where the before's
+    outline is bigger, and only windows the before hasn't got."""
+    out = dict(round=None, flats=[], holes={}, size=None, features=[], plate=None, outline=None, slopes=[],
+               outline_straight=[], outline_curved=[])
     bb = _tbb(shape)
     out["size"] = (bb.XLength, bb.YLength, bb.ZLength)
     ra = round_axis(shape) if allow_round else None
@@ -324,10 +469,22 @@ def plan(shape, stock_shape=None, allow_round=True):
                                                    App.Vector(bb.XMin, bb.YMin, bb.ZMin)), shape)
         except Exception:
             out["features"] = []
+        if rework and stock_shape is not None and not pa:
+            try:
+                out["slopes"] = rework_faces(shape, stock_shape, None)[0]
+            except Exception:
+                pass
         if pa:
             try:
-                out["outline"] = outline(shape, pa)
-                out["outline_file"] = bool(out["outline"] and out["outline"][2]) and outline_file_only(shape, pa)
+                if rework and stock_shape is not None:
+                    out["outline"] = rework_outline(shape, stock_shape, pa)
+                    out["slopes"], out["outline_straight"], out["outline_curved"] = \
+                        rework_faces(shape, stock_shape, pa)
+                    out["outline_file"] = bool(out["outline"] and out["outline"][2]) and \
+                        outline_file_only(shape, pa, stock_shape)
+                else:
+                    out["outline"] = outline(shape, pa)
+                    out["outline_file"] = bool(out["outline"] and out["outline"][2]) and outline_file_only(shape, pa)
             except Exception:
                 out["outline"] = None
     try:

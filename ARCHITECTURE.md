@@ -321,3 +321,24 @@ orientation-safe makeOffset2D. `units._MM` converts a leading minus. Stand-in: `
 theAbscissa by keyword (OCP 8 lists the float overload first: a bare 36 meant 36 mm spacing, round-bar spans read 0).
 Tests: workflows `lowes_bracket`, `channel_cross_hole`; break_ops `run_v_notch_in_an_existing_bar_saw_depth` (both
 fail on 1.9.15).
+
+1.9.17 (modifying a part you have - tests/rework.py, 35 before/after cases through the whole break_ops chain plus
+rework checks; tests/rework_pd.py, 7 real-PartDesign cases; GUI driver scenario `rework`, private). `advisor.job_plan`
+plans an Existing solid against its Source (`features.plan(rework=True)`): `prismatic_features` with the before as
+stock finds only steps / pockets whose waste is in it; `rework_outline` compares the outline with the before's
+(trimmed to the after's box - what's past it is sawn to size: `_size_plan` / `size_sides` now run for a rework with a
+before, `_has_before`); `new_faces` (faces with the before's metal just outside them - unchanged faces skipped by
+area + centre, trimmed ones by their plane) sorted by `rework_faces` into slopes / straight outline / curved: straight
+and sloped new faces get a Saw cut (no straightedge tool), with a walk-through question `feature:slopes`. Holes the
+before has are dropped from the plan unless `_still_to_make` (drilled out - `holes.still_to_drill` probes a ring near
+the wall once the axis is open; `_steps_to_make` - a countersink / counterbore the before hasn't) or
+`threads.rework_threads` (a Hole feature Threaded in the after and not in the before Body; with a plain copy as the
+before, Check job's JM-W209). `holes._outer_entry`: an existing hole is entered at its outermost step's end.
+`stock.MISFIT` / `misfit` (JM-E115; Add suggested adds nothing), `check._same_as_before` (JM-W208),
+`stock.source_candidate` / `guess_source` (the Stock panel's list and its pick). `jig.jig_stock` fills an Existing
+solid's modelled-thread holes (`_threads_filled`). Saw blocks for a tilted part: `flushblock.projected_footprint`
+(flat faces dropped straight down + merged, `_merge_touching`, `_drop_collinear`), up to the block's top
+(`top_extra`); `saw._footprint` fills round holes for the socket; `footprint` drops sliver faces; `base.offset2d`
+takes a one-face compound. Speed: `advisor._PLAN_CACHE` (key: volume / area / faces / centre - not the quick
+BoundBox, which wobbles), `holes._STILL`, `stock._sticks_out` cache + `_inside_by_faces` for a rework. Advisor:
+`_straightedge_tool` (a suggested Straightedge cut had no tool). Tests: break_ops V-notch case reads block notes.

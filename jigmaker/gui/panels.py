@@ -5,6 +5,7 @@ import Part
 
 from ..doc import operations as OPS
 from ..doc import tree
+from ..doc import stock as STK
 from ..geom import holes as H
 from ..geom.faces import describe_face, side_name
 from ..plan import jigsets, program
@@ -985,7 +986,9 @@ STOCK_HINTS = {
     "Custom shape (dimensions)": "Your stock as a block, round, tube, angle (L) or channel (U) - type in its sizes, "
                                  "or Measure from part.",
     "Standard stock (catalog)": "Bar, plate or tube you buy by the foot (McMaster-Carr sizes, or metric).",
-    "Existing solid": "Model your stock, or pick the part you are modifying - holes it already has are skipped.",
+    "Existing solid": "Modifying a part you have: pick it as it is now in Your solid (the original Body, or a copy "
+                      "of it) - the job's part is the changed copy. Only what's different is cut; holes it already "
+                      "has are skipped. Or pick your own stock shape.",
     "Bounding box": "A rectangular block around the part with extra material on chosen sides.",
     "Cylinder": "Round stock around the part.",
 }
@@ -1061,15 +1064,18 @@ class StockPanel(_Panel, LivePick):
         self.watch_selection()
 
     def _candidate(self, o):
-        if o in (self.obj, self.obj.Model) or not hasattr(o, "Shape") or tree.role(o) is not None:
-            return False
-        try:
-            return bool(o.Shape.Solids)
-        except Exception:
-            return False
+        return STK.source_candidate(o, self.obj.Model) and o is not self.obj and tree.role(o) is None
 
     def _type_changed(self, *_):
         t = self.type.currentText()
+        if t == "Existing solid" and self.source.currentIndex() <= 0:
+            # the part as it is now, most likely: the solid the finished part fits inside with the least to take off
+            try:
+                g = STK.guess_source(self._solids[1:], self.obj.Model)
+                if g is not None:
+                    self.source.setCurrentIndex(self._solids.index(g))
+            except Exception:
+                pass
         self.boxes["Standard stock (catalog)"].setVisible(t.startswith("Standard"))
         self.boxes["Custom shape (dimensions)"].setVisible(t.startswith("Custom"))
         self.boxes["Placement on the part"].setVisible(t.startswith(("Standard", "Custom")))

@@ -632,7 +632,33 @@ def first_segment(shape, start, d, max_gap):
     return None
 
 
+_STILL = {}
+
+
 def still_to_drill(h, stock_shape):
+    """_still_to_drill, remembered for the same hole and the same stock shape (each operation and jig asks
+    again; on a STEP part each answer is up to 21 inside-tests through spline faces)."""
+    try:
+        c = h.point(0.5 * (h.t0 + h.t1))
+        key = (round(c.x, 3), round(c.y, 3), round(c.z, 3), round(h.axis.x, 4), round(h.axis.y, 4),
+               round(h.axis.z, 4), round(h.diameter, 3), round(h.t0, 3), round(h.t1, 3),
+               len(stock_shape.Faces), len(stock_shape.Edges), _bb_key(stock_shape))
+    except Exception:
+        return _still_to_drill(h, stock_shape)
+    if key not in _STILL:
+        if len(_STILL) > 4096:
+            _STILL.clear()
+        _STILL[key] = _still_to_drill(h, stock_shape)
+    return _STILL[key]
+
+
+def _bb_key(sh):
+    """Cheap: the quick box (a wobble only costs a cache miss)."""
+    b = sh.BoundBox
+    return (round(b.XMin, 3), round(b.YMin, 3), round(b.ZMin, 3), round(b.XMax, 3), round(b.YMax, 3), round(b.ZMax, 3))
+
+
+def _still_to_drill(h, stock_shape):
     """True if the stock has metal anywhere in this hole's path - i.e. it still has to be drilled.
     (Sampling only the middle gets a hole through both flanges of a channel wrong: the middle is
     the open inside of the channel.)"""
@@ -644,6 +670,20 @@ def still_to_drill(h, stock_shape):
                 return True
         except Exception:
             return True
+    # the axis is open: a part you're modifying may have a smaller hole there already (drilled out 6.5 -> 8.5) -
+    # its axis is air, but there's still a ring of metal to drill. Near the wall, at a few depths.
+    a = unit(h.axis)
+    u = unit(a.cross(App.Vector(0, 0, 1)) if abs(a.z) < 0.9 else a.cross(App.Vector(1, 0, 0)))
+    w = a.cross(u)
+    r = 0.42 * h.diameter
+    for f in (0.2, 0.5, 0.8):
+        t = h.t0 + (h.t1 - h.t0) * f
+        for d in (u, u * -1.0, w, w * -1.0):
+            try:
+                if stock_shape.isInside(h.point(t) + d * r, 1e-4, False):
+                    return True
+            except Exception:
+                return True
     return False
 
 
@@ -767,6 +807,17 @@ def fill_holes(shape, holes=None):
         return shape.fuse(plugs)
 
 
+def _outer_entry(h, d, e_part):
+    """The point where hole h, entered along -d, opens onto the part's surface (its outermost step's end)."""
+    a = unit(h.axis)
+    ts = [h.t0, h.t1] + [x for c in (h.csinks or []) for x in (c[2], c[3])] + \
+        [x for c in (h.cbore_info or []) for x in (c[1], c[2])]
+    t = max(ts) if d.dot(a) > 0 else min(ts)
+    p = h.point(t)
+    # only if that's really out along d from the plain hole's end (not the far side)
+    return p if (p - e_part).dot(d) > -1e-6 else e_part
+
+
 def hole_step(h, stock_shape, D):
     """Where a hole is entered from direction D and how deep to drill it in the stock.
     Returns (entry, outward dir, depth, through, already_exists) or None if not reachable."""
@@ -776,7 +827,10 @@ def hole_step(h, stock_shape, D):
     e_part, d, bottom = ent
     try:
         if not still_to_drill(h, stock_shape):
-            return e_part, d, h.length, h.through, True
+            # already there (a part you're modifying): enter where the hole meets the part's surface - out past
+            # its countersinks / counterbores, which may be what's still to cut (the plain hole's own end is
+            # the bottom of a new countersink: sinking it from there went 4 mm into the part)
+            return _outer_entry(h, d, e_part), d, h.length, h.through, True
     except Exception:
         pass
     # the drill enters at the OUTERMOST stock surface on its line and goes through every bit of
