@@ -305,10 +305,16 @@ class Operation(P.Proxy):
         manual = obj.HoleSelection == "Manual"
         chosen = set(obj.Holes)
         tool = v.tool
-        claimed = claimed_holes(obj) if not manual else set()
+        # holes a Tap / Ream drills itself (its pilot / undersize hole first) - picked by hand here too: drilling
+        # one full size first leaves nothing for the reamer and the guide can't hold both sizes
+        claimed = claimed_holes(obj)
+        self._dropped = 0
         out = []
         for h in self.holes(v):
             if manual and h.key not in chosen:
+                continue
+            if manual and h.key in claimed:
+                self._dropped += 1
                 continue
             res = H.hole_step(h, v.stock, D)
             if res is None:
@@ -406,6 +412,9 @@ class Operation(P.Proxy):
                 elif st.kind in STEP.GUIDE_KINDS:        # drilled then tapped is still one hole
                     keys.add(st.hole.key)
         lines += self.describe(v)
+        if getattr(self, "_dropped", 0):
+            warnings.append("%d hole(s) picked here are drilled by a Tap / Ream operation (it drills its own pilot / "
+                            "undersize hole first) - left out here." % self._dropped)
         if not lines and isinstance(self, Drill) and claimed_holes(obj):
             lines = ["(nothing left to drill here: the Tap / Ream operations drill these holes themselves - you can "
                      "delete this operation)"]
@@ -1649,9 +1658,10 @@ class BlankTemplate(TemplateOp):
         w = []
         if v.tool and v.tool["offset"] <= 0:
             w.append(TL.offset_warning(v.tool) + " (Or choose no tool here and scribe the blank's lines instead.)")
-        if not str(getattr(v.obj.Stock, "StockType", "")).startswith(("Standard", "Bounding", "Custom")):
+        if not str(getattr(v.obj.Stock, "StockType", "")).startswith(("Standard", "Bounding", "Custom")) and \
+                str(getattr(v.obj.Stock, "StockType", "")) not in ("Existing solid", STK.PICKED):
             w.append("A blank template is for stock you cut from a bigger sheet - set the stock to a sheet / plate "
-                     "size or Bounding box first.")
+                     "size or Bounding box first (or, for a plate you have, Modify: Longer now on two sides).")
         st = v.obj.Stock
         if str(getattr(st, "StockType", "")).startswith("Standard") and getattr(st, "Profile", "") != \
                 "Plate / sheet" and any(isinstance(getattr(o, "Proxy", None), Cutoff) and o.Active
@@ -1702,7 +1712,13 @@ class Cutoff(TemplateOp):
     def template(self, obj, stock, p):
         v = self.view(obj)
         kerf = v.tool["kerf"] if v.tool else 1.0
-        return JigResult.of(JCO.length_block(stock, v.model, v.direction, p, kerf, v.num("EndAllowance")))
+        res = JCO.length_block(stock, v.model, v.direction, p, kerf, v.num("EndAllowance"))
+        st = v.obj.Stock
+        if STK.is_rework(st):        # a part you have: the extra is said in the Stock panel, not a bar allowance
+            res = (res[0], [w.replace("or give the stock some Length allowance if you're cutting it from a longer bar.",
+                                      "or, if the part you have is longer now, say how much in the Stock panel "
+                                      "(Longer now at the ... by ...).") for w in res[1]]) + tuple(res[2:])
+        return JigResult.of(res)
 
     def ends(self, v):
         """(slots, short ends) along the bar - the old slotted sleeve's plan (used for very long parts)."""

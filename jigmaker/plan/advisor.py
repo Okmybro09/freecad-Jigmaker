@@ -93,6 +93,7 @@ def job_plan(job):
         if st is not None and not (st.Shape.isNull() or "Touched" in st.State):
             key = (getattr(job, "Name", ""), str(st.StockType), getattr(getattr(st, "Source", None), "Name", None),
                    tuple(getattr(st, "ExistingHoles", []) or []), tuple(getattr(st, "ChangedFaces", []) or []),
+                   tuple(getattr(st, "LongerNow", []) or []),
                    round_stock(job), _shape_sig(st.Shape),
                    _shape_sig(part_shape(job.Model)), _thread_sig(job))
     except Exception:
@@ -510,7 +511,7 @@ def advise(job):
         out.append("Nothing to cut: the finished part is the same as the part you have (Source)." if
                    str(getattr(job.Stock, "StockType", "")) != STK.PICKED else
                    ("Nothing to cut: the changes picked don't put any metal back (see Check job)."
-                    if getattr(job.Stock, "ChangedFaces", None) else
+                    if getattr(job.Stock, "ChangedFaces", None) or getattr(job.Stock, "LongerNow", None) else
                     "Nothing to cut yet: no changes picked - double-click Stock and click what you changed."))
     elif rework:
         out.insert(0, "Compared with your part as it is now - only what's different is cut:")
@@ -673,7 +674,7 @@ def _has_before(job):
     narrower like a bar - the "before" is the bar."""
     st = getattr(job, "Stock", None)
     if st is not None and str(getattr(st, "StockType", "")) == STK.PICKED:
-        return bool(getattr(st, "ChangedFaces", None))
+        return bool(getattr(st, "ChangedFaces", None)) or bool(getattr(st, "LongerNow", None))
     return st is not None and str(getattr(st, "StockType", "")) == "Existing solid" and \
         getattr(st, "Source", None) is not None
 

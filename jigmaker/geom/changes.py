@@ -161,8 +161,12 @@ def hole_faces_all(shape, h):
             continue
         k = _kind(g)
         n_touch = sum(1 for w in walls if _touch(g, w))
-        if (k == "Cone" and n_touch) or (k == "Plane" and n_touch >= 2):
-            own.append(gn)                    # a cone on the hole, or the ring between a counterbore and the hole
+        floor = k == "Plane" and n_touch and all(any(e.isSame(e2) for w in walls for e2 in w.Edges)
+                                                 for e in g.Edges)
+        if (k == "Cone" and n_touch) or (k == "Plane" and n_touch >= 2) or floor:
+            # a cone on the hole (countersink, drill point), the ring between a counterbore and the hole, or a flat
+            # bottom (a disc whose every edge is on the hole)
+            own.append(gn)
     return own
 
 
@@ -199,7 +203,7 @@ def concave(f, g, e, eps=0.05):
 def _normal_near(f, p, n=12):
     """f's normal at the point of f nearest p (a coarse grid of its parameters, enough for a corner test)."""
     try:
-        if isinstance(f.Surface, Part.Plane):
+        if _kind(f) == "Plane":
             return _normal(f)
         u0, u1, v0, v1 = f.ParameterRange
         best, bn = None, None
@@ -263,9 +267,9 @@ def features(shape, names, units="mm"):
         out.append((("Hole Ø%s" % d) if whole else ("Countersink / counterbore on the Ø%s hole" % d), mine))
     for g in _groups(shape, [n for n in names if n not in used]):
         fs = [shape.Faces[int(n[4:]) - 1] for n in g]
-        sloped = all(isinstance(f.Surface, Part.Plane) and not _axis(_normal(f)) for f in fs)
+        sloped = all(_kind(f) == "Plane" and not _axis(_normal(f)) for f in fs)
         if len(g) == 1:
-            what = "Sloped face (a chamfer)" if sloped else ("Rounded corner" if not isinstance(fs[0].Surface, Part.Plane)
+            what = "Sloped face (a chamfer)" if sloped else ("Rounded corner" if not _kind(fs[0]) == "Plane"
                                                             else "A face")
         elif sloped:
             what = "V-notch"
@@ -291,7 +295,7 @@ def describe(shape, names):
         groups = _groups(shape, rest)
         for g in groups:
             fs = [shape.Faces[int(n[4:]) - 1] for n in g]
-            sloped = all(isinstance(f.Surface, Part.Plane) and _axis(_normal(f)) is False for f in fs)
+            sloped = all(_kind(f) == "Plane" and _axis(_normal(f)) is False for f in fs)
             if len(g) == 1:
                 bits.append("a sloped face (chamfer)" if sloped else "a face (%s)" % g[0])
             elif sloped:
@@ -321,3 +325,59 @@ def _groups(shape, names):
                     todo.append(n)
         out.append(g)
     return out
+
+
+# ------------------------------------------------------------------------------------------- longer / wider now
+SIDES = [("+X (Right)", (1, 0, 0)), ("-X (Left)", (-1, 0, 0)), ("+Y (Back)", (0, 1, 0)), ("-Y (Front)", (0, -1, 0)),
+         ("+Z (Top)", (0, 0, 1)), ("-Z (Bottom)", (0, 0, -1))]
+
+
+def parse_extra(entry):
+    """'+X (Right)|20' -> ('+X (Right)', Vector(1, 0, 0), 20.0); None if it isn't one."""
+    try:
+        side, mm = entry.rsplit("|", 1)
+        vec = dict(SIDES)[side]
+        L = float(mm)
+        return (side, App.Vector(*vec), L) if L > 0 else None
+    except Exception:
+        return None
+
+
+def extended(shape, d, L, skin=0.5):
+    """shape made L longer on side d: its end there (the cross-section, holes and all) carried straight on - the
+    part as it is now when the change is an end sawn off. Raises BeforeError if there's no end to carry on.
+    (The tight box: FreeCAD's quick BoundBox can be ~1 mm loose, and then no face sits at its end.)"""
+    from .bbox import tight
+    b = tight(shape)
+    ax = max(range(3), key=lambda i: abs((d.x, d.y, d.z)[i]))
+    pos = (b.XMax, b.YMax, b.ZMax)[ax] if (d.x, d.y, d.z)[ax] > 0 else (b.XMin, b.YMin, b.ZMin)[ax]
+    try:
+        # the end face(s): faces of the shape lying in the end plane, looking out along d
+        ends = []
+        for f in shape.Faces:
+            if not _kind(f) == "Plane":
+                continue
+            fb = tight(f)
+            span = (fb.XMin, fb.YMin, fb.ZMin)[ax], (fb.XMax, fb.YMax, fb.ZMax)[ax]
+            if abs(span[0] - pos) < 1e-4 and abs(span[1] - pos) < 1e-4 and _normal(f).dot(d) > 0.999:
+                ends.append(f)
+        if not ends:
+            raise BeforeError("its %s end isn't flat - nothing to carry on" % ("+-"[(d.x, d.y, d.z)[ax] < 0] +
+                                                                              "XYZ"[ax]))
+        add = [f.extrude(d * L) for f in ends]
+        out = shape.fuse(add).removeSplitter()
+        sol = out.Solids
+        return sol[0] if len(sol) == 1 else out
+    except BeforeError:
+        raise
+    except Exception as ex:
+        raise BeforeError(str(ex) or "couldn't make it longer")
+
+
+def extra_words(entry, units="mm"):
+    e = parse_extra(entry)
+    if e is None:
+        return entry
+    side, _, L = e
+    amount = ('%.3f"' % (L / 25.4)) if units == "inch" else "%.1f mm" % L
+    return "Longer now by %s at the %s - sawn off" % (amount, side.split("(")[1].rstrip(")").lower())

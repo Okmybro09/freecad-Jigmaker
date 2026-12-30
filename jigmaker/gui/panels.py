@@ -56,6 +56,36 @@ def quantity_box(obj, prop):
         return None
 
 
+def length_input(mm=0.0):
+    """A length entry: FreeCAD's own unit-aware box (takes 3/4 in, =20+5...), or a plain mm box outside FreeCAD."""
+    loader = getattr(Gui, "UiLoader", None)
+    if loader is not None:
+        try:
+            w = loader().createWidget("Gui::QuantitySpinBox")
+            if w is not None:
+                w.setProperty("unit", "mm")
+                w.setProperty("minimum", 0.0)
+                w.setProperty("maximum", 5000.0)
+                w.setProperty("rawValue", float(mm))
+                return w
+        except Exception:
+            pass
+    w = QtWidgets.QDoubleSpinBox()
+    w.setDecimals(2)
+    w.setRange(0.0, 5000.0)
+    w.setSuffix(" mm")
+    w.setValue(float(mm))
+    return w
+
+
+def length_value(w):
+    """mm from length_input()."""
+    if is_quantity_box(w):
+        v = w.property("rawValue")
+        return float(getattr(v, "Value", v) or 0.0)
+    return float(w.value())
+
+
 def is_quantity_box(w):
     try:
         return w.metaObject().className() == "Gui::QuantitySpinBox"
@@ -1079,6 +1109,22 @@ class StockPanel(_Panel, LivePick):
         rb = QtWidgets.QPushButton("Drop the selected change")
         rb.clicked.connect(self._drop_change)
         cl.addWidget(rb)
+        lrow = QtWidgets.QHBoxLayout()
+        lrow.addWidget(QtWidgets.QLabel("Longer now at the"))
+        from ..geom import changes as CH
+        self.longer_side = QtWidgets.QComboBox()
+        self.longer_side.addItems([sd for sd, _ in CH.SIDES])
+        self.longer_side.setToolTip("An end you'll saw off: the part you have carries on past the finished part's "
+                                    "end on this side")
+        lrow.addWidget(self.longer_side)
+        lrow.addWidget(QtWidgets.QLabel("by"))
+        self.longer_mm = length_input(0.0)
+        lrow.addWidget(self.longer_mm)
+        lb = QtWidgets.QPushButton("Set")
+        lb.setToolTip("Add (or change) how much longer the part is now at that side; 0 drops it")
+        lb.clicked.connect(self._set_longer)
+        lrow.addWidget(lb)
+        cl.addLayout(lrow)
         self.boxes["Changes"] = cb
         self.lay.addWidget(cb)
         self._custom_fields()
@@ -1198,18 +1244,29 @@ class StockPanel(_Panel, LivePick):
     def _fill_changes(self):
         self.change_list.blockSignals(True)
         self.change_list.clear()
-        self._feats = self._changes()
+        from ..geom import changes as CH
+        self._feats = self._changes() + [(CH.extra_words(e, _units(self.obj)), ["extra:" + e.split("|")[0]])
+                                         for e in (getattr(self.obj, "LongerNow", []) or [])]
         for words, names in self._feats:
             it = QtWidgets.QListWidgetItem(words)
             it.setData(QtCore.Qt.UserRole, names)
             self.change_list.addItem(it)
         if not self._feats:
-            self.change_list.addItem("(nothing picked yet - click what you changed on the part)")
+            self.change_list.addItem("(nothing picked yet - click what you changed on the part, or say where it's "
+                                     "longer now)")
         self.change_list.blockSignals(False)
 
     def _show_change(self, r):
         if 0 <= r < len(getattr(self, "_feats", [])):
-            self.select_quietly(self._feats[r][1])
+            self.select_quietly([n for n in self._feats[r][1] if not n.startswith("extra:")])
+
+    def _set_longer(self):
+        from ..doc import job as JOB
+        if self._job is None:
+            return
+        self.obj.StockType = STK.PICKED
+        JOB.set_longer(self._job, self.longer_side.currentText(), length_value(self.longer_mm))
+        self._refresh_preview()
 
     def _pick_change(self, clicked):
         """A click on the part: a face of a picked change drops that change; any other face adds its feature."""
@@ -1230,7 +1287,11 @@ class StockPanel(_Panel, LivePick):
         from ..doc import job as JOB
         r = self.change_list.currentRow()
         if self._job is not None and 0 <= r < len(getattr(self, "_feats", [])):
-            JOB.unpick(self._job, self._feats[r][1])
+            names = self._feats[r][1]
+            if names and names[0].startswith("extra:"):
+                JOB.set_longer(self._job, names[0][6:], 0)
+            else:
+                JOB.unpick(self._job, names)
             self._refresh_preview()
 
     def _refresh_preview(self):

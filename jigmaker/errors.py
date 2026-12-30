@@ -328,6 +328,9 @@ CATALOG = [
       "Past its flutes an end mill is a plain shank the same size as the hole: it rubs instead of cutting. Use an "
       "end mill with longer flutes (enter its flute length as Max cutting depth in the Tool library), or make the "
       "hole shallower.", r"deeper than the .* flutes cut"),
+    E("JM-W442", "Holes picked in a Drill are drilled by a Tap / Ream",
+      "Nothing to do - the Tap / Ream drills them (pilot or undersize hole first); take them out of the Drill.",
+      r"drilled by a Tap / Ream operation"),
     E("JM-W441", "End mill too short to reach",
       "From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have "
       "about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set "

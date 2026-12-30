@@ -549,12 +549,9 @@ class MoreOps(Cmd):
             job = selected_job()
         except Exception:
             job = None
-        skip = MANUFACTURE_ONLY if job is not None and JOB.is_modify(job) else ()
         for name in MORE_OPS:
             if name == "Separator":
                 menu.addSeparator()
-                continue
-            if name in skip:
                 continue
             cmd = dict(COMMANDS).get(name)
             if cmd is None:
@@ -719,8 +716,7 @@ for _name, _cmd in COMMANDS:
 
 # The toolbars keep to what most parts need; everything else is one click away in a drop-down / the menu.
 JOB_TOOLBAR = ["JM_CreateJob", "JM_CreateModifyJob", "JM_EditStock", "JM_ToolLibrary"]
-# a part you already have isn't cut from a bar: no cut to length, no blank template (in the More menu of a Modify job)
-MANUFACTURE_ONLY = ("JM_OpCutoff", "JM_OpBlankTemplate")
+
 OPS_TOOLBAR = ["JM_OpSawCut", "JM_OpDrill", "JM_OpTap", "JM_MoreOps"]
 MORE_OPS = ["JM_OpMillBushing", "JM_OpChainDrill", "JM_OpReam", "JM_OpCountersink", "JM_OpCounterbore",
             "JM_OpPunch", "Separator", "JM_OpCutoff", "JM_OpStraightedge", "JM_OpFileGuide", "JM_OpDremelPocket", "JM_OpDremelProfile",

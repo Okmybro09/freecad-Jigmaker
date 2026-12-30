@@ -12,6 +12,26 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.19: every operation in Modify mode
+
+All 16 operations now work in a Modify job, each tested on a part you're changing (tests/rework.py
+`modify_op_*`, in the cloud and in the real FreeCAD 26.3) and from its own toolbar button in the FreeCAD window:
+Drill, Chain drill, Tap, Ream, Countersink, Counterbore, Mill (bushing), Punch template, Dremel profile, Dremel
+pocket, Filing guide, Straightedge cut, Blank template, Cut to length, Saw cut and Sander radius.
+
+- **"Longer now"** in a Modify job's Stock panel (*Longer now at the [side] by [length] - Set*): the part you have
+  carries on past the finished part's end there - an end you'll saw off. With it, Cut to length works on a bar you
+  have, and a Blank template cuts a plate you have down to size (longer at two sides). Add suggested saws the end
+  off like any other change. Listed with the changes; Drop takes it away.
+- Cut to length and Blank template are back in a Modify job's More operations.
+- A flat-bottomed hole is picked whole (its floor came apart from its wall, so the part as it is now couldn't be
+  worked out - JM-E118).
+- A hole picked in a Drill that a Tap or Ream also takes is left out of the Drill (JM-W442): the Ream drills its own
+  undersize hole first, and drilling it full size first broke the guide (it failed in Manufacture jobs too).
+- Fixed: the hole finder could hand back another shape's face names - the same solid with its faces numbered
+  another way (a Modify job's worked-out part, then the next job's part) shared a cache entry.
+- A Modify job's Cut to length with nothing to cut off points to Longer now, not to a bar's length allowance.
+
 ## What's new in 1.9.18: two modes - Manufacture and Modify
 
 Every job is now one of two kinds, chosen by the button you make it with:
@@ -84,8 +104,9 @@ Stock panel, Add suggested, Generate jigs. Fixed:
 4. **Add suggested operations** (or Auto-program), **Generate jigs**. Only what you picked is cut, and the jigs sit
    on your part as it is now.
 
-(Or keep a copy of the part as it is now - Edit > Duplicate selection - and pick it in the Stock panel as
-Existing solid: needed for an end sawn shorter, which can't be picked back on.)
+An end you'll saw off can't be clicked (it isn't on the finished part): say it in the Stock panel - *Longer now at
+the right by 20 mm*. (Or keep a copy of the part as it is now - Edit > Duplicate selection - and pick it in the
+Stock panel as Existing solid.)
 
 ## What's new in 1.9.16: every kind of Hole, U-channels and V-notches
 
@@ -1060,6 +1081,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W438` | Countersink cutter angle doesn't match the model | The countersink in the model has a different angle from the cutter: a flat-head screw won't sit flush. 90° for metric flat heads, 82° for inch. |
 | `JM-W439` | A printed locating peg had nothing to hang from | The jig had no plastic over that hole, so a printed peg would have printed as a loose pin that locates nothing. It was left off: set Peg style to a loose pin (a drill shank through the jig), or make the jig thicker there. |
 | `JM-W440` | Hole deeper than the end mill's flutes | Past its flutes an end mill is a plain shank the same size as the hole: it rubs instead of cutting. Use an end mill with longer flutes (enter its flute length as Max cutting depth in the Tool library), or make the hole shallower. |
+| `JM-W442` | Holes picked in a Drill are drilled by a Tap / Ream | Nothing to do - the Tap / Ream drills them (pilot or undersize hole first); take them out of the Drill. |
 | `JM-W441` | End mill too short to reach | From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set the jig's Bushing length to Short. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New manufacture job / New modify job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have). |

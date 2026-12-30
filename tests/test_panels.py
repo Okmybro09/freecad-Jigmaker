@@ -783,7 +783,7 @@ def test_manufacture_stock_panel_has_no_modify_types(job):
     p.reject()
 
 
-def test_more_operations_takes_an_index_and_hides_stock_only_ops_in_modify(monkeypatch):
+def test_more_operations_takes_an_index_and_lists_every_op_in_modify(monkeypatch):
     from jigmaker.gui import commands as CM
     doc, j, RW = _modify_job("modmore")
     shown = []
@@ -793,4 +793,26 @@ def test_more_operations_takes_an_index_and_hides_stock_only_ops_in_modify(monke
                         raising=False)
     monkeypatch.setattr(CM, "selected_job", lambda: j)
     CM.MoreOps().Activated(0)                 # FreeCAD hands a drop-down command the item's index
-    assert shown and not any("Cut to length" in t or "Blank template" in t for t in shown), shown
+    assert any("Cut to length" in t for t in shown) and any("Blank template" in t for t in shown), shown
+
+
+
+def test_modify_stock_panel_longer_now():
+    """'Longer now at the right by 20 mm': listed, the part as it is now is 20 mm longer, droppable."""
+    doc, j, RW = _modify_job("modlonger")
+    p = PN.StockPanel(j.Stock)
+    v0 = j.Stock.Shape.Volume
+    p.longer_side.setCurrentIndex(p.longer_side.findText("-X (Left)"))
+    if PN.is_quantity_box(p.longer_mm):
+        p.longer_mm.setProperty("rawValue", 20.0)
+    else:
+        p.longer_mm.setValue(20.0)
+    p._set_longer()
+    rows = [p.change_list.item(i).text() for i in range(p.change_list.count())]
+    assert any("Longer now by 20.0 mm at the left" in r for r in rows), rows
+    assert abs(j.Stock.Shape.Volume - v0 - 20 * 50 * 8) < 1.0, (j.Stock.Shape.Volume, v0, j.Stock.FitWarning,
+                                                                list(j.Stock.LongerNow))
+    p.change_list.setCurrentRow(len(rows) - 1)
+    p._drop_change()
+    assert not list(j.Stock.LongerNow)
+    p.accept()

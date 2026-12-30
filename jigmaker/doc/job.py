@@ -139,6 +139,16 @@ def unpick(job, face_names):
     job.Stock.touch()
 
 
+def set_longer(job, side, mm):
+    """The part you have is mm longer at side ('+X (Right)'...) than the finished part - an end to saw off. 0 drops
+    it."""
+    keep = [e for e in (job.Stock.LongerNow or []) if not e.startswith(side + "|")]
+    if mm and mm > 0:
+        keep.append("%s|%g" % (side, mm))
+    job.Stock.LongerNow = keep
+    job.Stock.touch()
+
+
 class Preview(P.Proxy):
     """Modify jobs: what comes off (the part as it is now minus the finished part), shown red on the part. Shown
     only - clicks go through it."""

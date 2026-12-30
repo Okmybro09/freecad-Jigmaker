@@ -127,7 +127,9 @@ def shape_key(shape):
             b = f.BoundBox
             faces.append(("?", 0, round(b.XMin + b.XMax, 3), round(b.YMin + b.YMax, 3), round(b.ZMin + b.ZMax, 3)))
     return (len(shape.Faces), round(bb.XMin, 4), round(bb.YMin, 4), round(bb.ZMin, 4),
-            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), hash(tuple(sorted(faces))))
+            round(bb.XMax, 4), round(bb.YMax, 4), round(bb.ZMax, 4), hash(tuple(faces)))
+    # (in face order: results name faces - FaceN - so the same solid with its faces numbered another way, a
+    # Modify job's worked-out before and the next job's part, must not share them: it handed back the wrong faces)
 
 
 def inside_test(shape, min_faces=150):

@@ -484,6 +484,170 @@ def modify_change_after_jigs(doc):
     return j, dict(kinds=["Drill", "Saw cut"], modify=True)
 
 
+# ---------------------------------------------------------------------------------------- every operation in Modify
+from workflows import OPS, tool  # noqa: E402
+
+
+def mod_op(doc, name, after, picks, add, longer=()):
+    """A Modify job with these picks / longer-now ends, then the operation(s) added by hand (add(job, shape))."""
+    new = feature(doc, name, after)
+    sh = new.Shape
+    j = jm.modify_job(new, [n for p in picks for n in (p(sh) if callable(p) else [face_where(sh, p)])],
+                      longer=list(longer))
+    doc.recompute()
+    add(j, sh)
+    doc.recompute()
+    return j
+
+
+def _holes_d(sh, d):
+    return [h.key for h in H_.find_holes(sh) if abs(h.diameter - d) < 0.01]
+
+
+@case
+def modify_op_drill(doc):
+    a = plate().cut([cyl(x, 25, 2.75) for x in (35, 50, 65)])
+    j = mod_op(doc, "OpDrill", a, [lambda sh: _holes_d(sh, 5.5)], lambda j, sh: jm.add(j, OPS.Drill))
+    return j, dict(kinds=["Drill"], drilled_only=3, modify=True)
+
+
+@case
+def modify_op_chain_drill(doc):
+    a = plate().cut(Part.makeBox(30, 8, 20, V(35, 21, -5)))
+    j = mod_op(doc, "OpChain", a, [(35, 25, 4)], lambda j, sh: jm.add(j, OPS.ChainDrill))
+    return j, dict(kinds=["Chain drill"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_tap(doc):
+    a = plate().cut(cyl(50, 25, 2.5))
+    def add(j, sh):
+        jm.add(j, OPS.Tap, tool=tool("Tap M6x1"), holes=_holes_d(sh, 5.0))
+    j = mod_op(doc, "OpTap", a, [lambda sh: _holes_d(sh, 5.0)], add)
+    return j, dict(kinds=["Tap"], modify=True)
+
+
+@case
+def modify_op_ream(doc):
+    a = plate().cut(cyl(50, 25, 3.0))
+    def add(j, sh):
+        jm.add(j, OPS.Drill, holes=_holes_d(sh, 6.0))          # the same hole picked in a Drill too: left out there
+        jm.add(j, OPS.Ream, tool=tool("Reamer 6 mm H7"), holes=_holes_d(sh, 6.0))
+    j = mod_op(doc, "OpReam", a, [lambda sh: _holes_d(sh, 6.0)], add)
+    return j, dict(kinds=["Ream"], modify=True, expect_text="drilled by a Tap / Ream operation")
+
+
+@case
+def modify_op_countersink(doc):
+    a = plate().cut([Part.makeCone(3.25, 7.25, 4, V(x, 25, 4.0)) for x in (15, 85)])
+    cones = lambda sh: ["Face%d" % (i + 1) for i, f in enumerate(sh.Faces) if f.Surface.__class__.__name__ == "Cone"]
+    j = mod_op(doc, "OpCsink", a, [cones], lambda j, sh: jm.add(j, OPS.Countersink))
+    return j, dict(kinds=["Countersink"], no_drill=True, modify=True)
+
+
+@case
+def modify_op_counterbore(doc):
+    b = Part.makeBox(100, 50, 12).cut([cyl(x, 25, 2.75) for x in (15, 85)])
+    a = b.cut([cyl(x, 25, 5.0, z0=7, h=10) for x in (15, 85)])
+    walls = lambda sh: ["Face%d" % (i + 1) for i, f in enumerate(sh.Faces)
+                        if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Radius - 5.0) < 0.01]
+    j = mod_op(doc, "OpCbore", a, [walls], lambda j, sh: jm.add(
+        j, OPS.Counterbore, tool=tool("Counterbore M5 socket head (10.0 / pilot 5.5)")))
+    return j, dict(kinds=["Counterbore"], no_drill=True, modify=True)
+
+
+@case
+def modify_op_mill_bushing(doc):
+    a = Part.makeBox(100, 50, 15).cut(cyl(50, 25, 4.0, z0=10, h=10))                # a flat-bottomed Ø8, 5 deep
+    j = mod_op(doc, "OpMill", a, [lambda sh: _holes_d(sh, 8.0)],
+               lambda j, sh: jm.add(j, OPS.MillBushing, tool=tool("End mill 8 mm")))
+    return j, dict(kinds=["Mill (bushing)"], modify=True)
+
+
+@case
+def modify_op_punch(doc):
+    a = plate().cut([cyl(x, 25, 2.75) for x in (35, 65)])
+    j = mod_op(doc, "OpPunch", a, [lambda sh: _holes_d(sh, 5.5)],
+               lambda j, sh: jm.add(j, OPS.Punch, tool=tool('Centre punch 1/4" body')))
+    return j, dict(kinds=["Punch template"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_dremel_profile(doc):
+    a = plate().cut(Part.makeCylinder(10, 20, V(50, 50, -5)))                       # a round bite out of an edge
+    j = mod_op(doc, "OpProfile", a, [(50, 40, 4)],
+               lambda j, sh: jm.add(j, OPS.DremelProfile, tool=tool('Dremel 1/8" router bit + 5/16" bushing')))
+    return j, dict(kinds=["Dremel profile"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_dremel_pocket(doc):
+    a = plate().cut(Part.makeBox(30, 20, 10, V(35, 15, 5)))
+    j = mod_op(doc, "OpPocket", a, [(50, 25, 5)],
+               lambda j, sh: jm.add(j, OPS.DremelPocket, tool=tool('Dremel 1/8" router bit + 5/16" bushing')))
+    # (the 1/8" bit can't reach the pocket's sharp inside corners - JM-W204 says so, rightly)
+    return j, dict(kinds=["Dremel pocket"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_filing_guide(doc):
+    a = plate().cut(Part.makeBox(110, 4, 10, V(-5, 46, 6.5)))                       # a 1.5 deep rebate on one edge
+    j = mod_op(doc, "OpFile", a, [(50, 46, 7)], lambda j, sh: jm.add(
+        j, OPS.FileGuide, tool=tool("Flat file, safe edge"), faces=[face_where(sh, (50, 48, 6.5))]))
+    return j, dict(kinds=["Filing guide"], modify=True)
+
+
+@case
+def modify_op_straightedge(doc):
+    a = plate().cut(Part.makeBox(20, 15, 20, V(80, 35, -5)))
+    j = mod_op(doc, "OpSE", a, [(80, 42.5, 4)], lambda j, sh: jm.add(
+        j, OPS.Straightedge, tool=tool("Jigsaw, metal blade (measure offset!)")))
+    return j, dict(kinds=["Straightedge cut"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_blank_template(doc):
+    """A plate you have that's 20 longer and 15 wider than the finished one: cut it down with a corner template."""
+    j = mod_op(doc, "OpBlank", plate(), [], lambda j, sh: jm.add(j, OPS.BlankTemplate),
+               longer=[("+X (Right)", 20), ("+Y (Back)", 15)])
+    return j, dict(kinds=["Blank template"], modify=True, lenient_left=True)
+
+
+@case
+def modify_op_cut_to_length(doc):
+    """A bar you have that's 30 mm too long: Cut to length."""
+    j = mod_op(doc, "OpCut", square_bar(), [], lambda j, sh: jm.add(j, OPS.Cutoff, tool=tool("Hacksaw")),
+               longer=[("+X (Right)", 30)])
+    return j, dict(kinds=["Cut-off"], modify=True, allow_cutoff=True)
+
+
+@case
+def modify_op_saw_cut(doc):
+    a = square_bar().cut(Part.makeBox(30, 30, 20, V(95, -2, 12.5)))
+    j = mod_op(doc, "OpSaw", a, [(110, 12.5, 12.5)], lambda j, sh: jm.add(j, OPS.SawCut, tool=tool("Hacksaw")))
+    return j, dict(kinds=["Saw cut"], modify=True)
+
+
+@case
+def modify_op_sander_radius(doc):
+    p = Part.makeBox(100, 50, 8).cut([cyl(x, 25, 3.25) for x in (15, 85)] + [cyl(92, y, 1.5) for y in (8, 42)])
+    es = [e for e in p.Edges if e.BoundBox.ZLength > 7.9 and e.BoundBox.XMin > 99 and e.BoundBox.XLength < 1e-6]
+    a = p.makeFillet(8.0, es)               # (the Ø3 holes at the corners' centres are what the sander pivots on)
+    rounds = lambda sh: ["Face%d" % (i + 1) for i, f in enumerate(sh.Faces)
+                         if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Radius - 8.0) < 0.01]
+    j = mod_op(doc, "OpSand", a, [rounds], lambda j, sh: jm.add(j, OPS.SanderRadius, tool=tool("Disc sander")))
+    return j, dict(kinds=["Sander radius"], modify=True, lenient_left=True)
+
+
+@case
+def modify_longer_now_suggested(doc):
+    """Add suggested on a bar that's 30 mm longer now and gets a cross hole: the end is sawn off, the hole drilled."""
+    a = square_bar().cut(Part.makeCylinder(3.0, 40, V(60, -5, 12.5), V(0, 1, 0)))
+    j = mod_op(doc, "OpLonger", a, [lambda sh: _holes_d(sh, 6.0)], lambda j, sh: AD.add_suggested(j),
+               longer=[("+X (Right)", 30)])
+    return j, dict(kinds=["Drill"], kinds_any=[["Saw cut", "Cut-off"]], modify=True, allow_cutoff=True)
+
+
 # ---------------------------------------------------------------------------------------- the walk-through
 @case
 def walkthrough_v_notch_and_holes(doc):
@@ -590,8 +754,8 @@ def extra_checks(job, exp):
     if exp.get("modify"):
         if str(getattr(job, "Mode", "")) != "Modify":
             fails.append("not a Modify job")
-        if any(k in kinds for k in ("Cut-off", "Blank template")):
-            fails.append("a Modify job got a stock-only operation: %s" % kinds)
+        if "Cut-off" in kinds and not exp.get("allow_cutoff") and not getattr(job.Stock, "LongerNow", None):
+            fails.append("a Modify job got a Cut to length with nothing longer: %s" % kinds)
         pv = [o for o in job.Group if getattr(getattr(o, "Proxy", None), "ROLE", None) == "preview"]
         if not pv:
             fails.append("no 'What comes off' preview")

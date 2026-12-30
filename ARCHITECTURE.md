@@ -361,3 +361,15 @@ panel's widgets are gone. Commands: JM_CreateJob = "New manufacture job", JM_Cre
 PICKED. `Stock.JigsMadeFor` / `shape_tag` set by `jigsets.generate` -> JM-W210; JM-E116 / E117 / E118. Shop steps: fit
 check for rework jobs. Advisor: "Compared with your part as it is now" header, "new hole(s)". Tests: rework.py
 `modify_*` (12), rework_pd.py `pd_modify_*` (3), test_panels Modify cases, GUI driver scenario `modify` (private).
+
+1.9.19 (every operation in Modify). `Stock.LongerNow` ('side|mm'; `changes.parse_extra` / `extended` - the before's
+flat end faces on that side extruded on, fused; `extra_words`), applied after the picks in `stock._picked_before`
+(cache key has them); `job.set_longer`, `api.modify_job(longer=)`; StockPanel "Longer now at the ... by ... Set" row
+(`length_input` / `length_value`: FreeCAD's QuantitySpinBox, else mm), rows `extra:<side>` in the change list.
+`advisor._has_before` counts LongerNow. More operations lists every op again (MANUFACTURE_ONLY gone); Blank template
+allowed on Existing solid / PICKED; Cutoff's no-extra message points to Longer now for a rework. `changes.hole_faces_all`
+takes a flat bottom (a plane whose every edge is on the hole). `Operation._select`: a hand-picked hole a Tap / Ream
+drills itself (`claimed_holes`) is left out of a Drill - JM-W442. `holes.shape_key` hashes faces in order (results
+name faces; sorted, two numberings of one solid shared a cache entry). Tests: rework.py `modify_op_*` (16) +
+`modify_longer_now_suggested`; test_panels `test_modify_stock_panel_longer_now`; GUI driver `modify_allops` (private). `changes` checks surface kinds by name (`_kind`) and finds
+an end with the tight box.

@@ -46,8 +46,13 @@ def new_job(part, doc=None, mode="Manufacture", changes=()):
     return _job.make(part, doc, mode=mode, changes=changes)
 
 
-def modify_job(part, changes, doc=None):
-    return _job.make(part, doc, mode="Modify", changes=changes)
+def modify_job(part, changes, doc=None, longer=()):
+    """A Modify job: changes = face names on the finished part (one per change is enough); longer = [(side, mm)]
+    where the part you have is longer now (an end to saw off)."""
+    j = _job.make(part, doc, mode="Modify", changes=changes)
+    for side, mm in longer:
+        _job.set_longer(j, side, mm)
+    return j
 
 
 def set_stock(job, **props):

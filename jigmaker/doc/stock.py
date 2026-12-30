@@ -158,6 +158,9 @@ class Stock(P.Proxy):
             ("App::PropertyStringList", "ChangedFaces", "Existing part",
              "What you changed on the finished part (Part - picked changes): its faces, found again by shape when "
              "the model changes", []),
+            ("App::PropertyStringList", "LongerNow", "Existing part",
+             "Part - picked changes: where the part you have is longer than the finished part ('side|mm', e.g. "
+             "'+X (Right)|20') - an end to saw off", []),
             ("App::PropertyEnumeration", "CustomProfile", "Custom shape", "Shape of your stock", list(C.CUSTOM)),
             ("App::PropertyLength", "CustomWidth", "Custom shape", "Outside width (first side)", 0.0),
             ("App::PropertyLength", "CustomHeight", "Custom shape", "Outside height (second side)", 0.0),
@@ -283,21 +286,25 @@ def _picked_before(obj):
         return None
     part = part_shape(obj.Model)
     names, missing = picked_names(obj)
+    extras = [e for e in (CH.parse_extra(x) for x in getattr(obj, "LongerNow", []) or []) if e]
     if missing:
         obj.FitWarning = ("%d of the changes you picked are gone from the part (the model changed) - double-click "
                           "Stock and pick them again." % missing)
-    if not names:
+    if not names and not extras:
         if not missing:
             obj.FitWarning = ("No changes picked yet: double-click Stock and click what you changed on the part (a "
                               "face of the new hole, notch, pocket...).")
         obj.CutList = "Your part as it is now"
         return part.copy()
-    key = (_sig(part), tuple(sorted(names)))
+    key = (_sig(part), tuple(sorted(names)), tuple((e[0], round(e[2], 4)) for e in extras))
     if key not in _BEFORE:
         if len(_BEFORE) > 16:
             _BEFORE.clear()
         try:
-            _BEFORE[key] = (CH.before(part, names), "")
+            sh = CH.before(part, names) if names else part.copy()
+            for side, d, L in extras:           # an end sawn off: the part you have carries on past it
+                sh = CH.extended(sh, d, L)
+            _BEFORE[key] = (sh, "")
         except CH.BeforeError as ex:
             _BEFORE[key] = (None, "Couldn't work out the part as it is now from the changes picked (%s) - pick all "
                                   "of each change's faces, or use Existing solid with a copy of the part as it is."
@@ -305,7 +312,8 @@ def _picked_before(obj):
     sh, why = _BEFORE[key]
     if why:
         obj.FitWarning = (obj.FitWarning + " " + why).strip()
-    obj.CutList = "Your part as it is now - changes picked: %s" % CH.describe(part, names)
+    obj.CutList = "Your part as it is now - changes picked: %s" % ", ".join(
+        ([CH.describe(part, names)] if names else []) + [CH.extra_words("%s|%g" % (e[0], e[2])) for e in extras])
     return sh.copy() if sh is not None else part.copy()
 
 
