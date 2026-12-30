@@ -916,6 +916,61 @@ def run_countersink_drawn_narrowing_down_reads_90(doc):
 
 
 @case
+def run_suggestions_right_after_a_new_job_from_a_script(doc):
+    """A job made from a script / macro, suggestions asked for straight away: real FreeCAD hasn't built the stock
+    yet (only touched objects recompute) - the cut to length went missing. The suggestions build it first."""
+    from jigmaker.plan import advisor as AD
+    s = Part.makeBox(100, 40, 20).cut(Part.makeCylinder(2.75, 30, V(30, 20, -5)))
+    p = doc.addObject("Part::Feature", "ScriptPart")
+    p.Shape = s
+    j = jm.new_job(p, doc)                    # no recompute in between, as a macro would
+    keys = [k for k, _, on in AD.groups(j)]
+    assert "cutoff" in keys, keys
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def run_through_thread_tapped_from_the_drilling_side(doc):
+    """A modelled thread the whole length of a through hole has no end it starts at: it's tapped from the side
+    the hole is drilled from. It went by the way the hole's axis happened to point - a Y-up STEP part had its
+    through M8 tapped from the bottom (another setup) while everything else went in from the top."""
+    import threadmodel as TM
+    from jigmaker.geom import holes as H
+    from jigmaker.plan import advisor as AD
+    s = TM.threaded_hole(Part.makeBox(40, 30, 20), V(20, 15, 20), V(0, 0, -1), 20.0, 8.0, 1.25)
+    s.rotate(V(0, 0, 0), V(1, 0, 0), -90)      # Y-up: the top faces +Y
+    s.translate(V(250, -80, 40))
+    j = job_for(doc, "RunThroughThread", s)
+    hs = [h for h in H.find_holes(s) if getattr(h, "thread", None)]
+    assert len(hs) == 1 and H.thread_side_vector(hs[0]) is None, [H.thread_side_vector(h) for h in hs]
+    taps = [k for k, _, on in AD.groups(j) if k.startswith("tap:")]
+    assert taps == ["tap:Tap M8x1.25:%s" % AD.hole_side(hs[0])], (taps, AD.hole_side(hs[0]))
+    jm.add(j, OPS.Drill)
+    return j, {}
+
+
+@case
+def run_edge_chamfers_round_rounded_corners_are_file_work(doc):
+    """0.5 mm chamfers round the top and bottom join the four R4 corners into one ring of waste as big as the
+    part: it read as an unplanned step or pocket ("add a Saw cut, Chain drill or Dremel pocket"). It's edge work
+    for the file, like the corners alone."""
+    from jigmaker.plan import leftover as LO
+    s = Part.makeBox(100, 40, 20)
+    s = s.makeFillet(4.0, [e for e in s.Edges if abs(e.BoundBox.ZLength - 20) < 1e-6])
+    s = s.makeChamfer(0.5, [e for e in s.Edges if e.BoundBox.ZLength < 1e-6])
+    s = s.cut(Part.makeCylinder(2.75, 30, V(50, 20, -5)))
+    j = job_for(doc, "RunEdgeRing", s, StockType="Standard stock (catalog)", Catalog="Metric", Profile="Flat bar")
+    jm.add(j, OPS.Drill)
+    doc.recompute()
+    _, pieces = LO.parts(j)
+    assert pieces and all(k == "corner" for _, k in pieces), pieces
+    adv = LO.advice(j, sum(v for v, _ in pieces))
+    assert LO.UNCUT not in adv, adv
+    return j, {}
+
+
+@case
 def run_incremental_recompute_matches_a_full_one(doc):
     """Operations read each other, and only those that read a changed one are marked for recompute (marking all
     made each OK in a big job recompute everything). Here every change is made the ordinary way, then every

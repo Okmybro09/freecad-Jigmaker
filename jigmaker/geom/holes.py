@@ -463,6 +463,9 @@ def _threaded_steps(holes):
         h.cbore_info = keep
 
 
+THREAD_END_TIE = 0.1      # mm: a thread this close to both ends of a hole runs end to end
+
+
 def thread_side_vector(h):
     """For a hole with a modelled thread: the way out of the end the thread starts at (a tap goes in there)."""
     th = getattr(h, "thread", None)
@@ -484,6 +487,8 @@ def thread_side_vector(h):
     hi_d = abs(hi_end - th["t1"])
     hi_ok = h.open_hi and h.reach_hi is not False
     lo_ok = h.open_lo and h.reach_lo is not False
+    if hi_ok and lo_ok and abs(hi_d - lo_d) <= THREAD_END_TIE:
+        return None          # threaded end to end: no end it starts at - tapped from the side it's drilled from
     if hi_ok and (hi_d <= lo_d or not lo_ok):
         return h.axis
     if lo_ok:
@@ -645,6 +650,12 @@ def fill_holes(shape, holes=None):
         if getattr(h, "open_side", False):     # filling a U-slot end would bulge out of the side face
             continue
         r = max([h.radius] + [0.5 * c for c in h.counterbores])
+        th = getattr(h, "thread", None)
+        if th and not th.get("external"):
+            # out to the thread's major diameter: the grooves are filled too (the blank before drilling), and
+            # no helical faces are left for every slice and boolean after this to wade through (an imported M8
+            # and M6 made Check job ~80 s)
+            r = max(r, 0.5 * th["major"] + 0.02)
         L = h.t1 - h.t0
         if L > 1e-6:
             plugs.append(Part.makeCylinder(r, L, h.point(h.t0), h.axis))

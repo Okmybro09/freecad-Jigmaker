@@ -274,3 +274,20 @@ from its section. `ChainDrill`: `_skip_small_waste` (round the outline, no holes
 `section_faces` checks for open wires first. Tests: workflows `wf_pd_bracket` (real PartDesign in FreeCAD, else
 tests/data/pd_bracket.brep), break_ops `run_incremental_recompute_matches_a_full_one` (INC_ONLY / INC_HOLES to
 run it in slices) and `run_countersink_drawn_narrowing_down_reads_90`.
+
+1.9.14 (parts from other CAD programs, STEP): `holes.fill_holes` plugs a hole with a modelled internal thread out
+to the thread's major diameter + 0.02 (the grooves were left in the blank, so `outline.regions` slices and
+`leftover.parts` booleans waded through ~200 spline faces: 6 min -> 70 s on the STEP test). `holes.thread_side_vector`
+returns None when the thread reaches both open ends within `THREAD_END_TIE` (0.1 mm) - `advisor.tap_side` then
+takes the drilling side (it went by the hole axis's sign: a Y-up file tapped its through M8 from the bottom).
+`leftover._on_edges`: waste on two outer faces counts as edge work ("corner", filed) when it lies wholly within
+`EDGE_SKIN` (6 mm) of two of the part box's faces at once - three boxes, each shrunk by EDGE_SKIN across two axes,
+hold under 2 % of it (chamfers all round joined the rounded corners into one ring the size of the part: JM-W204);
+no decision when the part is under 2 x EDGE_SKIN across two ways (a thin round bar's turned-down length stays
+"inner" -> the lathe advice). `advisor.job_plan` recomputes a Stock that is still empty or touched (a job made from
+a script: real FreeCAD hadn't built it, so the cut to length went missing). Tests: workflows `wf_step_clamp`
+(tests/step_part.py builds the part, tests/data/step_clamp.step; `feature(..., as_is=True)` keeps the split faces
+- the helper's removeSplitter merged them, and fails on this shape in real FreeCAD); the overcut check also accepts
+a skin under 0.05 mm (a 3/8" end mill for a 9.5 counterbore); break_ops `run_suggestions_right_after_a_new_job_
+from_a_script`, `run_through_thread_tapped_from_the_drilling_side`, `run_edge_chamfers_round_rounded_corners_are_
+file_work` (all fail on 1.9.13). Stand-in: `Shape.rotate`, `Shape.makeChamfer`, `DocumentObject.State`.

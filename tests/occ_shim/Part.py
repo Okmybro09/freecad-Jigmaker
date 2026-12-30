@@ -251,6 +251,15 @@ class Shape(object):
         c = _wrap(self.wrapped)
         return c.translate(v)
 
+    def rotate(self, base, axis, degrees):
+        """Like FreeCAD: turn the shape in place about the axis through `base` (as a location)."""
+        import math
+        from OCP.gp import gp_Ax1, gp_Pnt, gp_Dir
+        t = gp_Trsf()
+        t.SetRotation(gp_Ax1(gp_Pnt(base.x, base.y, base.z), gp_Dir(axis.x, axis.y, axis.z)), math.radians(degrees))
+        self.wrapped = self.wrapped.Moved(TopLoc_Location(t))
+        return self
+
     # -- booleans
     def _bop(self, op, others, tol=None):
         if not isinstance(others, (list, tuple)):
@@ -370,6 +379,16 @@ class Shape(object):
         mk = BRepFilletAPI_MakeFillet(self.wrapped)
         for e in edges:
             mk.Add(r, TopoDS.Edge(e.wrapped))
+        return _wrap(mk.Shape())
+
+    def makeChamfer(self, d, edges):
+        from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
+        mk = BRepFilletAPI_MakeChamfer(self.wrapped)
+        for e in edges:
+            mk.Add(d, TopoDS.Edge(e.wrapped))
+        mk.Build()
+        if not mk.IsDone():
+            raise RuntimeError("chamfer failed")
         return _wrap(mk.Shape())
 
 

@@ -46,9 +46,10 @@ def tool(name):
     return t
 
 
-def feature(doc, name, shape):
+def feature(doc, name, shape, as_is=False):
+    """A Part::Feature holding the shape (split faces merged first, unless as_is: a STEP import keeps them)."""
     o = doc.addObject("Part::Feature", name)
-    o.Shape = shape.removeSplitter() if hasattr(shape, "removeSplitter") else shape
+    o.Shape = shape if as_is or not hasattr(shape, "removeSplitter") else shape.removeSplitter()
     doc.recompute()
     return o
 
@@ -896,6 +897,49 @@ def wf_pd_bracket(doc):
     return j, dict(min_jigs=13, checks=checks, expect_warn="measure your angle grinder", exact=True)
 
 
+def wf_step_clamp(doc):
+    """A clamp block as another CAD program hands it over in a STEP file (tests/step_part.py,
+    tests/data/step_clamp.step): Y-up and away from the origin, faces split in halves, modelled M8 (through) and
+    M6 (blind, chamfered, drill point) threads as swept spline faces, M5s drawn at the tap drill, an M6 drawn at
+    the full 6.0, counterbores, a countersink, R4 corners and 0.5 chamfers. Read back with Part.read, as FreeCAD's
+    STEP import does, and programmed with Jig Maker's own suggestions (plus the M5 taps, ticked as you would)."""
+    import step_part as SP
+    from jigmaker.geom import holes as H
+    from jigmaker.doc.props import part_shape
+    model = feature(doc, "ClampBlock", SP.read(), as_is=True)      # as FreeCAD's STEP import leaves it
+    j = jm.new_job(model, doc)
+    groups = {k: on for k, _, on in AD.groups(j)}
+    keys = [k for k, on in groups.items() if on] + ["tap:Tap M5x0.8:+Y (Back)"]
+    AD.add_suggested(j, only=sorted(set(keys)))
+    doc.recompute()
+    holes_found = H.find_holes(part_shape(j.Model))
+
+    def checks(job):
+        by = {}
+        for o in jm.operations(job):
+            by.setdefault(o.OpType, []).append(o)
+        taps = {o.ToolName: o for o in by.get("Tap", [])}
+        cs = (by.get("Countersink") or [None])[0]
+        return [("8 holes found through split faces", len(holes_found) == 8, len(holes_found)),
+                ("both modelled threads tick the tap by themselves",
+                 groups.get("tap:Tap M8x1.25:+Y (Back)") is True and groups.get("tap:Tap M6x1:+Y (Back)") is True,
+                 {k: v for k, v in groups.items() if k.startswith("tap")}),
+                ("the M5s at the tap drill offered, not ticked", groups.get("tap:Tap M5x0.8:+Y (Back)") is False,
+                 ""),
+                ("the through M8 tapped from the side it's drilled from (the top, +Y)",
+                 "Tap M8x1.25" in taps and taps["Tap M8x1.25"].Direction.startswith("+Y"),
+                 "Tap M8x1.25" in taps and taps["Tap M8x1.25"].Direction),
+                ("taps: M8 1, M6 1, M5 2", all(t in taps and ("%d hole" % n) in taps[t].Summary for t, n in
+                                               (("Tap M8x1.25", 1), ("Tap M6x1", 1), ("Tap M5x0.8", 2))),
+                 {t: o.Summary for t, o in taps.items()}),
+                ("the countersink reads 90", cs is not None and "90" in cs.ToolName and
+                 not any("-90" in w for w in cs.Warnings), cs and cs.ToolName),
+                ("the 9.5 counterbores: the 3/8\" end mill (no counterbore cutter within 0.3 mm)",
+                 any("Counterbore" in o.Label and "2 hole" in o.Summary for o in by.get("Mill (bushing)", []) +
+                     by.get("Counterbore", [])), [o.Label for o in by.get("Mill (bushing)", [])])]
+    return j, dict(min_jigs=3, checks=checks, expect_warn="deeper than a hand tap's threaded length")
+
+
 def blocks_ok(job_):
     """Saw / length blocks, checked in the block's own frame: the part sits on the socket floor and in the notched
     corner (nudging it down / toward -X / -Y hits plastic, nudging it up doesn't), and for a saw block the top face is
@@ -1271,8 +1315,13 @@ def run_one(name, fn):
             from jigmaker.doc import simulation as SIMU
             from jigmaker.doc.props import part_shape as _ps
             sim = SIMU.simulate(job)
-            over = _ps(job.Model).cut(sim["shape"]).Volume
-            check("nothing cut into the part", over < 1.0, "%.1f mm3 of the part cut away" % over)
+            cut_away = _ps(job.Model).cut(sim["shape"])
+            over = cut_away.Volume
+            # a skin thinner than the end mill / drill match tolerance (a 3/8" end mill for a 9.5 counterbore:
+            # 0.0125 mm all round, 4 mm3 over two 5.5 deep bores) isn't a gouge
+            skin = max((2.0 * s.Volume / s.Area for s in cut_away.Solids if s.Area > 1e-9), default=0.0)
+            check("nothing cut into the part", over < 1.0 or skin < 0.05,
+                  "%.1f mm3 of the part cut away, up to %.3f mm deep" % (over, skin))
             if exp.get("exact"):
                 left = sim["shape"].cut(_ps(job.Model)).Volume
                 check("the program makes the whole part", left < 1.0, "%.1f mm3 left" % left)

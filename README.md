@@ -12,6 +12,27 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.14: parts from other CAD programs (STEP)
+
+A clamp block made the way SolidWorks, Fusion or Onshape hand a part over (tests/step_part.py,
+tests/data/step_clamp.step): Y-up and away from the origin, faces split in halves, modelled M8 and M6 threads as
+swept spline faces, M5s drawn at the tap drill, an M6 drawn at the full 6.0, counterbores, a countersink, rounded
+corners and 0.5 mm edge chamfers. Imported with File > Import in the real FreeCAD 26.3 window and taken all the
+way to the STL files. Both modelled threads are read and tapped by themselves, all 8 holes are found through the
+split faces. Fixed:
+
+- **Jobs on parts with modelled threads are much faster** (6 min -> 70 s for the whole test). Filling the holes to
+  picture the blank left the thread grooves in, so every slice and boolean after it worked through 200 spline
+  faces; threaded holes are now filled out to the thread's full size.
+- **A through hole threaded end to end is tapped from the side it's drilled from.** It went by the way the
+  hole happened to point in the file: the Y-up part had its M8 tapped from the bottom (an extra setup) while
+  everything else went in from the top.
+- **Small chamfers all round a part are filing, not a missing operation.** 0.5 mm chamfers round the top and
+  bottom joined the rounded corners into one ring of waste, and Check job asked for a Saw cut, Chain drill or
+  Dremel pocket for it (JM-W204). It now says to file the edges, as it does for the corners alone.
+- **Suggestions right after a job is made from a script or macro** include the cut to length again: FreeCAD
+  hadn't built the stock yet, so it was quietly left out. (From the toolbar this didn't happen.)
+
 ## What's new in 1.9.13: a real part that needs every operation
 
 A mounting bracket modelled in PartDesign the way you would (sketches, a Pad, Pockets, Hole features: threaded,

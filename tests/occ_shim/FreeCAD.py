@@ -365,6 +365,11 @@ class DocumentObject(object):
     def touch(self):
         self.__dict__["_touched"] = True
 
+    @property
+    def State(self):
+        """Like FreeCAD: ['Touched'] for an object waiting to recompute."""
+        return ["Touched"] if self.__dict__.get("_touched") else []
+
     def recompute(self):
         if self.Proxy is not None and hasattr(self.Proxy, "execute"):
             self.__dict__["_recomputing"] = True

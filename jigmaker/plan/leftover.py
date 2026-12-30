@@ -65,11 +65,46 @@ def parts(job):
             outer = sum(1 for lo, hi, mlo, mhi in ((b.XMin, b.XMax, mb.XMin, mb.XMax), (b.YMin, b.YMax, mb.YMin, mb.YMax),
                                                    (b.ZMin, b.ZMax, mb.ZMin, mb.ZMax))
                         if abs(lo - mlo) < 0.05 or abs(hi - mhi) < 0.05)
-            thin = sorted((b.XLength, b.YLength, b.ZLength))[1] < 6.0
-            pieces.append((x.Volume, "corner" if outer >= 2 and thin else "inner"))
+            thin = sorted((b.XLength, b.YLength, b.ZLength))[1] < EDGE_SKIN
+            corner = outer >= 2 and (thin or _on_edges(x, mb))
+            pieces.append((x.Volume, "corner" if corner else "inner"))
     except Exception:
         pass
     return sides, pieces
+
+
+EDGE_SKIN = 6.0     # mm: waste this close to two of the part's outside faces at once is an edge round / chamfer
+
+
+def _on_edges(x, mb):
+    """Waste lying along the part box's edges only - every bit of it within EDGE_SKIN of two outside faces at once
+    (a 0.5 mm chamfer round the top joins the four rounded corners into one ring as big as the part: still edge
+    work for the file, not a step or pocket). A step or pocket reaches in from one face only."""
+    s = EDGE_SKIN
+    lo = (mb.XMin, mb.YMin, mb.ZMin)
+    ln = (mb.XLength, mb.YLength, mb.ZLength)
+    cores = []
+    for keep in range(3):           # far from the faces across the other two axes (any distance along `keep`)
+        o, d = list(lo), list(ln)
+        ok = True
+        for k in range(3):
+            if k == keep:
+                o[k] -= 1.0
+                d[k] += 2.0
+            elif ln[k] > 2 * s + 1e-6:
+                o[k] += s
+                d[k] -= 2 * s
+            else:
+                ok = False          # too thin across this axis: everything is near both its faces
+        if ok:
+            cores.append(Part.makeBox(d[0], d[1], d[2], App.Vector(*o)))
+    if not cores:
+        return False                # under 2 x EDGE_SKIN across two ways (a thin round bar): can't tell
+    try:
+        inside = sum(x.common(c).Volume for c in cores)
+    except Exception:
+        return False
+    return inside <= 0.02 * x.Volume + 0.05
 
 
 def summary(job):

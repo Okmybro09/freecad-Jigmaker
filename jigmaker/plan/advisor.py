@@ -53,6 +53,13 @@ def job_plan(job):
     st = job.Stock
     rework = STK.is_rework(st)
     try:
+        # a job just made from a script / macro: real FreeCAD hasn't built its stock yet (only touched objects
+        # recompute) - without it the cut to length and saw-to-size suggestions quietly went missing
+        if st is not None and not rework and (st.Shape.isNull() or "Touched" in st.State):
+            st.recompute()
+    except Exception:
+        pass
+    try:
         stock = None if rework or st is None or st.Shape.isNull() else st.Shape
     except Exception:
         stock = None
