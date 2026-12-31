@@ -12,6 +12,29 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.20: a workshop day of modifying parts
+
+Ten parts you already have, each with an everyday change, run end to end in the real FreeCAD 26.3 (tests/workshop.py,
+PartDesign Bodies with real Hole features): two holes drilled in a plate; an M6 hole drilled and tapped; a plate's
+whole top ground down 1 mm; a tab ground down; an edge re-chamfered (by picking it, and with a copy of the part as
+it is now); a shaft shortened, flatted and tapped; a bracket's corner cut off plus a new hole; counterbores on holes
+it already has; a V-groove. Fixes from it:
+
+- **"Extra metal now at the [side] : [length]"** - the Stock panel row that was *Longer now*. The same row covers an
+  end to saw off and a face to grind or file down; the changes list says *1.0 mm extra at the top - to come off*.
+- **Cut to length on a part you have, extra at one end only**: the length block has one socket - the finished end
+  goes down, untouched, and all the extra comes off the other end. (It used to split the extra between both ends,
+  cutting the end that was already finished.)
+- A slot or flat whose floor has a hole through its middle: the two saw cuts down its walls were taken to free the
+  whole slot (the check looked only at the middle of each face - in the hole), so the Filing guide after them had
+  "no stock above it" (JM-E110). Every face is now probed all over.
+- **Clamshell drill guides**: the check looked for the guide holes where the halves are *shown* (10 mm apart, *Show
+  halves apart by*), so a clamshell at that default called every guide hole missing (JM-E112). It closes them up
+  first. This was there since 1.3 - the tests all had the gap at 0.
+- A clamshell round a bar with a flat could come out with a loose bar-shaped lump in its top half and a guide-hole
+  column 1.8 m tall (OCC 8.0.2 cutting two overlapping cavity solids at once). They're cut one at a time.
+- A Modify job's shop steps start under **Get ready** (clean and deburr, try each jig on), not under Cut to length.
+
 ## What's new in 1.9.19: every operation in Modify mode
 
 All 16 operations now work in a Modify job, each tested on a part you're changing (tests/rework.py
@@ -104,8 +127,8 @@ Stock panel, Add suggested, Generate jigs. Fixed:
 4. **Add suggested operations** (or Auto-program), **Generate jigs**. Only what you picked is cut, and the jigs sit
    on your part as it is now.
 
-An end you'll saw off can't be clicked (it isn't on the finished part): say it in the Stock panel - *Longer now at
-the right by 20 mm*. (Or keep a copy of the part as it is now - Edit > Duplicate selection - and pick it in the
+An end you'll saw off, or a face you'll grind down, can't be clicked (the extra metal isn't on the finished part):
+say it in the Stock panel - *Extra metal now at the right : 20 mm*. (Or keep a copy of the part as it is now - Edit > Duplicate selection - and pick it in the
 Stock panel as Existing solid.)
 
 ## What's new in 1.9.16: every kind of Hole, U-channels and V-notches

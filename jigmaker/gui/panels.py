@@ -1110,18 +1110,18 @@ class StockPanel(_Panel, LivePick):
         rb.clicked.connect(self._drop_change)
         cl.addWidget(rb)
         lrow = QtWidgets.QHBoxLayout()
-        lrow.addWidget(QtWidgets.QLabel("Longer now at the"))
+        lrow.addWidget(QtWidgets.QLabel("Extra metal now at the"))
         from ..geom import changes as CH
         self.longer_side = QtWidgets.QComboBox()
         self.longer_side.addItems([sd for sd, _ in CH.SIDES])
-        self.longer_side.setToolTip("An end you'll saw off: the part you have carries on past the finished part's "
-                                    "end on this side")
+        self.longer_side.setToolTip("Metal still to come off this side: the part you have carries on past the "
+                                    "finished part here (an end to saw off, a face to grind or file down)")
         lrow.addWidget(self.longer_side)
-        lrow.addWidget(QtWidgets.QLabel("by"))
+        lrow.addWidget(QtWidgets.QLabel(":"))
         self.longer_mm = length_input(0.0)
         lrow.addWidget(self.longer_mm)
         lb = QtWidgets.QPushButton("Set")
-        lb.setToolTip("Add (or change) how much longer the part is now at that side; 0 drops it")
+        lb.setToolTip("Add (or change) how much extra metal there is now at that side; 0 drops it")
         lb.clicked.connect(self._set_longer)
         lrow.addWidget(lb)
         cl.addLayout(lrow)
@@ -1252,8 +1252,8 @@ class StockPanel(_Panel, LivePick):
             it.setData(QtCore.Qt.UserRole, names)
             self.change_list.addItem(it)
         if not self._feats:
-            self.change_list.addItem("(nothing picked yet - click what you changed on the part, or say where it's "
-                                     "longer now)")
+            self.change_list.addItem("(nothing picked yet - click what you changed on the part, or say where there's "
+                                     "extra metal now)")
         self.change_list.blockSignals(False)
 
     def _show_change(self, r):

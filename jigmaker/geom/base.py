@@ -401,6 +401,19 @@ def tools_of(shape):
     return [shape]
 
 
+def cut_each(shape, tool):
+    """shape minus a cutting tool that may be several overlapping solids (tools_of), one solid at a time. Cut in
+    one go, OCC 8.0.2 (FreeCAD 26.3) can leave the overlap of two tool solids behind as a loose solid of its own -
+    a round bar's clamshell got a bar-shaped lump inside its top half and a guide-hole column 1.8 m long."""
+    ts = tools_of(tool)
+    if len(ts) < 2:
+        return shape.cut(ts)
+    out = shape
+    for t in ts:
+        out = out.cut(t)
+    return out
+
+
 def offset2d(face, d, join=0):
     """face.makeOffset2D(d) the way it's meant: d > 0 grows it, d < 0 shrinks it. Real FreeCAD offsets by the
     face's orientation - a section whose face came out reversed (a round bar's slices fused into one) grew INWARD:

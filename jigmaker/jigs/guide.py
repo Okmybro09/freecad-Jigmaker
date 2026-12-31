@@ -4,7 +4,7 @@ import math
 import FreeCAD as App
 import Part
 
-from ..geom.base import (Z, analytic, extrude, fuse2d, grow, has_flat_base, is_boxlike, offset2d, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
+from ..geom.base import (Z, analytic, cut_each, extrude, fuse2d, grow, has_flat_base, is_boxlike, offset2d, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
@@ -708,9 +708,9 @@ def build_one(stock_shape, ops, direction, p):
             except Exception:
                 pass
 
-    shell = pieces[0][0].cut(tools_of(pieces[0][1]))
+    shell = cut_each(pieces[0][0], pieces[0][1])
     for b_, c_, _ in pieces[1:]:
-        shell = shell.fuse(b_.cut(tools_of(c_)))
+        shell = shell.fuse(cut_each(b_, c_))
     if style == "Cap" and not boxlike and len(pieces) == 1 and \
             len([x_ for x_ in shell.Solids if x_.Volume > 1.0]) > 1:
         # the cap that follows the stock's shape came apart (its walls cut off the plate round a step or a boss):
@@ -728,7 +728,7 @@ def build_one(stock_shape, ops, direction, p):
             except Exception:
                 pass
         try:
-            sh2 = boxb.cut(tools_of(pieces[0][1]))
+            sh2 = cut_each(boxb, pieces[0][1])
             if len([x_ for x_ in sh2.Solids if x_.Volume > 1.0]) == 1:
                 pieces[0][0], shell = boxb, sh2
         except Exception:
@@ -975,7 +975,7 @@ def build_one(stock_shape, ops, direction, p):
                     j = j.fuse(tab).cut(slot)
                 else:
                     warnings.append("Clamp tab skipped - nothing to attach it to on this side.")
-        j = j.cut(tools_of(c_))
+        j = cut_each(j, c_)
         if i == 0 and len(pieces) == 1 and style == "Cap" and thick_grown and boxlike and p.get("Hollow", True):
             j = _hollow(j, bb, clr, top, bore_info, loc_bores, p, warnings,
                         pegs=[pg for pg, d_ in loc_pegs if d_.z > 0])

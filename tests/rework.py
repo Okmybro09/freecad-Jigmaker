@@ -648,6 +648,35 @@ def modify_longer_now_suggested(doc):
     return j, dict(kinds=["Drill"], kinds_any=[["Saw cut", "Cut-off"]], modify=True, allow_cutoff=True)
 
 
+def _flat_shaft():
+    """A Ø20 shaft 105 long with a 2 mm flat 30 long between shoulders and a Ø5 hole down through the flat's middle."""
+    return (Part.makeCylinder(10, 105, V(0, 0, 0), V(1, 0, 0)).cut(Part.makeBox(30, 30, 5, V(40, -15, 8)))
+            .cut(Part.makeCylinder(2.5, 30, V(55, 0, -15), V(0, 0, 1))))
+
+
+@case
+def shaft_flat_and_cross_hole_manufacture(doc):
+    """Manufacture: the flat's two saw cuts don't free the flat (its floor still holds it, even with a hole through
+    the floor's middle), so the Filing guide has metal to file; the clamshell drill guide checks out with its halves
+    shown apart (the default 10 mm gap)."""
+    p = feature(doc, "FlatShaftM", _flat_shaft())
+    j = jm.new_job(p, doc)
+    doc.recompute()
+    AD.add_suggested(j)
+    doc.recompute()
+    return j, dict(kinds=["Saw cut", "Filing guide", "Drill"], need_jigs=4, manufacture=True)
+
+
+@case
+def shaft_flat_and_cross_hole_modify(doc):
+    """The same shaft in Modify (15 mm extra at the right, the flat and the hole picked): one plan for the flat, and
+    the length block takes all 15 mm off the right end - the left end is already finished."""
+    j = mod_op(doc, "FlatShaft", _flat_shaft(), [(55, 0, 8), (55, 2.5, 0)], lambda j, sh: AD.add_suggested(j),
+               longer=[("+X (Right)", 15)])
+    return j, dict(kinds=["Cut-off", "Saw cut", "Filing guide", "Drill"], modify=True, allow_cutoff=True,
+                   steps_text="finished end down")
+
+
 # ---------------------------------------------------------------------------------------- the walk-through
 @case
 def walkthrough_v_notch_and_holes(doc):
@@ -790,9 +819,13 @@ def extra_checks(job, exp):
         adv = " ".join(AD.advise(job))
         if "%d hole(s)" % 0 in adv:
             fails.append("advice lists 0 holes")
+    if exp.get("manufacture"):        # a part made from a bar: the rework shop-step checks don't apply
+        return fails, notes
     job.SheetUnits = "mm"
     steps = [(t, x) for t, ls in shopsteps.stages(job) for x in ls]
     text = " ".join(x for _, x in steps)
+    if exp.get("steps_text") and exp["steps_text"] not in text:
+        fails.append("shop steps didn't say '%s'" % exp["steps_text"])
     if jm.jigs(job):
         if "part you're modifying" not in text:
             fails.append("shop steps don't say to clean / deburr the part you're modifying")

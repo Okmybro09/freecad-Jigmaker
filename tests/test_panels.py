@@ -809,7 +809,7 @@ def test_modify_stock_panel_longer_now():
         p.longer_mm.setValue(20.0)
     p._set_longer()
     rows = [p.change_list.item(i).text() for i in range(p.change_list.count())]
-    assert any("Longer now by 20.0 mm at the left" in r for r in rows), rows
+    assert any("20.0 mm extra at the left" in r for r in rows), rows
     assert abs(j.Stock.Shape.Volume - v0 - 20 * 50 * 8) < 1.0, (j.Stock.Shape.Volume, v0, j.Stock.FitWarning,
                                                                 list(j.Stock.LongerNow))
     p.change_list.setCurrentRow(len(rows) - 1)

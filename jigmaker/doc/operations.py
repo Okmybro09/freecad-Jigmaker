@@ -1661,7 +1661,7 @@ class BlankTemplate(TemplateOp):
         if not str(getattr(v.obj.Stock, "StockType", "")).startswith(("Standard", "Bounding", "Custom")) and \
                 str(getattr(v.obj.Stock, "StockType", "")) not in ("Existing solid", STK.PICKED):
             w.append("A blank template is for stock you cut from a bigger sheet - set the stock to a sheet / plate "
-                     "size or Bounding box first (or, for a plate you have, Modify: Longer now on two sides).")
+                     "size or Bounding box first (or, for a plate you have, Modify: Extra metal now at two sides).")
         st = v.obj.Stock
         if str(getattr(st, "StockType", "")).startswith("Standard") and getattr(st, "Profile", "") != \
                 "Plate / sheet" and any(isinstance(getattr(o, "Proxy", None), Cutoff) and o.Active
@@ -1712,12 +1712,12 @@ class Cutoff(TemplateOp):
     def template(self, obj, stock, p):
         v = self.view(obj)
         kerf = v.tool["kerf"] if v.tool else 1.0
-        res = JCO.length_block(stock, v.model, v.direction, p, kerf, v.num("EndAllowance"))
         st = v.obj.Stock
+        res = JCO.length_block(stock, v.model, v.direction, p, kerf, v.num("EndAllowance"), one_end=STK.is_rework(st))
         if STK.is_rework(st):        # a part you have: the extra is said in the Stock panel, not a bar allowance
             res = (res[0], [w.replace("or give the stock some Length allowance if you're cutting it from a longer bar.",
-                                      "or, if the part you have is longer now, say how much in the Stock panel "
-                                      "(Longer now at the ... by ...).") for w in res[1]]) + tuple(res[2:])
+                                      "or, if the part you have has extra metal now, say how much in the Stock panel "
+                                      "(Extra metal now at the ...).") for w in res[1]]) + tuple(res[2:])
         return JigResult.of(res)
 
     def ends(self, v):
@@ -1728,7 +1728,7 @@ class Cutoff(TemplateOp):
     def how_to(self, v):
         """What to do at each end, in words that match the jig."""
         try:
-            plan = JCO.block_plan(v.stock, v.model, v.direction)
+            plan = JCO.block_plan(v.stock, v.model, v.direction, one_end=STK.is_rework(v.obj.Stock))
         except Exception:
             plan = None
         if plan is None:
@@ -1739,11 +1739,21 @@ class Cutoff(TemplateOp):
             return ("slide the bar in to the end stop and clamp sleeve and bar together. Scribe round the bar along "
                     "each slot's inner wall (carry the line under with a square), then "
                     + JCO.how_to(found, short, v.num("EndAllowance")))
+        if plug == 0.0:
+            return ("clamp the length block in the vise by its sides, jaws below the top face; "
+                    + JCO.finished_end_text(stick))
         return ("clamp the length block in the vise by its sides, jaws below the top face. 1st end in socket 1 (one "
                 "dot), rough end down to the bottom: %s. 2nd end in socket 2 (two dots), filed end down: %s"
                 % (JCO.end_text(stick, "first"), JCO.end_text(stick, "second")))
 
     def describe(self, v):
+        try:
+            plan = JCO.block_plan(v.stock, v.model, v.direction, one_end=STK.is_rework(v.obj.Stock))
+        except Exception:
+            plan = None
+        if plan is not None and plan[3] == 0.0:
+            return ["LENGTH BLOCK: finished end down in the socket, %.1f mm off the other end - cut flush with the top "
+                    "face, file flush on the spacer" % plan[2]]
         return ["LENGTH BLOCK: 1st end in socket 1, 2nd end in socket 2 - cut flush with the top face, file flush "
                 "on the spacer"]
 

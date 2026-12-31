@@ -52,7 +52,7 @@ MILL_ALIGN_DRILL = ("slide the jig until the tool drops through that hole's bush
                     "it to the drill's depth stop and lift the sleeve out (the jig stays clamped); then ")
 MILL_ALIGN_MILL = ("slide the jig until the end mill drops through that hole's bushing and clamp it to the table "
                    "there; ")
-STAGES = ("Buy", "Print", "Cut to length", "Cut to size", "Shape", "Drill and tap", "Mill", "Finish and check")
+STAGES = ("Buy", "Print", "Get ready", "Cut to length", "Cut to size", "Shape", "Drill and tap", "Mill", "Finish and check")
 
 
 def _cut_how(jig):
@@ -232,9 +232,10 @@ def stages(job):
             add("Print", "Sand each printed depth spacer to the thickness on the sheet, checking with calipers - "
                          "it sets the depth of the milled holes.")
     if rework:
-        add("Cut to length", "Clean and deburr the part you're modifying - burrs stop the jig from seating.")
+        # their own heading: a part you have often has no cutting to length at all
+        add("Get ready", "Clean and deburr the part you're modifying - burrs stop the jig from seating.")
         if jigs:
-            add("Cut to length", "Before you cut anything, try each jig on your part: it should go on without forcing "
+            add("Get ready", "Before you cut anything, try each jig on your part: it should go on without forcing "
                                  "and sit flat, with no rocking. If one doesn't, your part isn't quite like the model "
                                  "- measure it, fix the model and generate the jigs again.")
     elif not has_blank and STK.is_cut_from_bar(st):
@@ -294,6 +295,9 @@ def stages(job):
             else:
                 line += (" File the cut faces down to the line before the next jig - it sits on them." if later
                          else " File the cut faces down to the line.")
+        if fam == "cutoff" and "finished end down" in line:     # a part you have, extra at one end only
+            line = line.replace("Check each end with the square - every later jig stops on these finished ends.",
+                                "Check the new end with the square - later jigs may stop on it.")
         add(stage, line)
     sides, inner = leftover.summary(job)
     L = (lambda v: '%.3f"' % (v / IN)) if units == "inch" else (lambda v: "%.2f mm" % v)

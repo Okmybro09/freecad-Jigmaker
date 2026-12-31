@@ -353,21 +353,40 @@ def _saw_plan(stock_shape, model_shape, names, prefer=None, finish=SAW_FILE):
     return uniq, warnings, filed
 
 
+def _probe_points(f, k=4):
+    """Points on a face, each with the face's outward normal there (corners pulled in a little)."""
+    u0, u1, v0, v1 = f.ParameterRange
+    out = []
+    for a in range(k + 1):
+        for b in range(k + 1):
+            uu = u0 + (u1 - u0) * (0.05 + 0.9 * a / float(k))
+            vv = v0 + (v1 - v0) * (0.05 + 0.9 * b / float(k))
+            try:
+                pt = f.valueAt(uu, vv)
+                if f.isInside(pt, 1e-4, True):
+                    out.append((pt, G.unit(f.normalAt(uu, vv))))
+            except Exception:
+                pass
+    return out
+
+
 def _freed_by(chunk, M, planes):
     """True if sawing along the given planes really frees this chunk: everywhere it touches the
     part, it touches it on one of those planes. (Two saw cuts down the walls of a slot don't free
     the slot - its floor still holds it.)"""
+    # probed at points across each face, not just its middle: a hole drilled through the middle of a slot's
+    # floor would put the only probe in air and call the slot freed (its floor still holds it all round)
     for f in chunk.Faces:
         try:
             c, n = face_frame(f)
         except Exception:
             continue
-        probe = c + n * 0.05                       # just outside the chunk, across this face
-        if not M.isInside(probe, 1e-6, True):
-            continue                                # stock surface or air: fine
-        on_cut = any(abs(abs(n.dot(pn)) - 1) < 1e-6 and abs((c - pc).dot(pn)) < 0.1 for pc, pn in planes)
-        if not on_cut:
-            return False
+        for p, nn in [(c, n)] + _probe_points(f):
+            if not M.isInside(p + nn * 0.05, 1e-6, True):
+                continue                            # stock surface or air: fine
+            on_cut = any(abs(abs(nn.dot(pn)) - 1) < 1e-6 and abs((p - pc).dot(pn)) < 0.1 for pc, pn in planes)
+            if not on_cut:
+                return False
     return True
 
 

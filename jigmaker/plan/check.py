@@ -36,11 +36,40 @@ def _ring_hit(solids, centre, d, r):
     return sum(1 for q in pts if any(sh.isInside(q, 1e-4, True) for sh in solids)) >= 3
 
 
+def _closed_up(jig, solids):
+    """A clamshell's halves as they sit on the part. They're shown apart (Show halves apart by, 10 mm by
+    default), the top one up and the bottom one down along the setup's up direction - checked where they are
+    shown, every guide hole of a clamshell looked 'missing' unless that gap was 0."""
+    if (getattr(jig, "JigType", "") or getattr(jig, "JigStyle", "")) != "Clamshell":
+        return solids
+    try:
+        ex = P.num(jig.ExplodeDistance)
+    except Exception:
+        ex = 0.0
+    if ex <= 1e-9 or len(solids) < 2:
+        return solids
+    try:
+        up = G.unit(G.setup_frame(JIG.direction(jig), JIG.jig_stock(jig)).inverse().Rotation.multVec(
+            App.Vector(0, 0, 1)))
+    except Exception:
+        return solids
+    # each piece's middle says which half it is (tiles of one half share its side)
+    mids = [s.BoundBox.Center.dot(up) for s in solids]
+    split = 0.5 * (max(mids) + min(mids))
+    out = []
+    for s, m in zip(solids, mids):
+        c = s.copy()
+        c.translate(up * (-ex if m > split else ex))
+        out.append(c)
+    return out
+
+
 def guide_status(jig, st):
     """'ok', 'blocked' (plastic in the guide hole) or 'missing' (no guide around the hole)."""
     solids = jig.Shape.Solids
     if not solids:
         return "missing"
+    solids = _closed_up(jig, solids)
     clr = P.num(jig.Clearance)
     try:
         r = GD.bore_radius(st, JIG.params(jig))

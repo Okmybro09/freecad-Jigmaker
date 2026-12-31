@@ -373,3 +373,13 @@ drills itself (`claimed_holes`) is left out of a Drill - JM-W442. `holes.shape_k
 name faces; sorted, two numberings of one solid shared a cache entry). Tests: rework.py `modify_op_*` (16) +
 `modify_longer_now_suggested`; test_panels `test_modify_stock_panel_longer_now`; GUI driver `modify_allops` (private). `changes` checks surface kinds by name (`_kind`) and finds
 an end with the tight box.
+
+1.9.20 (a workshop day of modifying parts). `changes.extra_words` -> "N mm extra at the <side> - to come off"; the
+StockPanel row reads "Extra metal now at the ... : ... Set" (still `Stock.LongerNow`). `cutoff.block_plan(one_end=)`:
+for a rework stock with one end already flush, plug 0 / one socket / stick = extra - spacer (`finished_end_text`);
+`Cutoff.template/how_to/describe` pass `STK.is_rework`. `saw._freed_by` probes each waste face at a grid of points with
+the normal there (`_probe_points`), not just its middle. `check._closed_up`: a Clamshell's solids moved back by
+ExplodeDistance along the setup's up before `guide_status`. `base.cut_each`: a multi-solid cutting tool cut one solid
+at a time (guide.py's cavity cuts) - OCC 8.0.2 left the overlap as a loose solid. Shop steps: rework prep under the
+"Get ready" stage. Tests: tests/workshop.py (10 PartDesign parts, real FreeCAD only), rework.py
+`shaft_flat_and_cross_hole_*` (manufacture=True skips the rework shop-step checks; steps_text).

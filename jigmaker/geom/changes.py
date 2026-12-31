@@ -380,4 +380,4 @@ def extra_words(entry, units="mm"):
         return entry
     side, _, L = e
     amount = ('%.3f"' % (L / 25.4)) if units == "inch" else "%.1f mm" % L
-    return "Longer now by %s at the %s - sawn off" % (amount, side.split("(")[1].rstrip(")").lower())
+    return "%s extra at the %s - to come off" % (amount, side.split("(")[1].rstrip(")").lower())

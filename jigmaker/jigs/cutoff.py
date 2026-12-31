@@ -125,10 +125,12 @@ def cutoff_sleeve(stock_shape, model_shape, direction, p, kerf, allowance):
 MAX_BLOCK = 240.0       # taller than this (part + plug + floor) - fall back to the slotted sleeve
 
 
-def block_plan(stock_shape, model_shape, direction):
+def block_plan(stock_shape, model_shape, direction, one_end=False):
     """Where the length block's sockets go: (frame, L, extra, plug, stick) or None if the stock isn't longer than
     the part. frame stands the bar on end (bar axis up); the plug is how much deeper socket 1 is than socket 2
-    (half the extra, so each end loses the same); stick = how much stands above the top face at each end."""
+    (half the extra, so each end loses the same); stick = how much stands above the top face at each end.
+    one_end (a part you have): if one end is already the finished end, all the extra is at the other - plug 0,
+    one socket, the finished end down, stick = what stands up at the other end."""
     fr = G.setup_frame(direction, stock_shape)
     inv = fr.inverse()
     axis = G.unit(inv.Rotation.multVec(App.Vector(1, 0, 0)))
@@ -138,8 +140,16 @@ def block_plan(stock_shape, model_shape, direction):
     extra = sb.ZLength - L
     if extra < 0.05:
         return None
+    if one_end and min(abs(sb.ZMin - mb.ZMin), abs(sb.ZMax - mb.ZMax)) < 0.05:
+        return F, L, extra, 0.0, extra - FB.SPACER
     plug = extra / 2.0
     return F, L, extra, plug, plug - FB.SPACER
+
+
+def finished_end_text(stick):
+    """A part you have with extra at one end only: the finished end stands on the socket's bottom."""
+    return ("stand the part in the socket with its finished end down on the bottom (that end isn't touched), then %s"
+            % end_text(stick, "other"))
 
 
 def end_text(stick, which):
@@ -152,10 +162,11 @@ def end_text(stick, which):
             "off - not worth sawing)" % (which, max(stick, 0.0) + SPACER))
 
 
-def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
+def length_block(stock_shape, model_shape, direction, p, kerf, allowance, one_end=False):
     """Cut to length with one block and two sockets, every cut flush along the same top face (see flushblock).
-    Returns (shape, warnings, notes, names, bench) - or the slotted sleeve if the part is too long for a block."""
-    plan = block_plan(stock_shape, model_shape, direction)
+    Returns (shape, warnings, notes, names, bench) - or the slotted sleeve if the part is too long for a block.
+    one_end: a part you have whose extra is all at one end - one socket, the finished end down (block_plan)."""
+    plan = block_plan(stock_shape, model_shape, direction, one_end)
     if plan is None:
         return (Part.Shape(), ["The stock is already the part's length - nothing to cut off. Delete this operation, "
                                "or give the stock some Length allowance if you're cutting it from a longer bar."], [])
@@ -172,9 +183,13 @@ def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
         return Part.Shape(), ["Could not get the bar's cross-section for the length block."], []
     warnings, notes = [], []
     fb = _tbb(foot)
+    single = one_end and plug == 0.0
     two = plug >= FB.SPACER + 0.3
     floor1 = sb.ZMin
-    if two:
+    if single:
+        top = floor1 + L + FB.SPACER
+        sockets = [FB.Socket(foot, floor1)]
+    elif two:
         top = floor1 + L + FB.SPACER + plug
         floor2 = top - (L + FB.SPACER)
         shift = App.Vector(0, fb.YLength + 2 * clr + FB.WALL, 0)
@@ -193,7 +208,12 @@ def length_block(stock_shape, model_shape, direction, p, kerf, allowance):
         pieces.append(G.xform(plate, inv))
         names.append("spacer")
     shape = Part.makeCompound(pieces)
-    if two:
+    if single:
+        notes.append("Length block: one socket - your part's finished end goes down, the extra (%.1f mm) is all at "
+                     "the other end. Clamp the block in the vise by its sides with the jaws below the top face; "
+                     "push the part toward the notched corner, then %s. That's the finished length."
+                     % (extra, finished_end_text(stick)))
+    elif two:
         notes.append("Length block: two sockets share one top face - socket 1 (one dot) is %.1f mm deeper. Every "
                      "end is cut flush along that top face, so you never measure. Clamp the block in the vise by its "
                      "sides with the jaws below the top face; push the bar toward the notched corner." % plug)
