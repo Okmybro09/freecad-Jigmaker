@@ -1,5 +1,6 @@
 """Check job: look over a whole job and say what's wrong, what to watch and what's fine - and the problem report
 to paste to whoever is helping."""
+import math
 import datetime
 import platform
 import sys
@@ -82,13 +83,22 @@ def guide_status(jig, st):
     k = "ABCDEFGH".index(st.pass_) if st.pass_ in "ABCDEFGH" else 0
     reach = _tbb(jig.Shape).DiagonalLength
     blocked = False
+    # a tilted hole: the ring round it is tried higher up its axis too, up to 1.5 x (ring radius) x tan(tilt) - at
+    # the usual height its downhill side is still under the jig (in the part), and a 45 deg guide read as 'missing'
+    try:
+        up = G.unit(G.setup_frame(JIG.direction(jig), stock).inverse().Rotation.multVec(App.Vector(0, 0, 1)))
+        cz = abs(d.dot(up))
+        lift = (r + 0.8) * math.sqrt(max(0.0, 1.0 - cz * cz)) / max(cz, 0.3)
+    except Exception:
+        lift = 0.0
     # bed tiles sit 6 mm apart, so a tiled jig's hole may be up to 7 gaps along - but only a tiled jig: tried on
     # any jig, a step 6 mm along could land in ANOTHER hole's bore and call a blocked hole "ok"
     tiled = any("printer bed" in n for n in (list(getattr(jig, "Notes", [])) + list(getattr(jig, "Warnings", []))))
     for ti in range(8 if tiled else 1):               # passes B, C... sit beside A
         e = st.entry + shift * k + tdir * ti
-        c = e + d * (clr + 1.5)
-        if not _ring_hit(solids, c, d, r):
+        hs = [clr + 1.5] + ([clr + 1.5 + lift * f for f in (0.5, 1.0, 1.5)] if lift > 0.2 else [])
+        c = next((e + d * h for h in hs if _ring_hit(solids, e + d * h, d, r)), None)
+        if c is None:
             continue
         if any(sh.isInside(c, 1e-4, False) for sh in solids):
             blocked = True

@@ -939,8 +939,13 @@ def build_one(stock_shape, ops, direction, p):
             stick = max(stick, steel.length + LEDGE - (hi - lo))
         r_bore = _bore_r(op, p)
         r_boss = r_bore + p["BossWall"]
+        # a tilted guide: measured along its axis, but the jig's top (flat, square to the setup) is higher on the
+        # uphill side by radius x tan(tilt) - the boss came out buried there and the bore stopped short, leaving a
+        # crescent of plastic across the drill's path (2.8 mm3 at 45 deg). Both run on that much further, each end.
+        tilt = math.sqrt(max(0.0, 1.0 - d.z * d.z)) / max(abs(d.z), 0.3)
+        up_b, up_s = r_bore * tilt, r_boss * tilt
         if stick > 1e-3:
-            bosses.append(Part.makeCylinder(r_boss, hi + stick - lo, e + d * lo, d))
+            bosses.append(Part.makeCylinder(r_boss, hi + up_s + stick - lo, e + d * lo, d))
         # a guide right at the edge of the jig (a hole near the end of the stock) still gets a full
         # wall round it: a pad through the plate's thickness, never down into the stock
         if hi - lo > 1e-3:
@@ -948,10 +953,10 @@ def build_one(stock_shape, ops, direction, p):
         if steel is not None:
             # the bushing presses in from the top, flush, and sits on a printed ledge so drilling can't push it
             # through; below it the hole only has to clear the tool
-            top = hi + stick
+            top = hi + up_s + stick
             seat = top - steel.length
             r_seat = 0.5 * steel.bore + p["HoleCompensation"] + 0.3
-            bores.append(Part.makeCylinder(r_seat, seat + 2.01, e - d * 2.0, d))
+            bores.append(Part.makeCylinder(r_seat, seat + 2.01 + up_b, e - d * (2.0 + up_b), d))
             bores.append(Part.makeCylinder(r_bore, steel.length + 3.0, e + d * seat, d))
             # the ledge is a cone, not a flat ring: the jig prints top-down, so a flat ledge would hang in mid-air
             # over the bushing hole; a cone steeper than 45 deg prints without support and still stops the bushing
@@ -959,7 +964,7 @@ def build_one(stock_shape, ops, direction, p):
             if h > 0.05:
                 bores.append(Part.makeCone(r_seat, r_bore, h + 0.01, e + d * (seat - h), d))
         else:
-            bores.append(Part.makeCylinder(r_bore, hi + stick + 3.0, e - d * 2.0, d))
+            bores.append(Part.makeCylinder(r_bore, hi + up_s + stick + 3.0 + up_b, e - d * (2.0 + up_b), d))
         bore_info.append((op, e, d, r_bore))
 
     # guide walls between neighbouring holes
