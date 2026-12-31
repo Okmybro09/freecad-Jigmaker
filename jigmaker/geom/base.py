@@ -472,7 +472,9 @@ def fresh2d(sh, tol=1e-4):
                 return bare(sh)
             wires = []
             for w in [f.OuterWire] + [x for x in f.Wires if not x.isSame(f.OuterWire)]:
-                pts = [v.Point for v in (w.OrderedVertexes if hasattr(w, "OrderedVertexes") else w.Vertexes)]
+                if not hasattr(w, "OrderedVertexes"):
+                    return bare(sh)                     # corners in no particular order: no polygon to be had
+                pts = [v.Point for v in w.OrderedVertexes]
                 pts = [q for k, q in enumerate(pts) if k == 0 or (q - pts[k - 1]).Length > 1e-7]
                 if len(pts) > 1 and (pts[0] - pts[-1]).Length < 1e-7:
                     pts = pts[:-1]
