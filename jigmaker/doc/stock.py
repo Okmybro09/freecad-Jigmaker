@@ -39,8 +39,16 @@ _OUT_CACHE = {}
 
 
 def _sig(sh):
-    # (the quick BoundBox wobbles with the display mesh: volume, area and face count only)
-    return (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces))
+    # (the quick BoundBox wobbles with the display mesh: volume, area, face count - and the centre of mass, or the
+    # same part somewhere else - moved, tilted, a second copy in the file - got the first one's part as it is now,
+    # and its jig was built round a part that wasn't there)
+    try:
+        c = sh.CenterOfMass
+        cc = (round(c.x, 3), round(c.y, 3), round(c.z, 3))
+    except Exception:
+        b = sh.BoundBox
+        cc = (round(b.XMin + b.XMax, 2), round(b.YMin + b.YMax, 2), round(b.ZMin + b.ZMax, 2))
+    return (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces)) + cc
 
 
 def _sticks_out(part, stock, rework=False):
@@ -252,6 +260,23 @@ def shape_for(obj):
             best = GS.auto_size(part, obj.Catalog, obj.Profile, obj.BarAxis, obj.Turn)
             if best is None:
                 obj.FitWarning = "No %s %s is big enough for this part." % (obj.Catalog.lower(), obj.Profile.lower())
+                if obj.Profile == "Round tube":
+                    # big enough round it, but every one's hollow is wider than the part's bore: say so
+                    try:
+                        bb = _tbb(part)
+                        ext = [bb.XLength, bb.YLength, bb.ZLength]
+                        ax, _, _ = C.choose_axes(obj.Profile, ext, obj.BarAxis)
+                        cc = [bb.Center.x, bb.Center.y, bb.Center.z]
+                        bore = GS.part_bore(part, ax, cc)
+                        r = GS.part_radius(part, ax, cc)
+                        if bore is not None and C.smallest_fit(obj.Catalog, obj.Profile, ext, r, obj.BarAxis,
+                                                               obj.Turn) is not None:
+                            obj.FitWarning = ("No %s round tube is big enough for this part with a hollow that clears "
+                                              "its Ø%.1f bore: it needs a wall of %.1f mm. Use round bar and drill "
+                                              "the bore, or a Custom shape tube." % (
+                                                  obj.Catalog.lower(), 2 * bore, r - bore))
+                    except Exception:
+                        pass
             elif best[0] != obj.Size:
                 obj.Size = best[0]
         sh, cl, warn = GS.build(part, obj.Catalog, obj.Profile, obj.Size, obj.BarAxis, obj.Alignment, obj.Turn,

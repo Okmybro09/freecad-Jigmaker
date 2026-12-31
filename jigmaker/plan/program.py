@@ -167,7 +167,7 @@ def countersink_for(job, direction, custom=None):
         want = []
         for h in H.find_holes(part_shape(job.Model)):
             for dmax, ang, t0, t1 in h.csinks:
-                top = abs(t1 - h.t1) <= abs(t0 - h.t0)
+                top = 0.5 * (t0 + t1) >= 0.5 * (h.t0 + h.t1)     # as advisor.csink_sides
                 if (h.axis if top else h.axis * -1).dot(d) > 0.99:
                     want.append((dmax, ang))
     except Exception:

@@ -223,33 +223,83 @@ class BeforeError(Exception):
     pass
 
 
+def _holds(out, shape):
+    """out is a part as it was: valid, holds all of the finished part, and puts some metal back."""
+    try:
+        return (not out.isNull() and out.isValid() and out.Volume >= shape.Volume + 1e-3 and
+                shape.cut(out).Volume <= max(0.5, 1e-4 * shape.Volume))
+    except Exception:
+        return False
+
+
+def _plug_holes(shape, holes):
+    """The holes filled over the whole length of their walls: on a curved face (a cone's side, a ball, a lofted
+    part) the plug stands a little proud of the surface round the hole's mouth rather than short of it - the jig
+    built round it just gets a little more room there, never plastic where the metal is."""
+    plugs = []
+    for h in holes:
+        try:
+            lo, hi = h.t0, h.t1
+            for fn in h.faces:
+                f = shape.Faces[int(fn[4:]) - 1]
+                for e in f.Edges:
+                    for q in e.discretize(16):
+                        t = (q - h.center).dot(h.axis)
+                        lo, hi = min(lo, t), max(hi, t)
+            r = max([h.radius] + [0.5 * c for c in h.counterbores])
+            plugs.append(Part.makeCylinder(r, hi - lo, h.point(lo), h.axis))
+        except Exception:
+            continue
+    if not plugs:
+        return None
+    try:
+        out = shape.fuse(plugs)
+        try:
+            out = out.removeSplitter()
+        except Exception:
+            pass
+        sol = out.Solids
+        return sol[0] if len(sol) == 1 else out
+    except Exception:
+        return None
+
+
 def before(shape, names):
     """The finished part with the picked features taken away (the part as it is now). Raises BeforeError if OCC
-    can't heal it."""
+    can't heal it. Holes alone that defeaturing can't heal (one on a cone's side, a ball, a lofted part: OCC hands
+    the part back as it was) are plugged instead."""
     if not names:
         return shape.copy()
     faces = [shape.Faces[int(n[4:]) - 1] for n in names]
+    why = None
     try:
         out = shape.defeaturing(faces)
         sol = out.Solids
         if sol:
             out = sol[0] if len(sol) == 1 else out
-        if out.isNull() or not out.isValid() or out.Volume < shape.Volume - 1e-6 or \
-                shape.cut(out).Volume > max(0.5, 1e-4 * shape.Volume):
-            raise BeforeError("the healed part doesn't hold the finished one")
-        if out.Volume - shape.Volume < 1e-3:
-            raise BeforeError("taking those faces away puts no metal back - an outside face, like an end sawn "
-                              "shorter, has nothing round it to rebuild it from")
-        return out
-    except BeforeError:
-        raise
+        if _holds(out, shape):
+            return out
+        if not out.isNull() and out.isValid() and out.Volume - shape.Volume < 1e-3:
+            why = ("taking those faces away puts no metal back - an outside face, like an end sawn shorter, has "
+                   "nothing round it to rebuild it from")
+        else:
+            why = "the healed part doesn't hold the finished one"
     except Exception as ex:
-        # holes alone: plug them (what fill_holes does for a blank)
-        hs = [h for h in H.find_holes(shape) if set(h.faces) <= set(names)]
-        rest = set(names) - {fn for h in hs for fn in hole_faces_all(shape, h)}
-        if hs and not rest:
-            return H.fill_holes(shape, hs)
-        raise BeforeError(str(ex) or "defeaturing failed")
+        why = str(ex) or "defeaturing failed"
+    # holes alone: plug them (what fill_holes does for a blank), over their whole walls if that doesn't hold
+    hs = [h for h in H.find_holes(shape) if set(h.faces) <= set(names)]
+    rest = set(names) - {fn for h in hs for fn in hole_faces_all(shape, h)}
+    if hs and not rest:
+        try:
+            out = H.fill_holes(shape, hs)
+            if _holds(out, shape):
+                return out
+        except Exception:
+            pass
+        out = _plug_holes(shape, hs)
+        if out is not None and _holds(out, shape):
+            return out
+    raise BeforeError(why)
 
 
 def features(shape, names, units="mm"):

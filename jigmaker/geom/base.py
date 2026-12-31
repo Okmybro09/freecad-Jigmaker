@@ -312,6 +312,97 @@ def outer_faces(shape, z):
     return out
 
 
+EXACT = ("Line", "LineSegment", "Circle", "ArcOfCircle")      # section edges kept as they are; the rest flattened
+FLAT_FINE = 0.3             # mm: a free-form section is sampled this finely first...
+FLAT_TOL = 0.04             # ... then thinned to the points a straight chord can't skip by more than this
+FLAT_GROW = FLAT_TOL + FLAT_FINE * FLAT_FINE / (8 * 0.5) + 0.005   # how much more it's grown: past every chord
+
+
+def _thin(pts, tol):
+    """Douglas-Peucker on an open polyline: the fewest points that stay within tol of it."""
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        i, j = stack.pop()
+        a, b = pts[i], pts[j]
+        ab = b - a
+        L2 = ab.dot(ab)
+        best, k = -1.0, -1
+        for m in range(i + 1, j):
+            q = pts[m] - a
+            if L2 < 1e-18:
+                d = q.Length
+            else:
+                t = max(0.0, min(1.0, q.dot(ab) / L2))
+                d = (q - ab * t).Length
+            if d > best:
+                best, k = d, m
+        if k > 0 and best > tol:
+            keep[k] = True
+            stack += [(i, k), (k, j)]
+    return [p for p, f in zip(pts, keep) if f]
+
+
+def _thin_loop(pts, tol):
+    """A closed loop thinned: split at the point farthest from the first, each half thinned."""
+    if len(pts) < 8:
+        return pts
+    far = max(range(len(pts)), key=lambda m: (pts[m] - pts[0]).Length)
+    one = _thin(pts[:far + 1], tol)
+    two = _thin(pts[far:] + [pts[0]], tol)
+    return one[:-1] + two[:-1]
+
+
+def _is_arc(e):
+    """A circle or arc by its shape (whatever its curve says it is): 5 points on it all one distance from the centre
+    the first three give, and flat."""
+    try:
+        if e.Length < 1e-6:
+            return True
+        q = e.discretize(5)
+        a, b, c = q[0], q[2], q[4]
+        ab, ac = b - a, c - a
+        n = ab.cross(ac)
+        if n.Length < 1e-9:
+            return False                    # three in a line: a straight edge, not an arc (lines are in EXACT)
+        # circumcentre of a, b, c
+        cen = a + (n.cross(ab) * ac.dot(ac) + ac.cross(n) * ab.dot(ab)) * (1.0 / (2.0 * n.dot(n)))
+        r = (a - cen).Length
+        nn = unit(n)
+        return all(abs((p - cen).Length - r) < 1e-6 * max(1.0, r) and abs((p - a).dot(nn)) < 1e-6 for p in q)
+    except Exception:
+        return False
+
+
+def flatten(face, tol=None):
+    """A section face with free-form edges (splines, and the ellipses / hyperbolas a slanted slice through a cylinder
+    or cone gives) as a fine polygon a little bigger than it: prisms with spline
+    sides fused by the dozen (a lofted or swept part's clamshell) took minutes and often failed; flat-sided ones
+    are quick and solid. Returns (face, extra growth) - (face, 0) if it's only lines and arcs."""
+    try:
+        if all(e.Curve.__class__.__name__ in EXACT or _is_arc(e) for e in face.Edges):
+            return face, 0.0
+        wires = []
+        for w in [face.OuterWire] + [x for x in face.Wires if not x.isSame(face.OuterWire)]:
+            step = max(FLAT_FINE, w.Length / 3000.0)
+            pts = w.discretize(Distance=step)
+            # drop repeats (a wire's discretize repeats each edge's end as the next one's start), and the closing one
+            pts = [p for k, p in enumerate(pts) if k == 0 or (p - pts[k - 1]).Length > 1e-6]
+            if len(pts) > 1 and (pts[0] - pts[-1]).Length < 1e-6:
+                pts = pts[:-1]
+            pts = _thin_loop(pts, FLAT_TOL if tol is None else tol)
+            if len(pts) < 3:
+                return face, 0.0
+            wires.append(Part.makePolygon(pts + [pts[0]]))
+        f = Part.Face(wires[0]) if len(wires) == 1 else Part.makeFace(wires, "Part::FaceMakerBullseye").Faces[0]
+        if f.Area < 0.5 * face.Area:
+            return face, 0.0
+        return f, FLAT_GROW + ((tol - FLAT_TOL) if tol is not None and tol > FLAT_TOL else 0.0)
+    except Exception:
+        return face, 0.0
+
+
 def z_levels(shape, z_lo, z_hi, n=24):
     bb = _tbb(shape)
     lo, hi = max(z_lo, bb.ZMin), min(z_hi, bb.ZMax)
@@ -448,6 +539,13 @@ def tools_of(shape):
     return [shape]
 
 
+def _solid_enough(t):
+    try:
+        return t.Volume > 1e-4
+    except Exception:
+        return False
+
+
 def cut_each(shape, tool):
     """shape minus a cutting tool that may be several overlapping solids (tools_of), one solid at a time. Cut in
     one go, OCC 8.0.2 (FreeCAD 26.3) can leave the overlap of two tool solids behind as a loose solid of its own -
@@ -455,9 +553,48 @@ def cut_each(shape, tool):
     ts = tools_of(tool)
     if len(ts) < 2:
         return shape.cut(ts)
+    ts = [t for t in ts if _solid_enough(t)]
+    # all at once first: pieces that only touch (a stepped cavity's rings) cut fine together, and one at a time
+    # they leave faces on faces that make the next cut fail. OCC's slips: with OVERLAPPING tools a loose extra
+    # solid; with 89 touching pieces passed as a list, a valid result that cut nothing at all (a finger-grip
+    # handle's clamshell came out solid). So each try must be valid, add no solid and take something out - the
+    # pieces as one compound first (that cut the handle right), then as a list.
+    try:
+        n0, v0 = len(shape.Solids), shape.Volume
+        bbs = shape.BoundBox
+        inside = sum(t.Volume for t in ts if t.BoundBox.intersect(bbs))
+    except Exception:
+        n0, v0, inside = 1, None, 0.0
+
+    def ok(r):
+        try:
+            if r.isNull() or not r.isValid() or not r.Solids or len(r.Solids) > max(1, n0):
+                return False
+            return v0 is None or inside <= 1e-6 or (v0 - r.Volume) >= 0.02 * min(inside, v0)
+        except Exception:
+            return False
+    for tools in (Part.makeCompound(ts), ts):
+        try:
+            r = shape.cut(tools)
+            if ok(r):
+                return r
+        except Exception:
+            pass
     out = shape
     for t in ts:
-        out = out.cut(t)
+        # pieces that touch each other (a stepped cavity's rings) leave faces lying on the next one's: a plain cut
+        # can fail there - a little fuzz lets OCC treat them as the same face
+        done = False
+        for tol in (None, 1e-4, 1e-3):
+            try:
+                r = out.cut(t) if tol is None else out.cut(t, tol)
+                if not r.isNull() and r.Solids and r.isValid():
+                    out, done = r, True
+                    break
+            except Exception:
+                continue
+        if not done:
+            raise RuntimeError("couldn't cut the cavity piece by piece")
     return out
 
 
@@ -484,22 +621,106 @@ def offset2d(face, d, join=0):
     return o
 
 
-def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
+STEP_GAP = 0.3             # mm: the most a clamshell's stepped cavity may stand off a sloping surface
+MAX_LEVELS = 90
+
+
+def refine_levels(levels, sections):
+    """More levels where the cavity's steps would stand off the part by more than STEP_GAP: each step reaches the
+    next level (so it never cuts into the part), and over a gently sloping surface (a ball's top) a step stands
+    off it by up to a whole level - loose. The gap of a step ~ dz * w / hypot(w, dz), w the ring's width (how much
+    the section grows from one level to the next, as an equivalent radius). Straight walls (w ~ 0) need none."""
+    info = {}
+
+    def outline(z):
+        if z not in info:
+            fs = sections(z)
+            a = sum(f.Area for f in fs)
+            try:
+                c = App.Vector()
+                for f in fs:
+                    c = c + f.CenterOfMass * f.Area
+                c = c * (1.0 / a) if a > 1e-9 else None
+            except Exception:
+                c = None
+            info[z] = (math.sqrt(max(a, 0.0) / math.pi), c)
+        return info[z]
+
+    def width(a, b):
+        """How far the outline moves from level a to b: its change in size (as an equivalent radius), or how far
+        its middle drifts sideways (a curved or leaning part), whichever is more."""
+        (ra, ca), (rb, cb) = outline(a), outline(b)
+        drift = (App.Vector(cb.x - ca.x, cb.y - ca.y, 0)).Length if (ca is not None and cb is not None) else 0.0
+        return max(abs(rb - ra), drift)
+
+    zs = sorted(levels)
+    if len(zs) < 2:
+        return zs
+    work = True
+    while work and len(zs) < MAX_LEVELS:
+        work = False
+        out = [zs[0]]
+        for a, b in zip(zs, zs[1:]):
+            dz, w = b - a, width(a, b)
+            if dz > 0.1 and dz * w / max(math.hypot(w, dz), 1e-9) > STEP_GAP and len(zs) + len(out) < 2 * MAX_LEVELS:
+                m = round(0.5 * (a + b), 6)
+                out.append(m)
+                work = True
+            out.append(b)
+        zs = out
+    return zs
+
+
+COARSE_TOL = 0.25           # a jig's outside (coarse=True): chords this far off, 8 levels - it only sets the walls
+
+
+def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24, smear=(), coarse=False,
+                     reach_next=True):
     """Volume 'shadowed' by shape when a jig half is pulled off along sign*Z.
     sign=+1: every section between z_lo and z_hi is extruded down to z_lo-1.
     sign=-1: every section is extruded up to z_hi+1.
     Inner voids (tube bores etc.) are filled so the jig never plugs into them.
     Sections are taken from the far end first and only the part of each section not already
     covered gets a prism, so there are no stacks of coincident faces to upset the booleans."""
-    levels = z_levels(shape, z_lo, z_hi, n)
+    secs = {}
+
+    def sections(z):
+        if z not in secs:
+            secs[z] = outer_faces(shape, z)
+        return secs[z]
+
+    levels = z_levels(shape, z_lo, z_hi, 8) if coarse else refine_levels(z_levels(shape, z_lo, z_hi, n), sections)
     levels = sorted(levels, reverse=(sign > 0))
     covered = None
     prisms = []
-    for z in levels:
-        for f in outer_faces(shape, z):
-            if grow2d > 1e-6:
+    for i, z in enumerate(levels):
+        # each prism reaches the NEXT level out (or the part's end): between two levels a curved surface keeps
+        # rising (a ball's top, any dome) - stopped at its own level plus the clearance, the steps left the
+        # surface poking through them, a skin of plastic inside the part. Flat faces have a level just each side
+        # of them (z_levels), so a flat top stays tight.
+        if sign > 0:
+            reach = levels[i - 1] if i > 0 else min(z_hi, _tbb(shape).ZMax)
+        else:
+            reach = levels[i - 1] if i > 0 else max(z_lo, _tbb(shape).ZMin)
+        for f in sections(z):
+            f, more = flatten(f, COARSE_TOL if coarse else FLAT_TOL)
+            if grow2d + more > 1e-6 and more > 0:
+                try:
+                    f = offset2d(f, grow2d + more, 2)       # mitred: a polygon stays a polygon
+                except Exception:
+                    pass
+            elif grow2d > 1e-6:
                 try:
                     f = offset2d(f, grow2d, 0)
+                except Exception:
+                    pass
+            for v in smear or ():          # run on sideways (a datum push's room) - the slice and a shifted copy
+                try:
+                    f2 = f.copy()
+                    f2.translate(App.Vector(v.x, v.y, 0))
+                    u_ = union2d(f, f2)
+                    if u_ is not None and u_.Faces:
+                        f = u_.Faces[0] if len(u_.Faces) == 1 else u_
                 except Exception:
                     pass
             try:
@@ -509,21 +730,61 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24):
                 if new.isNull() or new.Area < 1e-3:
                     continue
                 covered = union2d(covered, g)
+                if not reach_next:      # (the outside of a jig grown from an exact offset: its own level, as before)
+                    reach = z
                 if sign > 0:
-                    a, b = z_lo - 1.0, z + raise_by
+                    a, b = z_lo - 1.0, max(z, reach) + raise_by
                 else:
-                    a, b = z - raise_by, z_hi + 1.0
+                    a, b = min(z, reach) - raise_by, z_hi + 1.0
                 if b - a < 1e-6:
                     continue
                 for nf in new.Faces:
+                    if nf.Area < 1e-3:
+                        continue            # a sliver left by the 2D cut: a solid of nothing breaks the booleans
                     h = nf.copy()
                     h.translate(App.Vector(0, 0, a))
-                    prisms.append(extrude(h, App.Vector(0, 0, b - a)))
+                    pr = extrude(h, App.Vector(0, 0, b - a))
+                    try:
+                        if pr.isValid() and pr.Volume > 1e-3:
+                            prisms.append(pr)
+                    except Exception:
+                        pass
             except Exception:
                 continue
     if not prisms:
         return None
-    return safe_fuse(prisms)
+    return fuse_disjoint(prisms)
+
+
+def fuse_disjoint(prisms):
+    """Fuse pieces that only touch (a stepped cavity's rings): the union's volume must be theirs added up, and it
+    must be valid - OCC can 'succeed' with something else (a finger-grip handle's top cavity came back as five
+    zero-volume slivers, its bottom one invalid, and the jig halves with it). Otherwise the pieces as a compound:
+    cut_each takes them out one at a time."""
+    total = sum(x.Volume for x in prisms)
+
+    def good(r, want):
+        try:
+            return (r is not None and not r.isNull() and r.isValid() and bool(r.Solids) and
+                    r.Volume >= want - max(1.0, 0.005 * want))
+        except Exception:
+            return False
+    r = safe_fuse(prisms)
+    if good(r, total):
+        return r
+    # touching faces are what OCC gets wrong: each piece grown 0.01 mm so they overlap instead (overlaps it handles)
+    grown = []
+    for x in prisms:
+        try:
+            g = x.makeOffsetShape(0.01, 1e-4, False, False, 0, 2)
+            g = g.Solids[0] if g.Solids else x
+            grown.append(g if g.isValid() and g.Volume >= x.Volume else x)
+        except Exception:
+            grown.append(x)
+    r = safe_fuse(grown)
+    if good(r, total):
+        return r
+    return Part.makeCompound(grown)
 
 
 def section_faces(shape, z):

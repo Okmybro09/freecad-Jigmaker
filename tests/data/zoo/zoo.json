@@ -1,0 +1,719 @@
+{
+ "angle": {
+  "holes": [
+   [
+    [
+     40,
+     2,
+     18
+    ],
+    [
+     0,
+     -1,
+     0
+    ],
+    5
+   ]
+  ],
+  "note": "angle iron, through the upright leg"
+ },
+ "ball_off_centre": {
+  "holes": [
+   [
+    [
+     8,
+     5,
+     18.0
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "ball, off-centre hole"
+ },
+ "banana": {
+  "holes": [
+   [
+    [
+     45,
+     0,
+     19
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "curved loft"
+ },
+ "bent_rod": {
+  "holes": [
+   [
+    [
+     50,
+     10,
+     17
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "rod swept along a spline"
+ },
+ "blob": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     32
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "lofted blob"
+ },
+ "box": {
+  "holes": [
+   [
+    [
+     30,
+     20,
+     20
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "plain block"
+ },
+ "chamfered_box": {
+  "holes": [
+   [
+    [
+     30,
+     20,
+     25
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "box, every edge 3 mm chamfer"
+ },
+ "channel": {
+  "holes": [
+   [
+    [
+     40,
+     0,
+     14
+    ],
+    [
+     0,
+     1,
+     0
+    ],
+    5
+   ]
+  ],
+  "note": "U-channel, through both walls"
+ },
+ "cone_lying": {
+  "holes": [
+   [
+    [
+     30,
+     0,
+     10.5
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "frustum on its side"
+ },
+ "cone_standing": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     40
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "frustum on its base, down the axis"
+ },
+ "dumbbell": {
+  "holes": [
+   [
+    [
+     35,
+     0,
+     6
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "two balls on a rod, through the rod"
+ },
+ "egg": {
+  "holes": [
+   [
+    [
+     22.0,
+     0,
+     14.5
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "egg lying down"
+ },
+ "ellipsoid": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     12
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "ellipsoid 60 x 36 x 24"
+ },
+ "grip": {
+  "holes": [
+   [
+    [
+     47.5,
+     0,
+     9.0
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "handle grip with finger bumps"
+ },
+ "hex_bar": {
+  "holes": [
+   [
+    [
+     35,
+     0,
+     10.392
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    6
+   ]
+  ],
+  "note": "hex bar, through two flats"
+ },
+ "hook": {
+  "holes": [
+   [
+    [
+     10,
+     0,
+     5
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "J-hook"
+ },
+ "hourglass": {
+  "holes": [
+   [
+    [
+     25.0,
+     0,
+     7
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "hourglass lying down, at the waist"
+ },
+ "i_beam": {
+  "holes": [
+   [
+    [
+     45,
+     10,
+     40
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "I-beam, through both flanges"
+ },
+ "knob": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     22
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "rounded knob"
+ },
+ "long_bar": {
+  "holes": [
+   [
+    [
+     20,
+     12.5,
+     12
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ],
+   [
+    [
+     180,
+     12.5,
+     12
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "200 mm flat bar, a hole near each end"
+ },
+ "mouse": {
+  "holes": [
+   [
+    [
+     45,
+     18,
+     22
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "soft-topped housing"
+ },
+ "mushroom": {
+  "holes": [
+   [
+    [
+     10,
+     0,
+     40
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "cap wider than its stem (undercut)"
+ },
+ "pebble": {
+  "holes": [
+   [
+    [
+     3,
+     2,
+     21
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "freeform pebble"
+ },
+ "plate_window": {
+  "holes": [
+   [
+    [
+     12,
+     30,
+     6
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "plate with a window"
+ },
+ "pyramid": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     30
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "truncated pyramid"
+ },
+ "round_bar": {
+  "holes": [
+   [
+    [
+     40,
+     0,
+     10
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "round bar, cross hole"
+ },
+ "rounded_box": {
+  "holes": [
+   [
+    [
+     30,
+     20,
+     25
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "box, every edge R6"
+ },
+ "sphere": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     20
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "ball, through the middle"
+ },
+ "star": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     12
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "five-point star plate"
+ },
+ "stepped_shaft": {
+  "holes": [
+   [
+    [
+     45,
+     0,
+     8
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "stepped shaft, cross hole in the middle step"
+ },
+ "tee": {
+  "holes": [
+   [
+    [
+     40,
+     20,
+     30
+    ],
+    [
+     0,
+     -1,
+     0
+    ],
+    4
+   ]
+  ],
+  "note": "T-bar, through the stem"
+ },
+ "tilted_box": {
+  "holes": [
+   [
+    [
+     35.61240826273347,
+     11.953449549204796,
+     26.996217861718797
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "block modelled at 20 x 15 degrees"
+ },
+ "tiny": {
+  "holes": [
+   [
+    [
+     3,
+     2,
+     3
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    1
+   ]
+  ],
+  "note": "6 x 4 x 3 mm, a 1 mm hole"
+ },
+ "torus": {
+  "contour_min": 0.4,
+  "holes": [
+   [
+    [
+     25,
+     0,
+     8
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    4
+   ]
+  ],
+  "note": "ring, through the rim",
+  "why": "the ring's middle is a round hole through the part: Jig Maker leaves those open (pegs locate in them), so the inside of the ring has no plastic"
+ },
+ "triangle_bar": {
+  "holes": [
+   [
+    [
+     30,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1
+    ],
+    4
+   ]
+  ],
+  "note": "triangular bar, from the flat bottom up"
+ },
+ "tube": {
+  "holes": [
+   [
+    [
+     40,
+     0,
+     12.5
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "round tube, through both walls"
+ },
+ "twisted_bar": {
+  "holes": [
+   [
+    [
+     30.0,
+     0,
+     10
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    3
+   ]
+  ],
+  "note": "flat bar twisted 90 degrees"
+ },
+ "vase": {
+  "holes": [
+   [
+    [
+     0,
+     0,
+     60
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "vase-shaped knob, down the axis"
+ },
+ "wedge": {
+  "holes": [
+   [
+    [
+     25,
+     15,
+     30
+    ],
+    [
+     0,
+     0,
+     -1
+    ],
+    5
+   ]
+  ],
+  "note": "wedge"
+ }
+}

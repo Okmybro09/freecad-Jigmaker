@@ -182,6 +182,9 @@ def inside_test(shape, min_faces=150):
 _HOLE_CACHE = {}
 
 
+BORE_RATIO = 0.7           # a coaxial through-bore wider than this share of the outside is the tube's own hollow
+
+
 def find_holes(shape, min_d=0.0, max_d=1e9):
     """Find round holes in a solid. Returns list of Hole sorted by position.
     Cached per shape: every operation, the panel and the checks ask for the same part's holes."""
@@ -269,7 +272,8 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
     groups = [g for g in groups if g["span"] > 1.5 * math.pi and g["pts"]]
 
     # the bore of a tube / ring (coaxial with the outside, running its whole length, big) is
-    # turned or bought that way - it isn't a drilled hole
+    # turned or bought that way - it isn't a drilled hole. Big means a thin wall (BORE_RATIO: catalog tubes are all
+    # over 0.8): a thick-walled spacer or bush (Ø8.5 in Ø16) is drilled down its axis from bar
     outers = []
     for f in shape.Faces:
         sf = f.Surface
@@ -286,7 +290,7 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
         ts = [(q - g["c"]).dot(g["a"]) for q in g["pts"]]
         L = max(ts) - min(ts)
         for c, a, R, Lo in outers:
-            if R > g["r"] and coaxial(c, a, g["c"], g["a"]) and g["r"] > 0.5 * R and L >= 0.9 * Lo:
+            if R > g["r"] and coaxial(c, a, g["c"], g["a"]) and g["r"] > BORE_RATIO * R and L >= 0.9 * Lo:
                 return True
         return False
     groups = [g for g in groups if not _is_bore(g)]

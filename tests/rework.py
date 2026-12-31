@@ -707,6 +707,29 @@ def modify_hex_bit_hole_on_a_flat(doc):
     return j, dict(kinds=["Drill"], need_jigs=1, modify=True)
 
 
+@case
+def modify_same_part_twice_in_one_file(doc):
+    """Two copies of one part in the file - the second moved and tilted - each in its own Modify job: each job's
+    jig is built round its own part. (The stock cache went by volume, area and face count: the second job got
+    the first part's stock, and its jig was built round a part somewhere else.)"""
+    from jigmaker.doc import jig as JIG
+    a = Part.makeBox(60, 40, 20).cut(cyl(30, 20, 2.5))
+    first = mod_op(doc, "CopyA", a, [lambda sh: _holes_d(sh, 5.0)], lambda j, sh: AD.add_suggested(j))
+    jm.generate(first)
+    b = a.copy()
+    b.rotate(V(0, 0, 0), V(1, 0, 0), 20)
+    b.translate(V(100, 0, 0))
+    j = mod_op(doc, "CopyB", b, [lambda sh: _holes_d(sh, 5.0)], lambda j, sh: AD.add_suggested(j))
+    jm.generate(j)
+    doc.recompute()
+    for job_, sh in ((first, a), (j, b)):
+        for g in jm.jigs(job_):
+            st = JIG.jig_stock(g)
+            assert abs(st.BoundBox.XMin - sh.BoundBox.XMin) < 0.5, "%s built round a part at X %.1f, not %.1f" % (
+                g.Label, st.BoundBox.XMin, sh.BoundBox.XMin)
+    return j, dict(kinds=["Drill"], need_jigs=1, modify=True)
+
+
 # ---------------------------------------------------------------------------------------- the walk-through
 @case
 def walkthrough_v_notch_and_holes(doc):

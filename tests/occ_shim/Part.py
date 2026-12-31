@@ -104,6 +104,27 @@ class _OtherCurve(object):
     pass
 
 
+class BSplineCurve(_OtherCurve):
+    """Named like FreeCAD's, so code that tells free-form section edges from lines and arcs by class name works."""
+
+
+class BezierCurve(_OtherCurve):
+    pass
+
+
+class OffsetCurve(_OtherCurve):
+    pass
+
+
+def _named(name):
+    """A curve class with FreeCAD's name for it - not a Part.Circle (isinstance checks see what they always did),
+    just named so code that sorts section edges by class name works as in FreeCAD."""
+    return type(name, (_OtherCurve,), {})
+
+
+_CURVE_NAMES = {}
+
+
 # ------------------------------------------------------------------ bound box
 
 class BoundBox(object):
@@ -126,6 +147,11 @@ class BoundBox(object):
     YLength = property(lambda s: s.YMax - s.YMin)
     ZLength = property(lambda s: s.ZMax - s.ZMin)
     Center = property(lambda s: V((s.XMin + s.XMax) / 2, (s.YMin + s.YMax) / 2, (s.ZMin + s.ZMax) / 2))
+
+    def intersect(self, other):
+        """FreeCAD's BoundBox.intersect(other): do the two boxes overlap?"""
+        return not (self.XMax < other.XMin or other.XMax < self.XMin or self.YMax < other.YMin or
+                    other.YMax < self.YMin or self.ZMax < other.ZMin or other.ZMax < self.ZMin)
     DiagonalLength = property(lambda s: math.sqrt(s.XLength ** 2 + s.YLength ** 2 + s.ZLength ** 2))
 
 
@@ -245,6 +271,16 @@ class Shape(object):
         t = gp_Trsf()
         t.SetTranslation(gp_Vec(v.x, v.y, v.z))
         self.wrapped = self.wrapped.Moved(TopLoc_Location(t))
+        return self
+
+    def scale(self, factor, base=None):
+        """FreeCAD's Shape.scale(factor, base): scaled in place about base (the origin by default)."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+        from OCP.gp import gp_Pnt
+        t = gp_Trsf()
+        b = base if base is not None else type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+        t.SetScale(gp_Pnt(b.x, b.y, b.z), float(factor))
+        self.wrapped = BRepBuilderAPI_Transform(self.wrapped, t, True).Shape()
         return self
 
     def translated(self, v):
@@ -384,6 +420,10 @@ class Shape(object):
         w = StlAPI_Writer()
         w.Write(self.wrapped, path)
 
+    def exportBrep(self, path):
+        from OCP.BRepTools import BRepTools
+        BRepTools.Write_s(self.wrapped, str(path))
+
     def exportStep(self, path):
         from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
         w = STEPControl_Writer()
@@ -445,7 +485,24 @@ class Edge(Shape):
     @property
     def Curve(self):
         t = BRepAdaptor_Curve(TopoDS.Edge(self.wrapped)).GetType()
-        return Line() if t == GeomAbs_Line else _OtherCurve()
+        from OCP.GeomAbs import (GeomAbs_BSplineCurve, GeomAbs_BezierCurve, GeomAbs_OffsetCurve, GeomAbs_OtherCurve,
+                                 GeomAbs_Circle, GeomAbs_Ellipse, GeomAbs_Hyperbola, GeomAbs_Parabola)
+        if t == GeomAbs_Line:
+            return Line()
+        # (circles stay unnamed: the stand-in's quick BoundBox is looser round them than FreeCAD's, and bbox.tight
+        # takes the quick box for shapes whose edges are all lines and circles - a straightedge template came out empty)
+        for g, nm in ((GeomAbs_Ellipse, "Ellipse"), (GeomAbs_Hyperbola, "Hyperbola"), (GeomAbs_Parabola, "Parabola")):
+            if t == g:
+                if nm not in _CURVE_NAMES:
+                    _CURVE_NAMES[nm] = _named(nm)
+                return _CURVE_NAMES[nm]()
+        if t == GeomAbs_BSplineCurve:
+            return BSplineCurve()
+        if t == GeomAbs_BezierCurve:
+            return BezierCurve()
+        if t in (GeomAbs_OffsetCurve, GeomAbs_OtherCurve):
+            return OffsetCurve()
+        return _OtherCurve()
 
     @property
     def Vertexes(self):
@@ -505,7 +562,13 @@ class Wire(Shape):
         return _discretize(BRepAdaptor_CompCurve(TopoDS.Wire(self.wrapped)), *a, **k)
 
 
-def _discretize(curve, Number=None, Distance=None):
+def _discretize(curve, Number=None, Distance=None, Deflection=None):
+    if Deflection is not None:            # FreeCAD's Deflection=: points close enough that no chord strays further
+        from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+        u = GCPnts_QuasiUniformDeflection(curve, float(Deflection))
+        if not u.IsDone():
+            return []
+        return [_v(u.Value(i)) for i in range(1, u.NbPoints() + 1)]
     if Number is None and Distance is None:
         Number = 100
     # keywords: OCP 8 lists the float (spacing) overload first, so a bare 36 meant "every 36 mm" - a small

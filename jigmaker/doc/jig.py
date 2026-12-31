@@ -269,7 +269,9 @@ _FILLED = {}
 def _threads_filled(sh):
     from ..geom import holes as H
     try:
-        key = (round(sh.Volume, 2), round(sh.Area, 2), len(sh.Faces))
+        # where it is counts: by volume, area and face count alone the same part moved, tilted or copied got the
+        # first one's stock - and its jig was built round a part somewhere else
+        key = H.shape_key(sh)
     except Exception:
         return sh
     if key in _FILLED:

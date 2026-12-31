@@ -321,7 +321,10 @@ def csink_sides(holes):
     out = []
     for h in holes:
         for dmax, ang, t0, t1 in h.csinks:
-            top = abs(t1 - h.t1) <= abs(t0 - h.t0)
+            # it opens to the end of the hole it sits at: the side of the hole wall's middle its own middle is on
+            # (comparing its ends with the wall's ends broke down when the countersink is most of the hole: in a
+            # 3 mm hinge leaf the 2.25 mm deep seat on top read as on the bottom)
+            top = 0.5 * (t0 + t1) >= 0.5 * (h.t0 + h.t1)
             d = h.axis if top else h.axis * -1
             nm = G.direction_name(d)
             if nm and nm not in out:

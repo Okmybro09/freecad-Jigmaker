@@ -392,3 +392,17 @@ SLEEVE_FULL full, every entry is on that section's outline, and the section isn'
 `sleeve_stop_high` puts the end stop at the end nearer the holes (`_stop_hi` in `datum_shift` / `datum_fill`); the
 tunnel is the union of the sections over the covered stretch only. Tests: rework.py `modify_hex_bit_hole_on_a_flat`
 (own hex bit model, flat 30 deg off X).
+
+1.9.22 (contour to any shape). `base.silhouette_sweep`: each step reaches the next level (reach_next; False for an
+exact outer), `refine_levels` adds levels where a step would stand off > STEP_GAP (size change or centre drift), free-
+form sections `flatten`ed (Douglas-Peucker `_thin_loop`, FLAT_TOL, grown FLAT_GROW; lines / circles / `_is_arc` kept),
+smear= (a cap's datum room per slice, instead of apply_fill's 3D fuse - apply_fill(shifted=)), coarse= (the outside: 8
+levels, COARSE_TOL), slivers dropped, `fuse_disjoint` (volume-checked, 0.01 mm overlap fallback). `cut_each`: the
+pieces as one compound, then as a list, each result checked (valid, no extra solid, something removed), then one at a
+time with fuzz. `guide.parting_height` (widest section), `_prismatic_x` compares shapes, `sleeve_end` cheap tests
+first. `changes.before`: `_plug_holes` when defeaturing hands back no metal. `advisor.csink_sides` /
+`program.countersink_for`: a countersink's side by its middle. `catalog.fits(bore=)` / `stock.part_bore`; holes
+BORE_RATIO 0.7. Cap lids: closed wires only. Tests: tests/zoo_make.py + tests/data/zoo (39 BREPs) + tests/shape_zoo.py
+(bench checks, MeshInside numpy point tests), tests/shop_jobs.py (19), test_unit package.xml check; stand-in:
+Shape.scale / exportBrep, BoundBox.intersect, discretize(Deflection=), Ellipse / Hyperbola / Parabola / BSpline curve
+names.

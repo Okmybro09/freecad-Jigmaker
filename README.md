@@ -12,6 +12,47 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.22: jigs that contour to any shape
+
+A shape zoo of 39 parts (tests/shape_zoo.py, made by tests/zoo_make.py): plain stock, beams, tubes, fillets and
+chamfers, revolved / lofted / swept "organic" parts (an egg, a vase, a knob, a finger-grip handle, a banana, a bent
+rod, a J-hook, freeform blobs and pebbles), undercuts (a mushroom, an hourglass), a part modelled at an odd angle,
+6 mm and 200 mm parts. Each gets a hole drilled in a Modify job and its drill guide built as a Clamshell and as
+Auto, then checked like at the bench: valid pieces, no plastic in the part, plastic close round every surface a half
+can reach, the part can't shift or twist (enough to move the hole 1 mm), and each half comes off without catching.
+Plus tests/shop_jobs.py: 19 everyday jobs (a shaft collar's set screw, a hub's two set screws, a bolt circle, a
+knob tapped in its bottom, a handle tapped at both ends, a cotter-pin hole, a tube drilled two ways, spacers, a
+countersunk hinge leaf, inch tapped holes, rounded plate corners, a slotted bracket, a clevis, the pocket block,
+and repairs: a hole drilled out, a stripped thread re-tapped bigger, a hole tapped in a bar's end, a new hole
+through a rounded housing).
+
+Fixed from them:
+- **Clamshells round curved parts had plastic inside the part** (a ball: 165 mm3). The halves' cavities are built
+  from slices; between two slices a curved surface keeps rising and stuck through the steps. Each step now reaches
+  the next slice, and slices are added where the steps would stand more than 0.3 mm off a slope.
+- **Organic parts' jigs took 5-10 minutes, or failed**: spline sections are flattened to fine polygons (within
+  0.04 mm, grown past it); a slanted slice through a cone or cylinder (an ellipse or hyperbola) too - a cone on its
+  side went from 3.5 minutes to 30 s. The jig's outside is built coarsely (it only sets the walls). A cap's room to
+  push into its corner is made slice by slice instead of fusing the whole cavity with a shifted copy.
+- **The halves split at the part's widest section**, like a mould's parting line (it was half way up): on a pyramid
+  the slopes under the old split had no plastic on them.
+- **A finger-grip handle's clamshell came out solid** - OCC "cut" 89 touching cavity pieces and took nothing out.
+  The cavity is cut with its pieces as one, every result is checked (valid, no extra solid, something came out),
+  and pieces that only touch are fused with a hair of overlap when that fails.
+- **Modify mode couldn't drill into a curved face** (a cone's side, an ellipsoid: "the changes picked don't put any
+  metal back"). Holes OCC can't heal are plugged instead, a little proud of the surface (room, never metal).
+- **A countersink in thin sheet was planned from the wrong side** (a 3 mm hinge leaf's top countersinks from the
+  bottom - it would have cut 117 mm3 into the part).
+- **Round tube was picked by its outside only**: a 16 x 1.5 tube for a spacer with a Ø8.5 bore. A tube's hollow
+  must clear the part now, and when none does it says so ("...it needs a wall of 3.8 mm. Use round bar and drill
+  the bore"). A thick-walled spacer's bore (more than 30% wall) is a hole to drill, not the tube's own hollow.
+- **A twisted bar got a Sleeve** (its sections all weigh the same): a sleeve needs the same shape all along now.
+- **Two copies of one part in a file (or a part moved / tilted after making its job)**: a Modify job's jig was built
+  round the *other* copy - a cache knew parts only by volume, area and face count. It knows where they are now.
+- A crash (OCC itself, a segfault) building a cap's lid from a broken slice of its outside: open wires and bad faces
+  are skipped.
+- 1.9.21 was released with an empty package.xml (fixed on GitHub the same night); a test now checks it.
+
 ## What's new in 1.9.21: hex bits and holes on a slanted flat
 
 - **A Custom drill direction squares the part up in the jig.** A hole on a face that isn't square to X / Y / Z (a

@@ -4,7 +4,7 @@ import math
 import FreeCAD as App
 import Part
 
-from ..geom.base import (Z, analytic, cut_each, extrude, fuse2d, grow, has_flat_base, is_boxlike, offset2d, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
+from ..geom.base import (Z, analytic, cut_each, flatten, outer_faces, extrude, fuse2d, grow, has_flat_base, is_boxlike, offset2d, safe_fuse, setup_frame, silhouette_sweep, tools_of, unit, xform)
 from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
@@ -95,25 +95,7 @@ def sleeve_end(S, entries, p, tol=0.02):
             return None
     except Exception:
         return None
-    a_ref = ref.Area
-    n = max(8, min(40, int((x1 - x0) / 1.0)))
-    full = 0
-    for i in range(n + 1):
-        x = x0 + 0.3 + (x1 - x0 - 0.6) * i / float(n)
-        secs = _section(S, x)
-        if not secs:
-            continue
-        a = sum(f.Area for f in secs)
-        try:
-            spill = sum(f.cut(ref).Area for f in secs)
-        except Exception:
-            return None
-        if spill > tol * a_ref:
-            return None                   # bigger than the end it slides in by: it won't go in
-        if a >= (1 - tol) * a_ref:
-            full += 1
-    if full < SLEEVE_FULL * (n + 1):
-        return None
+    # the cheap tests first: every hole starts on that section's outside
     w = ref.OuterWire
     for e in entries:
         q = App.Vector(0, e.y, e.z)
@@ -121,6 +103,32 @@ def sleeve_end(S, entries, p, tol=0.02):
             if w.distToShape(Part.Vertex(q))[0] > 0.1:
                 return None
         except Exception:
+            return None
+    a_ref = ref.Area
+    n = max(8, min(24, int((x1 - x0) / 1.5)))
+    secs_at = []
+    full = 0
+    for i in range(n + 1):
+        x = x0 + 0.3 + (x1 - x0 - 0.6) * i / float(n)
+        secs = _section(S, x)
+        if not secs:
+            continue
+        a = sum(f.Area for f in secs)
+        if a > (1 + tol) * a_ref:
+            return None                   # bigger than the end it slides in by: it won't go in
+        if a >= (1 - tol) * a_ref:
+            full += 1
+        secs_at.append(secs)
+    if full < SLEEVE_FULL * (n + 1):
+        return None
+    # ... and no section, even a smaller one, spills past it (flattened: spline sections cut by the dozen are slow)
+    rf = flatten(ref)[0]
+    for secs in secs_at:
+        try:
+            spill = sum(flatten(f)[0].cut(rf).Area for f in secs)
+        except Exception:
+            return None
+        if spill > tol * a_ref + 0.05 * w.Length:
             return None
     return end, x0, x1
 
@@ -137,7 +145,23 @@ def _prismatic_x(S, tol=0.02):
                                                       bb.ZMin - big / 2 + bb.ZLength / 2))
         areas.append(S.common(slab).Volume / 0.5)
     hi = max(areas)
-    return hi > 0 and min(areas) > (1 - tol) * hi
+    if not (hi > 0 and min(areas) > (1 - tol) * hi):
+        return False
+    # the same area isn't the same shape: a twisted bar's sections all weigh the same but turn - it can't slide
+    # through a sleeve. Each section must lie on the first one.
+    secs = [_section(S, bb.XMin + f * bb.XLength) for f in (0.08, 0.5, 0.92)]
+    if not all(secs):
+        return True
+    try:
+        ref = [flatten(x)[0] for x in secs[0]]
+        a_ref = sum(x.Area for x in ref)
+        for other in secs[1:]:
+            common = sum(flatten(y)[0].common(x).Area for y in other for x in ref)
+            if common < (1 - tol) * a_ref:
+                return False
+    except Exception:
+        pass
+    return True
 
 
 PASSES = "ABCDEFGH"
@@ -508,14 +532,15 @@ def key_pin(ops, local_ops, stock, bb, style, p):
                 first.number, first.drill_name, " (pull it out to finish that hole last)" if later(first) else ""))
 
 
-def apply_fill(cav, fill, bb, clr):
+def apply_fill(cav, fill, bb, clr, shifted=False):
     """Run the cavity on by the clearance on the far side of each push, then fill it in beyond the stock's own
-    outermost point on the datum side - that wall touches the stock where the model has it."""
+    outermost point on the datum side - that wall touches the stock where the model has it. shifted: the cavity
+    was already run on (smeared slice by slice in silhouette_sweep) - only the filling in is left."""
     if not fill or cav is None:
         return cav
     axes = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
     out = cav
-    for k, side in fill:
+    for k, side in ([] if shifted else fill):
         c2 = out.copy()
         c2.translate(axes[k] * (-side * clr))
         try:
@@ -555,6 +580,34 @@ def apply_fill(cav, fill, bb, clr):
     return out
 
 
+def parting_height(stock, bb, n=24):
+    """Where a clamshell's halves meet: the height of the stock's widest section, like a mould's parting line -
+    the top half lifts off everything above it and the bottom half drops off everything under it, so each reaches
+    its whole side (split half way up a pyramid, the slopes under the split had no plastic on them). Sections the
+    same size all the way (a box, a bar on its side): the middle. None if the sections can't be read."""
+    lo, hi = bb.ZMin, bb.ZMax
+    H = hi - lo
+    if H < 1e-6:
+        return None
+    zs, areas = [], []
+    for i in range(n + 1):
+        z = lo + H * (0.01 + 0.98 * i / float(n))
+        try:
+            a = sum(f.Area for f in outer_faces(stock, z))
+        except Exception:
+            return None
+        zs.append(z)
+        areas.append(a)
+    top = max(areas)
+    if top <= 0:
+        return None
+    mid = 0.5 * (lo + hi)
+    near = [z for z, a in zip(zs, areas) if a >= 0.98 * top]
+    z = min(near, key=lambda q: abs(q - mid))
+    edge = min(2.0, 0.1 * H)                 # a half keeps some side wall (and a level to print on)
+    return max(lo + edge, min(hi - edge, z))
+
+
 def build_one(stock_shape, ops, direction, p):
     warnings = []
     frame = setup_frame(direction, stock_shape)
@@ -576,6 +629,7 @@ def build_one(stock_shape, ops, direction, p):
         top = max([top, p["GuideLength"]] + [o.steel.length + LEDGE for o in ops if getattr(o, "steel", None)])
         thick_grown = top >= t0 + 4.0
     boxlike = is_boxlike(stock)
+    smeared = False
     local_ops = [(op, frame.multVec(op.entry), unit(frame.Rotation.multVec(op.direction))) for op in ops]
 
     x0, y0 = bb.XMin - clr - wall, bb.YMin - clr - wall
@@ -588,6 +642,12 @@ def build_one(stock_shape, ops, direction, p):
     split_gap = 0.0
     if style == "Clamshell":
         if abs(p.get("SplitOffset", 0.0)) < 1e-9 and p.get("AutoSplitHeight", True):
+            zw = parting_height(stock, bb)
+            if zw is not None and abs(zw - zs) > 0.05:
+                warnings.append("INFO: the halves split at the part's widest (%.1f mm %s the middle), like a mould's "
+                                "parting line - each half reaches all of its side" % (abs(zw - zs),
+                                                                                    "above" if zw > zs else "below"))
+                zs = zw
             bands = [(e.z - (0.5 * op.drill_d + p["HoleCompensation"] + 1.5),
                       e.z + (0.5 * op.drill_d + p["HoleCompensation"] + 1.5))
                      for op, e, d in local_ops if abs(d.z) < 0.5]
@@ -633,13 +693,22 @@ def build_one(stock_shape, ops, direction, p):
             body = Part.makeBox(lx, ly, z1 - z0, App.Vector(x0, y0, z0))
             cavity = cav3d
         else:
-            sw = silhouette_sweep(stock, z0, bb.ZMax, +1, clr, lift)
+            # the datum pushes (datum_fill) smeared into each slice in 2D: fusing the whole cavity with a shifted
+            # copy of itself (apply_fill) took most of a big organic part's build. Pegs change the pushes: not then.
+            smear = []
+            if cav3d is None and not p.get("Pegs"):
+                axes_ = (App.Vector(1, 0, 0), App.Vector(0, 1, 0))
+                smear = [axes_[k] * (-side * clr) for k, side in datum_fill(p, frame, bb, style, clr, boxlike)
+                         if k < 2]
+            sw = silhouette_sweep(stock, z0, bb.ZMax, +1, clr, lift, smear=smear)
+            if smear:
+                smeared = True
             cavity = safe_fuse([cav3d, sw]) if cav3d is not None else sw
             outer, w2 = grow(stock, clr + top)
             if w2 or not analytic(outer):        # a 2D offset per slice: same outside, no spline blends to slice
-                outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top)
+                outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top, coarse=True)
             else:
-                sw2 = silhouette_sweep(outer, z0, _tbb(outer).ZMax, +1, 0.0)
+                sw2 = silhouette_sweep(outer, z0, _tbb(outer).ZMax, +1, 0.0, reach_next=False)
                 outer = safe_fuse([outer, sw2])
             # the plate above the stock is solid right across: growing a pocketed stock leaves a
             # dent in the top where the pocket didn't quite close up (thin fins round the guides)
@@ -647,8 +716,14 @@ def build_one(stock_shape, ops, direction, p):
                 ztop = _tbb(outer).ZMax
                 lids = []
                 for w_ in outer.slice(Z, bb.ZMax + 1e-3):
+                    # only closed wires and good faces: extruding a face made from an open or broken slice wire
+                    # crashed OCC itself (a segfault - nothing to catch)
                     try:
-                        lids.append(Part.Face(w_))
+                        if not w_.isClosed():
+                            continue
+                        f_ = Part.Face(w_)
+                        if f_.isValid() and f_.Area > 1e-6:
+                            lids.append(f_)
                     except Exception:
                         pass
                 lids = sorted(lids, key=lambda f_: -f_.Area)[:1]
@@ -798,7 +873,7 @@ def build_one(stock_shape, ops, direction, p):
     fill = datum_fill(p_loc, frame, bb, style, clr, boxlike)
     if fill:
         for pc_ in pieces:
-            pc_[1] = apply_fill(pc_[1], fill, bb, clr)
+            pc_[1] = apply_fill(pc_[1], fill, bb, clr, shifted=smeared)
     if style == "Sleeve" and bb.YLength + 2 * clr > ROOF_BRIDGE:
         # printed standing (its guide holes upright), the roof over the bar is a bridge: give it room to sag
         for pc_ in pieces:

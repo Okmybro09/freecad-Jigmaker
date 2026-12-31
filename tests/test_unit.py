@@ -402,3 +402,17 @@ def test_bushings_link_to_mcmaster_by_bore():
     assert 'type P' in i.mcmaster_pick() and '0.406" OD' in i.mcmaster_pick()
     assert BU.choose(3.4544, "#29").mcmaster_url().endswith("id~0-136/")
     assert BU.choose(25.4, 'End mill 1"').mcmaster_url() == BU.MCMASTER_INCH
+
+
+def test_package_xml_is_whole_and_matches_the_readme():
+    """package.xml parses, names the workbench and carries the version the README's newest 'What's new' gives (1.9.21
+    was once released with it empty: FreeCAD needs it to know the workbench)."""
+    import re
+    import xml.dom.minidom
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    doc = xml.dom.minidom.parse(os.path.join(root, "package.xml"))
+    ver = doc.getElementsByTagName("version")[0].firstChild.data.strip()
+    assert doc.getElementsByTagName("name")[0].firstChild.data.strip() == "Jig Maker"
+    assert re.match(r"^\d+\.\d+\.\d+$", ver), ver
+    first = re.search(r"## What's new in (\d+\.\d+\.\d+)", open(os.path.join(root, "README.md")).read())
+    assert first and first.group(1) == ver, (first and first.group(1), ver)

@@ -25,13 +25,36 @@ def part_radius(shape, a, center):
     return math.sqrt(best)
 
 
+def part_bore(shape, a, center):
+    """How far the bar axis through center is from the part: a part with a bore down that axis (a spacer, a bush)
+    has room for a tube's hollow up to this radius; 0 when the axis runs through metal."""
+    try:
+        bb = _tbb(shape)
+        lo = [bb.XMin, bb.YMin, bb.ZMin]
+        hi = [bb.XMax, bb.YMax, bb.ZMax]
+        p0, p1 = list(center), list(center)
+        p0[a], p1[a] = lo[a] - 1.0, hi[a] + 1.0
+        line = Part.makeLine(App.Vector(*p0), App.Vector(*p1))
+        mid = list(center)
+        for f in (0.25, 0.5, 0.75):
+            mid[a] = lo[a] + (hi[a] - lo[a]) * f
+            if shape.isInside(App.Vector(*mid), 1e-6, True):
+                return 0.0
+        return max(0.0, shape.distToShape(line)[0])
+    except Exception:
+        return None
+
+
 def auto_size(part_shape, catalog, profile, bar_axis="Auto", turn="Auto"):
-    """The smallest catalog size the part fits in: (name, dims) or None."""
+    """The smallest catalog size the part fits in: (name, dims) or None. A tube fits only if its hollow is clear of
+    the part too (a thin-walled tube round a thick-walled spacer has the part sticking into its hollow)."""
     bb = _tbb(part_shape)
     ext = [bb.XLength, bb.YLength, bb.ZLength]
     a, _, _ = C.choose_axes(profile, ext, bar_axis)
-    r = part_radius(part_shape, a, [bb.Center.x, bb.Center.y, bb.Center.z])
-    return C.smallest_fit(catalog, profile, ext, r, bar_axis, turn)
+    c = [bb.Center.x, bb.Center.y, bb.Center.z]
+    r = part_radius(part_shape, a, c)
+    bore = part_bore(part_shape, a, c) if profile == "Round tube" else None
+    return C.smallest_fit(catalog, profile, ext, r, bar_axis, turn, bore=bore)
 
 
 def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to corner", turn="Auto", corner=0,
@@ -49,8 +72,14 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
     ext = [hi[i] - lo[i] for i in range(3)]
     a, u, v = C.choose_axes(profile, ext, bar_axis)
     center = [(lo[i] + hi[i]) / 2 for i in range(3)]
-    ok, swap = C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn)
+    bore = part_bore(part_shape, a, center) if profile == "Round tube" else None
+    ok, swap = C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn, bore=bore)
     warn = "" if ok else "The part does not fit in %s %s." % (name, profile.lower())
+    if ok is False and profile == "Round tube" and bore is not None and \
+            C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn)[0]:
+        warn = ("The part does not fit in %s %s: its bore is only Ø%.1f, the tube's hollow is Ø%.1f - pick a "
+                "thicker wall, or round bar and drill the bore." % (name, profile.lower(), 2 * bore,
+                                                                    dims[0] - 2 * dims[1]))
     flush = str(align).startswith("Flush")
 
     def box(r):   # r = {axis index: (lo, hi)}

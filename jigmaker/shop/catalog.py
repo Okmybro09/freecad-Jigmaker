@@ -134,8 +134,9 @@ def choose_axes(profile, ext, bar_axis="Auto"):
     return a, u, v
 
 
-def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01):
-    """(fits?, swapped?) - swapped: the bar's first side runs along v instead of u."""
+def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01, bore=None):
+    """(fits?, swapped?) - swapped: the bar's first side runs along v instead of u. bore (round tube): how far the
+    part keeps from the axis - the tube's hollow must be no bigger."""
     a, u, v = choose_axes(profile, ext, bar_axis)
     if profile == "Plate / sheet":
         return dims[0] >= ext[a] - tol, False
@@ -143,7 +144,8 @@ def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01
     pu, pv = ext[u], ext[v]
     if profile in ("Round bar", "Round tube"):
         r = radius if radius is not None else 0.5 * math.hypot(pu, pv)
-        return W >= 2 * r - tol, False
+        hollow_ok = profile != "Round tube" or bore is None or 0.5 * W - dims[1] <= bore + tol
+        return W >= 2 * r - tol and hollow_ok, False
     ok1 = W >= pu - tol and H >= pv - tol
     ok2 = H >= pu - tol and W >= pv - tol
     if turn == "Normal":
@@ -155,9 +157,9 @@ def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01
     return ok1 or ok2, not ok1 and ok2
 
 
-def smallest_fit(catalog, profile, ext, radius=None, bar_axis="Auto", turn="Auto"):
+def smallest_fit(catalog, profile, ext, radius=None, bar_axis="Auto", turn="Auto", bore=None):
     for name, dims in sorted(sizes(catalog, profile), key=lambda nd: (area(profile, nd[1]), nd[1])):
-        if fits(profile, dims, ext, radius, bar_axis, turn)[0]:
+        if fits(profile, dims, ext, radius, bar_axis, turn, bore=bore)[0]:
             return name, dims
     return None
 
