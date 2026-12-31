@@ -677,6 +677,36 @@ def shaft_flat_and_cross_hole_modify(doc):
                    steps_text="finished end down")
 
 
+def _hex_bit():
+    """A 1/4" hex driver bit standing on Z: a 6.35 across-flats hex shank 15 long with a chamfered end (flats 30 deg
+    off X, like FreeCAD's PartDesign example bit), a Ø4.5 neck and a Ø3 tip - 25 long in all."""
+    af = 6.35
+    r = af / math.sqrt(3.0)
+    pts = [V(r * math.cos(math.radians(60 * k)), r * math.sin(math.radians(60 * k)), 0) for k in range(6)]
+    hexf = Part.Face(Part.makePolygon(pts + [pts[0]]))
+    shank = hexf.extrude(V(0, 0, 15))
+    shank = shank.common(Part.makeCone(r + 0.1 - 0.6, r + 0.1 + 20, 20.0, V(0, 0, 0)))     # end chamfer
+    return shank.fuse([Part.makeCylinder(2.25, 6, V(0, 0, 15)), Part.makeCylinder(1.5, 4, V(0, 0, 21))]).removeSplitter()
+
+
+@case
+def modify_hex_bit_hole_on_a_flat(doc):
+    """A Ø2 cross hole through a hex bit's shank, on a flat 30 deg off the axes (a Custom direction): the jig frame
+    squares the bit up, and Auto makes a Sleeve - a block with a hex tunnel the shank slides into up to the end
+    stop, the tip left out. (It used to lie diagonally in the frame and come out as a broken Cap.)"""
+    n = V(math.cos(math.radians(30)), math.sin(math.radians(30)), 0)
+    af = 6.35
+    c = n * (af / 2) + V(0, 0, 4.0)
+    a = _hex_bit().cut(Part.makeCylinder(1.0, 20, c + n * 5, n * -1))
+    perp = V(-n.y, n.x, 0)
+    j = mod_op(doc, "HexBit", a, [c - n * 1.0 + perp * 1.0], lambda j, sh: AD.add_suggested(j))
+    jm.generate(j)
+    doc.recompute()
+    styles = [g.JigType for g in jm.jigs(j)]
+    assert styles == ["Sleeve"], "hex bit jig: %s" % styles
+    return j, dict(kinds=["Drill"], need_jigs=1, modify=True)
+
+
 # ---------------------------------------------------------------------------------------- the walk-through
 @case
 def walkthrough_v_notch_and_holes(doc):

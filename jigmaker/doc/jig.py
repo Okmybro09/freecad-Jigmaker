@@ -165,7 +165,7 @@ class Jig(P.Proxy):
         obj.PegInfo = [i for i in info if not any(w in i for w in NOTE_WORDS)]
         names = p.get("_names", [])
         obj.PieceNames = names if len(names) == len(pieces) else []
-        obj.JigType = GD.resolve_style(stock, direction(obj), p)
+        obj.JigType = GD.resolve_style(stock, direction(obj), p, steps)
         obj.Program = [STEP.program_line(s) for s in steps] or ["(no holes)"]
         obj.DrillNames = list(dict.fromkeys(s.drill_name for s in steps))
         obj.Warnings = warnings

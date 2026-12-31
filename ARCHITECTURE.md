@@ -383,3 +383,12 @@ ExplodeDistance along the setup's up before `guide_status`. `base.cut_each`: a m
 at a time (guide.py's cavity cuts) - OCC 8.0.2 left the overlap as a loose solid. Shop steps: rework prep under the
 "Get ready" stage. Tests: tests/workshop.py (10 PartDesign parts, real FreeCAD only), rework.py
 `shaft_flat_and_cross_hole_*` (manufacture=True skips the rework shop-step checks; steps_text).
+
+1.9.21 (hex bits). `base.setup_frame`: for a direction off the axes, `_square_up` turns the frame about Z to the
+straight-edge angle with the smallest box across the drill (cached on rotation + shape). `guide.resolve_style(...,
+ops)` (jig.py passes the steps): `sleeve_end` - a part-way sleeve when the covered stretch (stop end to far hole +
+SleeveMargin) never spills past the full section near that end (taken a few mm in, past an end chamfer), is >=
+SLEEVE_FULL full, every entry is on that section's outline, and the section isn't round. `_section`;
+`sleeve_stop_high` puts the end stop at the end nearer the holes (`_stop_hi` in `datum_shift` / `datum_fill`); the
+tunnel is the union of the sections over the covered stretch only. Tests: rework.py `modify_hex_bit_hole_on_a_flat`
+(own hex bit model, flat 30 deg off X).

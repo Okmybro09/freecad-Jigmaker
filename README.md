@@ -12,6 +12,20 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.21: hex bits and holes on a slanted flat
+
+- **A Custom drill direction squares the part up in the jig.** A hole on a face that isn't square to X / Y / Z (a
+  hex bit's flat, 30 degrees round) left the part lying at an angle inside the jig's frame: a 6.35 mm hex bit sat in
+  a 22 x 15 mm box. Auto then picked a Cap, and the Cap came out broken (JM-E111) after minutes of work. The frame
+  now turns about the drill until the part's straight edges line up with it.
+- **A sleeve for bars that are only the same near one end.** Auto made a Sleeve only for a bar with the same
+  section all along. Now a hex bit, or a stepped shaft drilled near its big end, gets one too: a block with a
+  tunnel the bar's shape, slid on up to the end stop. Conditions: the stretch the sleeve covers never gets bigger
+  than the end the bar goes in by, at least half of it is the full section, every hole starts on that full
+  section's outside, and the section isn't round (a round tunnel can't stop the bar turning, so a round shaft with
+  a flat keeps the clamshell that holds the flat).
+- **The sleeve's end stop is at the end nearer the holes**, and its tunnel is shaped from just the stretch it covers.
+
 ## What's new in 1.9.20: a workshop day of modifying parts
 
 Ten parts you already have, each with an everyday change, run end to end in the real FreeCAD 26.3 (tests/workshop.py,

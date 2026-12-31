@@ -11,19 +11,24 @@ from ..shop import bushings as BU
 from ..geom.bbox import tight as _tbb  # noqa: E402
 
 
-def resolve_style(stock_shape, direction, p):
+def resolve_style(stock_shape, direction, p, ops=None):
     """'Auto' jig style: a Sleeve for bar-like stock drilled from the side, a Clamshell for stock with nothing flat
-    to stand on, otherwise a Cap."""
+    to stand on, otherwise a Cap. With the holes (ops) known, a bar that's only the same all along near one end - a
+    hex bit, a stepped shaft drilled at its big end - gets a Sleeve too when it slides in from that end (sleeve_end)."""
     style = p.get("JigStyle", "Cap")
     if style != "Auto":
         return style
     try:
-        S = xform(stock_shape, setup_frame(direction, stock_shape))
+        fr = setup_frame(direction, stock_shape)
+        S = xform(stock_shape, fr)
         bb = _tbb(S)
         # a sleeve suits a bar (long, chunky cross-section); a plate or sheet gets a cap - a sleeve
         # round a wide thin plate is mostly wasted plastic and the plate has to slide in edge-first
-        if bb.XLength >= 1.5 * max(bb.YLength, 1e-6) and bb.XLength >= bb.ZLength and \
-                bb.YLength <= 4.0 * max(bb.ZLength, 1e-6) and _prismatic_x(S):
+        barlike = bb.XLength >= 1.5 * max(bb.YLength, 1e-6) and bb.XLength >= bb.ZLength and \
+            bb.YLength <= 4.0 * max(bb.ZLength, 1e-6)
+        if barlike and _prismatic_x(S):
+            return "Sleeve"
+        if barlike and ops and sleeve_end(S, [fr.multVec(o.entry) for o in ops], p) is not None:
             return "Sleeve"
         if not has_flat_base(S):
             # round bar with a flat (or any bar with nothing flat underneath): a cap would leave it rocking on
@@ -32,6 +37,92 @@ def resolve_style(stock_shape, direction, p):
     except Exception:
         pass
     return "Cap"
+
+
+def _section(S, x):
+    """The stock's cross-section at x (along local X) as one face per piece, moved to x = 0 - or []."""
+    out = []
+    try:
+        wires = S.slice(App.Vector(1, 0, 0), x)
+        if wires:
+            for f in Part.makeFace(wires, "Part::FaceMakerBullseye").Faces:
+                g = Part.Face(f.OuterWire)
+                g.translate(App.Vector(-x, 0, 0))
+                out.append(g)
+    except Exception:
+        pass
+    return out
+
+
+SLEEVE_FULL = 0.5       # at least this much of a part-way sleeve's length must hold the bar's full section
+
+
+def sleeve_end(S, entries, p, tol=0.02):
+    """For a bar that isn't the same all along: (end, x0, x1) if a sleeve can still take it - it slides in from
+    the end nearer the holes ('lo' / 'hi', the end stop there), the stretch it covers (that end to the far hole
+    plus SleeveMargin) never gets bigger than that end's section (so it slides in; grooves and a narrower tip
+    are fine), at least SLEEVE_FULL of that stretch is the full section (so it can't rock or turn), and every
+    hole starts on the full section's outside (a hole in a step or pocket wants a Cap that follows the top).
+    None otherwise. S is in the jig's frame (drill along -Z, bar along X)."""
+    if not entries:
+        return None
+    bb = _tbb(S)
+    xs = [e.x for e in entries]
+    end = "lo" if (min(xs) - bb.XMin) <= (bb.XMax - max(xs)) else "hi"
+    margin = max(p.get("SleeveMargin", 15.0), p.get("WallThickness", 3.0))
+    if end == "lo":
+        x0, x1 = bb.XMin, min(bb.XMax, max(xs) + margin)
+    else:
+        x0, x1 = max(bb.XMin, min(xs) - margin), bb.XMax
+    if x1 - x0 < 1.0:
+        return None
+    # the full section near that end - a few mm in, past any chamfer on the end itself
+    ref = None
+    reach = min(5.0, 0.25 * (x1 - x0))
+    for k in range(6):
+        t = 0.3 + (reach - 0.3) * k / 5.0
+        sec = _section(S, (x0 + t) if end == "lo" else (x1 - t))
+        if len(sec) == 1 and (ref is None or sec[0].Area > ref.Area + 1e-6):
+            ref = sec[0]
+    if ref is None:
+        return None
+    # a round stretch doesn't stop the bar turning: what sets its angle (a flat, a hex further along) is outside the
+    # sleeve, so the hole wouldn't come out square to it - the clamshell / cap that holds that feature is right
+    try:
+        cm = ref.CenterOfMass
+        ds = [(q - cm).Length for e in ref.OuterWire.Edges for q in e.discretize(12)]
+        if ds and max(ds) - min(ds) < 0.01 * max(ds):
+            return None
+    except Exception:
+        return None
+    a_ref = ref.Area
+    n = max(8, min(40, int((x1 - x0) / 1.0)))
+    full = 0
+    for i in range(n + 1):
+        x = x0 + 0.3 + (x1 - x0 - 0.6) * i / float(n)
+        secs = _section(S, x)
+        if not secs:
+            continue
+        a = sum(f.Area for f in secs)
+        try:
+            spill = sum(f.cut(ref).Area for f in secs)
+        except Exception:
+            return None
+        if spill > tol * a_ref:
+            return None                   # bigger than the end it slides in by: it won't go in
+        if a >= (1 - tol) * a_ref:
+            full += 1
+    if full < SLEEVE_FULL * (n + 1):
+        return None
+    w = ref.OuterWire
+    for e in entries:
+        q = App.Vector(0, e.y, e.z)
+        try:
+            if w.distToShape(Part.Vertex(q))[0] > 0.1:
+                return None
+        except Exception:
+            return None
+    return end, x0, x1
 
 
 def _prismatic_x(S, tol=0.02):
@@ -308,6 +399,14 @@ def datum_high(p, frame, bb):
     return q.x > 0.5 * (bb.XMin + bb.XMax) + 1e-6, q.y > 0.5 * (bb.YMin + bb.YMax) + 1e-6
 
 
+def sleeve_stop_high(bb, local_ops):
+    """Is a sleeve's end stop on the high-X end (the holes are nearer that end)? Low-X otherwise."""
+    if not local_ops:
+        return False
+    xs = [e.x for _, e, _ in local_ops]
+    return (bb.XMax - max(xs)) < (min(xs) - bb.XMin) - 1e-6
+
+
 def datum_shift(p, frame, bb, style, clr, boxlike):
     """How far to move a guide's cavity so the stock, pushed home as the setup sheet says, sits where the
     model has it: all the clearance then ends up on the far sides.
@@ -322,7 +421,9 @@ def datum_shift(p, frame, bb, style, clr, boxlike):
     dhx, dhy = datum_high(p, frame, bb)
     if style == "Sleeve":
         stop = p.get("EndStop", True)
-        sx = clr if (stop or not dhx) else -clr      # the end stop is on the low-X end of the tunnel
+        hi = p.get("_stop_hi", False)
+        # pushed against the end stop (whichever end it's on), else against the datum end
+        sx = (-clr if hi else clr) if stop else (-clr if dhx else clr)
         if not boxlike:
             return App.Vector(sx, 0, 0)
         return App.Vector(sx, -clr if dhy else clr, clr)
@@ -352,7 +453,7 @@ def datum_fill(p, frame, bb, style, clr, boxlike):
         axes = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
         free = [k for k in range(3) if all(abs(d.dot(axes[k])) > 0.999 for d in dirs)]
         if style == "Sleeve" and 0 in free:
-            want = [(0, -1)] + want
+            want = [(0, 1 if p.get("_stop_hi", False) else -1)] + want
         return [w for w in want if w[0] in free]
     return [] if boxlike else want
 
@@ -462,7 +563,7 @@ def build_one(stock_shape, ops, direction, p):
     bb = _tbb(stock)
     H = bb.ZLength
     clr, wall, top = p["Clearance"], p["WallThickness"], p["TopThickness"]
-    style = resolve_style(stock_shape, direction, p)
+    style = resolve_style(stock_shape, direction, p, ops)
     half_align = p.get("HalfAlignment", "Printed pegs")
     if style == "Clamshell" and p.get("PinDiameter", 0) > 0 and not half_align.startswith("None"):
         wall = max(wall, p["PinDiameter"] + 3.0)      # room for the alignment pegs / dowels
@@ -617,7 +718,8 @@ def build_one(stock_shape, ops, direction, p):
                 pass
         pieces.append([body, cavity, region(z0 - BIG, z1 + BIG)])
     elif style == "Sleeve":
-        # a tunnel the bar slides through (along X), flat on the bottom, optional end stop
+        # a tunnel the bar slides through (along X), flat on the bottom, optional end stop - at the end nearer
+        # the holes (a hex bit goes in shank first, its tip stays out)
         xs0, xs1 = bb.XMin, bb.XMax
         margin = max(p.get("SleeveMargin", 15.0), wall)
         if local_ops:
@@ -626,34 +728,34 @@ def build_one(stock_shape, ops, direction, p):
         else:
             jx0, jx1 = xs0 - clr, xs1 + clr
         stop = p.get("EndStop", True)
-        if stop:
+        stop_hi = sleeve_stop_high(bb, local_ops)
+        if stop and stop_hi:
+            jx1 = xs1 + clr + wall
+        elif stop:
             jx0 = xs0 - clr - wall
         za, zb = bb.ZMin - clr - wall, bb.ZMax + clr + top
         body = Part.makeBox(jx1 - jx0, ly, zb - za, App.Vector(jx0, y0, za))
         prof = []
-        X = App.Vector(1, 0, 0)
+        # the tunnel's shape: the bar's sections over the stretch the sleeve covers (not past it - a bigger
+        # part further along would only make it loose)
+        cx0, cx1 = max(xs0, jx0), min(xs1, jx1)
         for i in range(13):
-            x = xs0 + (xs1 - xs0) * (0.02 + 0.96 * i / 12.0)
-            try:
-                wires = stock.slice(X, x)
-                if not wires:
-                    continue
-                for f in Part.makeFace(wires, "Part::FaceMakerBullseye").Faces:
-                    g = Part.Face(f.OuterWire)
-                    g.translate(App.Vector(-x, 0, 0))
-                    prof.append(g)
-            except Exception:
-                continue
+            prof += _section(stock, cx0 + (cx1 - cx0) * (0.02 + 0.96 * i / 12.0))
         if prof:
             sec = fuse2d(prof)
             try:
                 sec = offset2d(sec, clr, 2)
             except Exception:
                 pass
-            xa = (xs0 - clr) if stop else (jx0 - 1.0)
+            if stop and stop_hi:
+                xa, xb = jx0 - 1.0, xs1 + clr
+            elif stop:
+                xa, xb = xs0 - clr, jx1 + 1.0
+            else:
+                xa, xb = jx0 - 1.0, jx1 + 1.0
             sec = sec.copy()
             sec.translate(App.Vector(xa, 0, 0))
-            cavity = extrude(sec, App.Vector(jx1 + 1.0 - xa, 0, 0))
+            cavity = extrude(sec, App.Vector(xb - xa, 0, 0))
         else:
             warnings.append("Could not read the stock's cross-section - sleeve made from the stock shape.")
             cavity = cav3d if cav3d is not None else grow(stock, clr)[0]
@@ -685,7 +787,8 @@ def build_one(stock_shape, ops, direction, p):
                 used.append(pg)
         except Exception:
             used.append(pg)
-    p_loc = dict(p, Pegs=used)
+    p_loc = dict(p, Pegs=used, _stop_hi=(style == "Sleeve" and p.get("EndStop", True)
+                                         and sleeve_stop_high(bb, local_ops)))
     shift = datum_shift(p_loc, frame, bb, style, clr, boxlike)
     if shift.Length > 1e-9:
         for pc_ in pieces:

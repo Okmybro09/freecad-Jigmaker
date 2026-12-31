@@ -89,12 +89,59 @@ def local_frame(direction):
     return App.Placement(App.Vector(0, 0, 0), rot)
 
 
+_SQUARE_CACHE = {}
+
+
+def _square_up(fr, stock_shape):
+    """A drill direction off the X / Y / Z axes (Custom): the frame turned about the drill so the stock lies square
+    in it - its box across the drill as small as it goes, its straight edges along X / Y. local_frame alone leaves
+    it at whatever angle the rotation happened to give (a hex bit drilled on a flat at 30 degrees lay diagonally:
+    no sleeve, a twisted cap). Tried at the angles of the stock's straight edges across the drill."""
+    try:
+        key = (tuple(round(x, 6) for x in fr.Rotation.Q), len(stock_shape.Edges),
+               round(stock_shape.Volume, 3), tuple(round(x, 3) for x in (stock_shape.BoundBox.Center)))
+    except Exception:
+        key = None
+    if key is not None and key in _SQUARE_CACHE:
+        return _SQUARE_CACHE[key]
+    angs = {0.0}
+    for e in stock_shape.Edges:
+        try:
+            if e.Curve.__class__.__name__ not in ("Line", "LineSegment") or e.Length < 0.5:
+                continue
+            d = fr.Rotation.multVec(e.Vertexes[-1].Point - e.Vertexes[0].Point)
+        except Exception:
+            continue
+        if math.hypot(d.x, d.y) < 0.3 * d.Length:
+            continue                                  # (nearly) along the drill
+        angs.add(round(math.degrees(math.atan2(d.y, d.x)) % 90.0, 1))
+    best, out = None, fr
+    for a in sorted(angs)[:48]:
+        f2 = App.Placement(App.Vector(), App.Rotation(Z, -a)).multiply(fr)
+        try:
+            bb = _tbb(xform(stock_shape, f2))
+        except Exception:
+            continue
+        area = bb.XLength * bb.YLength
+        if best is None or area < best - 1e-6:
+            best, out = area, f2
+    if key is not None:
+        _SQUARE_CACHE[key] = out
+    return out
+
+
 def setup_frame(direction, stock_shape=None):
     """Local frame of a setup: drill direction -> +Z, and the stock's long side -> X
     (so drill charts are always drawn 'landscape' and sleeves slide along X)."""
     fr = local_frame(direction)
     if stock_shape is None:
         return fr
+    dv = unit(direction)
+    if max(abs(dv.x), abs(dv.y), abs(dv.z)) < 0.9999:       # Custom: turn the stock square to the frame first
+        try:
+            fr = _square_up(fr, stock_shape)
+        except Exception:
+            pass
     try:
         bb = _tbb(xform(stock_shape, fr))
     except Exception:
