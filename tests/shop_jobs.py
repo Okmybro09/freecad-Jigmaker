@@ -15,13 +15,13 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
+ARGS = sys.argv[1:]          # (before break_ops, which clears sys.argv)
 import break_ops as B  # noqa: E402
 import shape_zoo as Z  # noqa: E402
 from workflows import App, Part, V, jm, OPS, tool, feature  # noqa: E402
 from break_ops import job_for, cyl, plate  # noqa: E402
 from jigmaker.plan import advisor as AD  # noqa: E402
 
-ARGS = sys.argv[1:]
 CASES = []
 
 
