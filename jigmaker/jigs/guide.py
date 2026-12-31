@@ -585,7 +585,35 @@ def _has_freeform_faces(sh):
     """Any face a spline, offset or other free-form surface (not a plane, cylinder, cone, sphere or torus)."""
     names = ("Plane", "Cylinder", "Cone", "Sphere", "Toroid")
     try:
-        return any(f.Surface.__class__.__name__.lstrip("_") not in names for f in sh.Faces)
+        return any(f.Surface.__class__.__name__.lstrip("_") not in names and not _flat(f) for f in sh.Faces)
+    except Exception:
+        return False
+
+
+def _flat(f):
+    """A face that is flat whatever its surface says (a loft's straight sides come back as splines): its 3D
+    offset is exact planes - a truncated pyramid's Cap needs it (made from slices it rocked 2.8 deg)."""
+    # its edges all in one plane, and its middle (centre of mass) on it too - a dome on a flat rim has its middle off
+    try:
+        pts = []
+        for e in f.Edges:
+            pts += e.discretize(12)
+        if len(pts) < 3:
+            return False
+        a = pts[0]
+        n = None
+        for q in pts[1:]:
+            for r in pts[2:]:
+                c = (q - a).cross(r - a)
+                if c.Length > 1e-6 * max(1.0, (q - a).Length * (r - a).Length):
+                    n = c * (1.0 / c.Length)
+                    break
+            if n is not None:
+                break
+        if n is None:
+            return False
+        tol = 1e-5 * max(1.0, f.BoundBox.DiagonalLength)
+        return all(abs((q - a).dot(n)) < tol for q in pts + [f.CenterOfMass])
     except Exception:
         return False
 
