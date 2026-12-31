@@ -9,6 +9,7 @@ from .. import log
 from ..geom import base as G
 from ..geom import svg
 from . import props as P
+from ..geom.base import tidy
 
 
 class SvgPlate(P.Proxy):
@@ -63,7 +64,7 @@ def plate_shape(res, T):
         plate = plate.cut(cuts)
     plate.translate(App.Vector(-x0, -y0, 0))            # outline corner at the origin
     try:
-        plate = plate.removeSplitter()
+        plate = tidy(plate)
     except Exception:
         pass
     return plate

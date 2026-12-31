@@ -8,6 +8,7 @@ from ..shop import catalog as C
 from .base import unit, edge_pts
 from .holes import concave
 from .bbox import tight as _tbb  # noqa: E402
+from .base import tidy
 
 
 def part_radius(shape, a, center):
@@ -132,13 +133,13 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
         t = dims[2]
         base = {a: (a0, a1), u: (u0, u0 + W),
                 v: ((v0 + H - t, v0 + H) if corner in (2, 3) else (v0, v0 + t))}
-        sh = box(base).fuse([box({a: (a0, a1), v: (v0, v0 + H), u: (u0, u0 + t)}),
-                             box({a: (a0, a1), v: (v0, v0 + H), u: (u0 + W - t, u0 + W)})]).removeSplitter()
+        sh = tidy(box(base).fuse([box({a: (a0, a1), v: (v0, v0 + H), u: (u0, u0 + t)}),
+                             box({a: (a0, a1), v: (v0, v0 + H), u: (u0 + W - t, u0 + W)})]))
     else:   # Angle: which corner of the W x H rectangle the two legs meet in
         t = dims[2]
         leg_u = {a: (a0, a1), u: (u0, u0 + W), v: ((v0 + H - t, v0 + H) if corner in (2, 3) else (v0, v0 + t))}
         leg_v = {a: (a0, a1), v: (v0, v0 + H), u: ((u0 + W - t, u0 + W) if corner in (1, 2) else (u0, u0 + t))}
-        sh = box(leg_u).fuse(box(leg_v)).removeSplitter()
+        sh = tidy(box(leg_u).fuse(box(leg_v)))
     return sh, C.cut_list(profile, name, a1 - a0, catalog), warn
 
 

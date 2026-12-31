@@ -178,6 +178,7 @@ def wall_thickness(s, limit=MIN_WALL):
     """Thin spots: [(thickness, where)] measured straight in from each flat face's middle."""
     from ..geom.holes import ray_segments
     out = []
+    boxes = None                     # every face's box, once (as numbers): tried from each face's ray
     for f in s.Faces:
         if not isinstance(f.Surface, Part.Plane) or f.Area < 1.0 or _width(f) < NARROW:
             continue
@@ -185,7 +186,11 @@ def wall_thickness(s, limit=MIN_WALL):
             n, p = _face_normal(f)
             if not f.isInside(p, 1e-4, True):
                 continue
-            segs = ray_segments(s, p + n * 0.01, n * -1, maxlen=limit + 2.0)
+            if boxes is None:
+                boxes = _face_boxes(s)
+            segs = _short_ray(s, f, p + n * 0.01, n * -1, limit + 2.0, lo=0.01, boxes=boxes)
+            if segs is None:
+                segs = ray_segments(s, p + n * 0.01, n * -1, maxlen=limit + 2.0)
         except Exception:
             continue
         if segs and segs[0][0] < 0.05:
@@ -195,6 +200,47 @@ def wall_thickness(s, limit=MIN_WALL):
             if t < limit - 1e-3:
                 out.append((t, p))
     return out
+
+
+def _face_boxes(s):
+    out = []
+    try:
+        for g in s.Faces:
+            b = g.BoundBox
+            out.append((g, (b.XMin, b.YMin, b.ZMin, b.XMax, b.YMax, b.ZMax)))
+    except Exception:
+        return None
+    return out
+
+
+def _short_ray(s, own, start, d, length, lo=0.0, boxes=None):
+    """[(lo, t)] - the ray in from a face (crossed at lo) leaves the solid at t, the first other face it crosses - or [] if it
+    crosses none within length (thicker than that), or None (work it out the slow way). Only the faces whose box the
+    short ray passes through are tried: a contoured jig has hundreds of small step faces, and a boolean of the whole
+    solid with a line from each one took its check over half a minute in the real FreeCAD."""
+    try:
+        end = start + d * length
+        seg = Part.LineSegment(start, end).toShape()
+        e = 0.02
+        lo_ = (min(start.x, end.x) - e, min(start.y, end.y) - e, min(start.z, end.z) - e)
+        hi_ = (max(start.x, end.x) + e, max(start.y, end.y) + e, max(start.z, end.z) + e)
+        best = None
+        for g, b in boxes if boxes is not None else _face_boxes(s):
+            if b[0] > hi_[0] or b[3] < lo_[0] or b[1] > hi_[1] or b[4] < lo_[1] or b[2] > hi_[2] or b[5] < lo_[2]:
+                continue
+            if g.isSame(own):
+                continue
+            for v in g.section(seg).Vertexes:
+                t = (v.Point - start).dot(d)
+                if t > 1e-4 and (best is None or t < best):
+                    best = t
+        if best is None:
+            return []
+        if not s.isInside(start + d * (0.5 * best), 1e-6, True):
+            return []               # the ray went out of the solid, not in (a face the wrong way round)
+        return [(lo, best)]
+    except Exception:
+        return None
 
 
 def check(s, bed=None, name="", walls=True):

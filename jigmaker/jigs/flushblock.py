@@ -23,6 +23,7 @@ import Part
 
 from ..geom import base as G
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 SPACER = 0.6            # spacer plate: 3 layers at 0.2 mm - what the saw leaves for the file
 WALL = 3.0              # socket wall (thin enough for the vise to squeeze it onto the part)
@@ -69,7 +70,7 @@ def footprint(stock_local, z_lo, z_hi):
         return fs[0]
     if len(fs) > 1:
         try:
-            f = Part.makeCompound(fs).fuse(fs[0]).removeSplitter()
+            f = tidy(Part.makeCompound(fs).fuse(fs[0]))
             fs2 = [x for x in f.Faces if x.Area > max(0.5, 1e-3 * big)]
             if len(fs2) == 1:
                 return fs2[0]
@@ -157,7 +158,7 @@ def _merge_touching(f):
     fused and unified, then the bottom face."""
     try:
         sol = [x.extrude(App.Vector(0, 0, 1)) for x in f.Faces if x.Area > 0.5]
-        u = sol[0].fuse(sol[1:]).removeSplitter()
+        u = tidy(sol[0].fuse(sol[1:]))
         bot = [x for x in u.Faces if abs(_tbb(x).ZMax - _tbb(f).ZMin) < 1e-6 and _tbb(x).ZLength < 1e-6]
         if len(bot) == 1:
             return bot[0]

@@ -13,6 +13,7 @@ import math
 import FreeCAD as App
 import Part
 from .bbox import tight as _tbb  # noqa: E402
+from .base import tidy
 
 AXES = (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))
 
@@ -39,7 +40,7 @@ def solid_from_mesh(mesh, tol=0.05):
         so = Part.makeSolid(sh)
     if so.Volume < 0:
         so.reverse()
-    return so.removeSplitter()
+    return tidy(so)
 
 
 def _load_with_occ(path):
@@ -290,7 +291,7 @@ def rebuild_cylinders(shape, feats=None):
         except Exception:
             continue
     try:
-        out = out.removeSplitter()
+        out = tidy(out)
     except Exception:
         pass
     if out.Solids:

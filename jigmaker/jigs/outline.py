@@ -9,6 +9,7 @@ from ..geom import holes as H
 from ..geom import text as T
 from . import guide as GD
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 
 def regions(stock_shape, model_shape, direction):
@@ -202,7 +203,7 @@ def _finish(j, frame, p, warnings, tag_pos=None):
             j = T.engrave(j, [(p["SetupTag"], pos, 0.0, p.get("LabelHeight", 3.5) * 1.3, [])], font,
                           p.get("EngraveDepth", 0.6), warnings)
     try:
-        j = j.removeSplitter()
+        j = tidy(j)
     except Exception:
         pass
     return G.xform(j, frame.inverse())
@@ -258,7 +259,7 @@ def _side_lips(plate, r, p, frame, ztop):
         ties.append(Part.makeBox(b.XLength, b.YLength, max(ztop - sb.ZMax, 0.5), V(b.XMin, b.YMin, sb.ZMax)))
     try:
         out = plate.fuse(lips + ties).cut(S)
-        out = out.removeSplitter()
+        out = tidy(out)
         if out.isValid() and out.Solids:
             big = max(out.Solids, key=lambda x: x.Volume)
             return big, sides
@@ -505,7 +506,7 @@ def _tie_pads(shape, S, frame, q, p):
             except Exception:
                 pass
             try:
-                sh = sh.removeSplitter()
+                sh = tidy(sh)
             except Exception:
                 pass
             return sh

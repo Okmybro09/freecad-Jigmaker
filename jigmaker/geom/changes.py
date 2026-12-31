@@ -15,6 +15,7 @@ import Part
 
 from . import base as G
 from . import holes as H
+from .base import tidy
 
 SIG_TOL = 0.05          # mm (centre), mm2 / 2 % (area) - a face found again after the model was edited
 
@@ -255,7 +256,7 @@ def _plug_holes(shape, holes):
     try:
         out = shape.fuse(plugs)
         try:
-            out = out.removeSplitter()
+            out = tidy(out)
         except Exception:
             pass
         sol = out.Solids
@@ -415,7 +416,7 @@ def extended(shape, d, L, skin=0.5):
             raise BeforeError("its %s end isn't flat - nothing to carry on" % ("+-"[(d.x, d.y, d.z)[ax] < 0] +
                                                                               "XYZ"[ax]))
         add = [f.extrude(d * L) for f in ends]
-        out = shape.fuse(add).removeSplitter()
+        out = tidy(shape.fuse(add))
         sol = out.Solids
         return sol[0] if len(sol) == 1 else out
     except BeforeError:

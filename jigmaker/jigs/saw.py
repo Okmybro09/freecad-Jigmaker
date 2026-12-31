@@ -8,6 +8,7 @@ from . import flushblock as FB
 from . import guide as GD
 from ..geom.faces import face_frame, face_points, span, slab_hits, halfspace, side_name, describe_face, face_by_name, AXIS_DIRS
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 
 def saw_faces(stock_shape, model_shape, direction, min_len=5.0):
@@ -445,7 +446,7 @@ def saw_removal(stock_shape, model_shape, names, prefer=None, finish=None):
             pass
     if slivers:
         try:
-            fused = chunks[0].fuse(chunks[1:] + slivers).removeSplitter()
+            fused = tidy(chunks[0].fuse(chunks[1:] + slivers))
             if fused.Solids and fused.isValid():
                 chunks = list(fused.Solids)
         except Exception:

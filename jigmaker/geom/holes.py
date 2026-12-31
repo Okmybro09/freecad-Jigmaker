@@ -6,6 +6,7 @@ import Part
 
 from .base import LIN_TOL, vec, unit, edge_pts
 from . import threadsec as TS
+from .base import tidy
 
 
 class Hole(object):
@@ -808,7 +809,7 @@ def fill_holes(shape, holes=None):
     if not plugs:
         return shape.copy()
     try:
-        return shape.fuse(plugs).removeSplitter()
+        return tidy(shape.fuse(plugs))
     except Exception:
         return shape.fuse(plugs)
 

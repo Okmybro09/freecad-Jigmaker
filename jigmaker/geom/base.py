@@ -237,7 +237,7 @@ def grow(shape, clearance):
         return Part.makeBox(bb.XLength + 2 * c, bb.YLength + 2 * c, bb.ZLength + 2 * c,
                             App.Vector(bb.XMin - c, bb.YMin - c, bb.ZMin - c)), None
     try:
-        clean = shape.removeSplitter()    # coplanar split faces (left by booleans) break offsets
+        clean = tidy(shape)    # coplanar split faces (left by booleans) break offsets
     except Exception:
         clean = shape
     for join in (2, 0):
@@ -260,7 +260,7 @@ def grow(shape, clearance):
         g = g.Solids[0] if len(g.Solids) == 1 else g
         if g.isValid() and g.Volume > shape.Volume:
             try:
-                g = g.removeSplitter()
+                g = tidy(g)
             except Exception:
                 pass
             return g, None
@@ -454,19 +454,116 @@ def extrude(shape, v):
     return out[0] if len(out) == 1 else Part.makeCompound(out)
 
 
+def fresh2d(sh, tol=1e-4):
+    """Flat faces rebuilt from their corners: the area a slice-by-slice union has covered so far, without the history
+    every boolean adds to it. In FreeCAD 1.x each fuse also names every edge of the result (its topological naming);
+    on a lofted part's dozens of slices the covered area's unions took the real FreeCAD past 3 GB. Straight-edged
+    faces only (the slices are flattened first) - anything else comes back as it was. Only points in a straight line
+    go (tol tiny): thinned any more, the covered area grew past what was really covered, and the next slice's prism
+    left a strip out - plastic in a lofted blob (0.2 mm3)."""
+    if sh is None:
+        return None
+    try:
+        faces = []
+        for f in sh.Faces:
+            # by name only: testing a curved edge for straightness (discretizing it) took a lying cone's offset
+            # section edge past 3 GB in the real FreeCAD
+            if not all(_curve_name(e) in ("Line", "LineSegment") for e in f.Edges):
+                return bare(sh)
+            wires = []
+            for w in [f.OuterWire] + [x for x in f.Wires if not x.isSame(f.OuterWire)]:
+                pts = [v.Point for v in (w.OrderedVertexes if hasattr(w, "OrderedVertexes") else w.Vertexes)]
+                pts = [q for k, q in enumerate(pts) if k == 0 or (q - pts[k - 1]).Length > 1e-7]
+                if len(pts) > 1 and (pts[0] - pts[-1]).Length < 1e-7:
+                    pts = pts[:-1]
+                pts = _thin_loop(pts, tol)
+                if len(pts) < 3:
+                    continue
+                wires.append(Part.makePolygon(pts + [pts[0]]))
+            if not wires:
+                continue
+            nf = Part.Face(wires[0]) if len(wires) == 1 else Part.makeFace(wires, "Part::FaceMakerBullseye").Faces[0]
+            faces.append(nf)
+        if not faces:
+            return bare(sh)
+        out = faces[0] if len(faces) == 1 else Part.makeCompound(faces)
+        if abs(out.Area - sh.Area) > 1e-4 * max(sh.Area, 1e-6):
+            return bare(sh)                             # rebuilt wrong: the boolean's own, history dropped
+        return out
+    except Exception:
+        return bare(sh)
+
+
+def bare(sh):
+    """The same shape without its history: in the real FreeCAD every boolean's result carries the names of all it
+    came from, and a covered area handed back with them grew each union until one fuse of two small polygons took a
+    lying cone's build past 3.5 GB. Written out and read back (BREP, in memory) it is exact and carries none."""
+    try:
+        if hasattr(sh, "exportBrepToString"):
+            n = Part.Shape()
+            n.importBrepFromString(sh.exportBrepToString())
+            if not n.isNull():
+                return n
+    except Exception:
+        pass
+    return sh
+
+
+def _curve_name(e):
+    try:
+        return e.Curve.__class__.__name__
+    except Exception:
+        return ""
+
+
 def union2d(a, b):
     """Union of flat faces (2D): fuse + tidy, or None."""
     if a is None:
         return b
     try:
-        r = a.fuse(b)
-        try:
-            r = r.removeSplitter()
-        except Exception:
-            pass
+        r = merge2d(a.fuse(b))
         return r if r.Faces else a
     except Exception:
         return a
+
+
+def tidy(sh):
+    """removeSplitter, safely: in the real FreeCAD (26.3, OCC 8) it can change the shape it is called on - a lying
+    cone's valid contoured jig half came back broken ("unorientable"), and so was the half it was called on. So it
+    runs on a copy, and a broken result gives back the shape as it was."""
+    try:
+        if sh is None or not hasattr(sh, "removeSplitter"):
+            return sh
+        r = sh.copy().removeSplitter()
+        if r.isNull():
+            return sh
+        try:
+            if not r.isValid() and sh.isValid():
+                return sh
+        except Exception:
+            pass
+        return r
+    except Exception:
+        return sh
+
+
+def merge2d(r):
+    """Touching flat faces made one: removeSplitter does nothing to a loose compound of faces (the real FreeCAD),
+    so a slice-by-slice union piled up hundreds of side-by-side pieces - each union slower than the last (a bent
+    rod's lower half: 995 pieces by its 130th slice, 2 s a slice). Made a shell first, they merge."""
+    try:
+        fs = r.Faces
+        if len(fs) < 2:
+            return r
+        m = Part.Shell(fs).removeSplitter()
+        if m.Faces and len(m.Faces) < len(fs) and abs(m.Area - r.Area) <= 1e-3 * max(r.Area, 1e-6):
+            return m.Faces[0] if len(m.Faces) == 1 else Part.makeCompound(m.Faces)
+    except Exception:
+        pass
+    try:
+        return tidy(r)
+    except Exception:
+        return r
 
 
 def safe_fuse(shapes):
@@ -691,6 +788,10 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24, sm
 
     levels = z_levels(shape, z_lo, z_hi, 8) if coarse else refine_levels(z_levels(shape, z_lo, z_hi, n), sections)
     levels = sorted(levels, reverse=(sign > 0))
+    # (each level's whole section extruded and all fused at once was tried for free-form parts: the real FreeCAD
+    # took over 150 s fusing a bent rod's 40-odd overlapping prisms, the rings 16 s - rings it is)
+    nested = False
+    seen = set()
     covered = None
     prisms = []
     for i, z in enumerate(levels):
@@ -726,10 +827,18 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24, sm
             try:
                 g = f.copy()
                 g.translate(App.Vector(0, 0, -_tbb(g).ZMin))
-                new = g if covered is None else g.cut(covered)
+                if nested:
+                    sig = (round(g.Area, 3), tuple(round(c, 3) for c in (g.CenterOfMass.x, g.CenterOfMass.y)))
+                    if sig in seen:
+                        continue               # the same section again (a straight stretch): its prism adds nothing
+                    seen.add(sig)
+                    new = g
+                else:
+                    new = g if covered is None else g.cut(covered)
                 if new.isNull() or new.Area < 1e-3:
                     continue
-                covered = union2d(covered, g)
+                if not nested:
+                    covered = fresh2d(union2d(covered, g))
                 if not reach_next:      # (the outside of a jig grown from an exact offset: its own level, as before)
                     reach = z
                 if sign > 0:
@@ -753,7 +862,21 @@ def silhouette_sweep(shape, z_lo, z_hi, sign, grow2d=0.0, raise_by=0.0, n=24, sm
                 continue
     if not prisms:
         return None
-    return fuse_disjoint(prisms)
+    return fuse_nested(prisms) if nested else fuse_disjoint(prisms)
+
+
+def fuse_nested(prisms):
+    """Fuse prisms that overlap (each level's whole section): checked - valid, no smaller than the biggest, no
+    bigger than them all - else the compound (cut_each takes them one at a time; overlapping tools are fine so)."""
+    r = safe_fuse(prisms)
+    try:
+        vols = [x.Volume for x in prisms]
+        if r is not None and not r.isNull() and r.isValid() and r.Solids and \
+                max(vols) - 1e-3 <= r.Volume <= sum(vols) + 1e-3:
+            return r
+    except Exception:
+        pass
+    return Part.makeCompound(prisms)
 
 
 def fuse_disjoint(prisms):
@@ -841,7 +964,7 @@ def fuse2d(faces):
         out = union2d(out, g)
     if out is not None and len(out.Faces) > 1:
         try:
-            out = out.removeSplitter()
+            out = tidy(out)
         except Exception:
             pass
     return out

@@ -24,6 +24,7 @@ from . import tree
 from . import stock as STK
 from .props import part_shape
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 # what a jig family is called, and in what order the families of one operation are used
 FAMILY_NAMES = {
@@ -74,7 +75,7 @@ def work_stock(obj):
         out = base.cut(cutters)
         out = max(out.Solids, key=lambda x: x.Volume) if out.Solids else base
         try:
-            out = out.removeSplitter()
+            out = tidy(out)
         except Exception:
             pass
     except Exception:

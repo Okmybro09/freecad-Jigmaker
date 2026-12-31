@@ -9,6 +9,7 @@ from ..geom.text import (engrave, find_font, font_ok, short_drill, tile_label)
 from ..geom.holes import first_segment, ray_segments
 from ..shop import bushings as BU
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 
 def resolve_style(stock_shape, direction, p, ops=None):
@@ -545,7 +546,7 @@ def apply_fill(cav, fill, bb, clr, shifted=False):
         c2.translate(axes[k] * (-side * clr))
         try:
             fu = out.fuse(c2)
-            fu = fu.removeSplitter() if hasattr(fu, "removeSplitter") else fu
+            fu = tidy(fu)
             if fu.Solids:
                 out = fu
         except Exception:
@@ -578,6 +579,15 @@ def apply_fill(cav, fill, bb, clr, shifted=False):
         except Exception:
             pass
     return out
+
+
+def _has_freeform_faces(sh):
+    """Any face a spline, offset or other free-form surface (not a plane, cylinder, cone, sphere or torus)."""
+    names = ("Plane", "Cylinder", "Cone", "Sphere", "Toroid")
+    try:
+        return any(f.Surface.__class__.__name__.lstrip("_") not in names for f in sh.Faces)
+    except Exception:
+        return False
 
 
 def parting_height(stock, bb, n=24):
@@ -669,7 +679,10 @@ def build_one(stock_shape, ops, direction, p):
     def region(zlo, zhi):
         return Part.makeBox(BIG, BIG, zhi - zlo, App.Vector(x0 - BIG / 2, y0 - BIG / 2, zlo))
 
-    cav3d, w = grow(stock, clr)
+    # a free-form part (lofted, swept, splines): its 3D offset is thrown away below anyway (not analytic) - and
+    # making it took a bent rod's build 24 s in the real FreeCAD. Not then.
+    freeform = not is_boxlike(stock) and not analytic(stock) and _has_freeform_faces(stock)
+    cav3d, w = (None, "") if freeform else grow(stock, clr)
     if w and style != "Sleeve":           # a sleeve's cavity is made from sections instead
         warnings.append(w)
     # a grown bar with a flat has spline blends along the flat's edges: cutting with that fails in OCC (the bar is
@@ -704,7 +717,7 @@ def build_one(stock_shape, ops, direction, p):
             if smear:
                 smeared = True
             cavity = safe_fuse([cav3d, sw]) if cav3d is not None else sw
-            outer, w2 = grow(stock, clr + top)
+            outer, w2 = (None, "free-form") if freeform else grow(stock, clr + top)
             if w2 or not analytic(outer):        # a 2D offset per slice: same outside, no spline blends to slice
                 outer = silhouette_sweep(stock, z0, bb.ZMax, +1, clr + top, clr + top, coarse=True)
             else:
@@ -882,7 +895,7 @@ def build_one(stock_shape, ops, direction, p):
             try:
                 fu = pc_[1].fuse(c2)
                 if fu.Solids:
-                    pc_[1] = fu.removeSplitter() if hasattr(fu, "removeSplitter") else fu
+                    pc_[1] = tidy(fu)
             except Exception:
                 pass
 
@@ -1191,10 +1204,7 @@ def build_one(stock_shape, ops, direction, p):
             j = j.cut(reliefs)
         if texts and i == 0:
             j = engrave(j, texts, font, p.get("EngraveDepth", 0.6), warnings)
-        try:
-            j = j.removeSplitter()
-        except Exception:
-            pass
+        j = repaired(tidy(j))
         bores_xy = [(e, r) for _, e, _, r in bore_info] + [(frame.multVec(pg["entry"]), pg["radius"])
                                                           for pg in p.get("Pegs", [])]
         tiles = split_for_bed(j, bores_xy, p, warnings)
@@ -1218,6 +1228,28 @@ def build_one(stock_shape, ops, direction, p):
     for n in peg_notes:
         warnings.append("INFO: " + n)
     return shape, out, warnings
+
+
+def repaired(sh):
+    """A broken solid fixed, if the fix keeps its volume: a lying cone's contoured halves came out "unorientable"
+    (faces wound the wrong way) in the real FreeCAD - a valid shape again after Shape.fix, same surface."""
+    try:
+        if sh.isValid():
+            return sh
+        out = []
+        for so in sh.Solids or [sh]:
+            if so.isValid():
+                out.append(so)
+                continue
+            f = so.copy()
+            f.fix(1e-4, 1e-4, 1e-3)
+            # (area, not volume: a solid with faces the wrong way round has no sensible volume)
+            ok = f.isValid() and f.Volume > 0 and abs(f.Area - so.Area) <= 1e-3 * max(so.Area, 1e-6)
+            out.append(f if ok else so)
+        r = out[0] if len(out) == 1 else Part.makeCompound(out)
+        return r if r.isValid() else sh
+    except Exception:
+        return sh
 
 
 SKIN = 3.0          # a hollowed thick plate keeps this much solid on top (the face that prints on the bed)

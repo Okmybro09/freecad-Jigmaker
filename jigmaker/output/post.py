@@ -15,6 +15,7 @@ from . import picture, printing
 from . import steps as ST
 from ..doc.props import part_shape
 from ..geom.bbox import tight as _tbb  # noqa: E402
+from ..geom.base import tidy
 
 
 def orient_for_print(shape):
@@ -263,7 +264,7 @@ def fit_coupon(drills, comp, thickness, clr):
             cuts.append(Part.makeCylinder(0.9, 1.0, V(3.0 + 2.6 * k, y, thickness - 0.6)))
     cuts.append(Part.makeBox(20 + 2 * clr, 20 + 2 * clr, thickness + 2, V(L + 5.0 - clr, (W - 20) / 2 - clr, -1)))
     plate = plate.cut(cuts)
-    return plate.removeSplitter()
+    return tidy(plate)
 
 
 FLANGE = 2.5             # lift-out flange on top of a printed drop-in sleeve
@@ -309,7 +310,7 @@ def press_coupon(ods, comp, fit, thickness=8.0):
             for m in range(k + 1):
                 cuts.append(Part.makeCylinder(0.8, 1.0, V(x - cell / 2 + 2.0 + 2.2 * m, y + cell / 2 - 2.5,
                                                           thickness - 0.6)))
-    return plate.cut(cuts).removeSplitter()
+    return tidy(plate.cut(cuts))
 
 
 def make_extras(job, rows, folder, base):

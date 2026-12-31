@@ -162,8 +162,9 @@ class MeshInside(object):
         ok = np.abs(a) > 1e-12
         f = np.where(ok, 1.0 / np.where(ok, a, 1.0), 0.0)
         out = []
-        for k in range(0, len(P), 64):
-            Q = P[k:k + 64][:, None, :]
+        step = max(1, min(64, int(3e5 / max(1, len(self.T)))))    # (points x triangles arrays: keep them small)
+        for k in range(0, len(P), step):
+            Q = P[k:k + step][:, None, :]
             sv = Q - v0[None]
             u = f[None] * (sv * h[None]).sum(2)
             qv = np.cross(sv, e1[None])
@@ -349,6 +350,10 @@ def run(name, meta):
             out["problems"].append("Add suggested added nothing: %s" % AD.advise(j)[:2])
         _t("job made")
         jm.generate(j)
+        if len(STYLES) == 1:          # one style asked for: the jigs get it before their first build (not built twice)
+            for g in jm.jigs(j):
+                if OPS.is_guide_family(g.Family) and g.JigStyle != STYLES[0]:
+                    g.JigStyle = STYLES[0]
         doc.recompute()
         _t("generated")
         guides = [g for g in jm.jigs(j) if OPS.is_guide_family(g.Family)]
