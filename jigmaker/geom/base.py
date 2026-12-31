@@ -672,9 +672,11 @@ def cut_each(shape, tool):
             return v0 is None or inside <= 1e-6 or (v0 - r.Volume) >= 0.02 * min(inside, v0)
         except Exception:
             return False
-    for tools in (Part.makeCompound(ts), ts):
+    # (then the compound with a little fuzz: touching faces are what trips OCC - one at a time, a finger-grip
+    # handle's 40-odd pieces took the real FreeCAD minutes per half)
+    for tools, tol in ((Part.makeCompound(ts), None), (ts, None), (Part.makeCompound(ts), 1e-4)):
         try:
-            r = shape.cut(tools)
+            r = shape.cut(tools) if tol is None else shape.cut(tools, tol)
             if ok(r):
                 return r
         except Exception:
@@ -897,6 +899,18 @@ def fuse_disjoint(prisms):
     r = safe_fuse(prisms)
     if good(r, total):
         return r
+    # the right volume but flagged invalid (a finger-grip handle's 92 rings in the real FreeCAD): tidied, it's valid
+    try:
+        if r is not None and not r.isNull() and r.Solids and abs(r.Volume - total) <= max(1.0, 0.005 * total):
+            t_ = tidy(r)
+            if good(t_, total):
+                return t_
+    except Exception:
+        pass
+    if len(prisms) > 12:
+        # (the grown re-fuse below took a finger-grip handle's 40-odd pieces over 2 minutes in the real FreeCAD; the
+        # pieces as they are do the same job as a cutting tool)
+        return Part.makeCompound(prisms)
     # touching faces are what OCC gets wrong: each piece grown 0.01 mm so they overlap instead (overlaps it handles)
     grown = []
     for x in prisms:
