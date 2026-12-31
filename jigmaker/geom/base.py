@@ -375,6 +375,52 @@ def _is_arc(e):
         return False
 
 
+ROUND_TOL = 0.01            # mm: a spline section this close to a circle is taken as the circle
+
+
+def _as_circle(w):
+    """(centre, radius, spread) if the closed wire is a circle to within ROUND_TOL (whatever its curves say: a
+    revolved spline's slice comes back a spline), else None."""
+    try:
+        pts = w.discretize(72)
+        if len(pts) > 2 and (pts[0] - pts[-1]).Length < 1e-6:
+            pts = pts[:-1]
+        cen = App.Vector(0, 0, 0)
+        for q in pts:
+            cen = cen + q
+        cen = cen * (1.0 / len(pts))
+        rs = [(q - cen).Length for q in pts]
+        if max(rs) - min(rs) > ROUND_TOL or max(abs(q.z - cen.z) for q in pts) > 1e-4 or min(rs) < 0.05:
+            return None
+        return cen, rs
+    except Exception:
+        return None
+
+
+def _round_face(face):
+    """A section face whose every outline is (nearly) a circle, as true circles - the outside its largest radius,
+    holes their smallest (never smaller than it was): prisms with a few round faces fuse in no time; as 50-sided
+    polygons a revolved part's (a mushroom's) 58 slices had 5,000 faces and the fuse ran past 3 minutes."""
+    try:
+        outer = face.OuterWire
+        ws = [outer] + [x for x in face.Wires if not x.isSame(outer)]
+        circles, spread = [], 0.0
+        for k, w in enumerate(ws):
+            c = _as_circle(w)
+            if c is None:
+                return None
+            cen, rs = c
+            spread = max(spread, max(rs) - min(rs))
+            r = max(rs) if k == 0 else min(rs)
+            circles.append(Part.Wire(Part.makeCircle(r, cen, App.Vector(0, 0, 1))))
+        f = Part.Face(circles[0]) if len(circles) == 1 else Part.makeFace(circles, "Part::FaceMakerBullseye").Faces[0]
+        if not f.isValid() or f.Area < 0.5 * face.Area:
+            return None
+        return f, spread + 0.005
+    except Exception:
+        return None
+
+
 def flatten(face, tol=None):
     """A section face with free-form edges (splines, and the ellipses / hyperbolas a slanted slice through a cylinder
     or cone gives) as a fine polygon a little bigger than it: prisms with spline
@@ -383,6 +429,9 @@ def flatten(face, tol=None):
     try:
         if all(e.Curve.__class__.__name__ in EXACT or _is_arc(e) for e in face.Edges):
             return face, 0.0
+        circ = _round_face(face)
+        if circ is not None:
+            return circ
         wires = []
         for w in [face.OuterWire] + [x for x in face.Wires if not x.isSame(face.OuterWire)]:
             step = max(FLAT_FINE, w.Length / 3000.0)
@@ -896,9 +945,14 @@ def fuse_disjoint(prisms):
                     r.Volume >= want - max(1.0, 0.005 * want))
         except Exception:
             return False
-    r = safe_fuse(prisms)
+    # many pieces: fused in pairs, then pairs of pairs - one fuse of a lying mushroom's 58 polygon rings ran past 3
+    # minutes in the real FreeCAD, the pairs took 56 s
+    r = tree_fuse(prisms) if len(prisms) > 12 else safe_fuse(prisms)
     if good(r, total):
         return r
+    if len(prisms) > 12:
+        r2 = safe_fuse(prisms) if r is None or abs(r.Volume - total) > max(1.0, 0.005 * total) else r
+        r = r2
     # the right volume but flagged invalid (a finger-grip handle's 92 rings in the real FreeCAD): tidied, it's valid
     try:
         if r is not None and not r.isNull() and r.Solids and abs(r.Volume - total) <= max(1.0, 0.005 * total):
@@ -924,6 +978,23 @@ def fuse_disjoint(prisms):
     if good(r, total):
         return r
     return Part.makeCompound(grown)
+
+
+def tree_fuse(shapes):
+    """Neighbours fused in pairs, then the pairs in pairs... (slices come in order, so each fuse is of two
+    touching pieces); None if a step fails."""
+    lvl = [x for x in shapes if x is not None and not x.isNull()]
+    if not lvl:
+        return None
+    try:
+        while len(lvl) > 1:
+            nxt = []
+            for i in range(0, len(lvl), 2):
+                nxt.append(lvl[i] if i + 1 >= len(lvl) else lvl[i].fuse(lvl[i + 1]))
+            lvl = nxt
+        return lvl[0]
+    except Exception:
+        return None
 
 
 def section_faces(shape, z):
