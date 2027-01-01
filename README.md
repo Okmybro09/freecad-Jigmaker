@@ -53,6 +53,31 @@ Fixed from them:
   are skipped.
 - 1.9.21 was released with an empty package.xml (fixed on GitHub the same night); a test now checks it.
 
+Then the whole lot in the real FreeCAD 26.3 (OCC 8.0.2) - 76 of the zoo's 78 jigs, all 19 shop jobs, and the
+existing test suites - which found:
+- **A bent rod's jig never finished** (over 3 minutes a half): touching slices of its outline weren't merged, so
+  they piled up - 995 pieces by the 130th slice, each union slower. Merged, the jig takes about a minute.
+- **A lying cone ran out of memory** (over 3.5 GB) and then came out "unorientable": every 2D step carried
+  FreeCAD's naming history with it, and removeSplitter (the tidy-up after a boolean) can break the very shape it's
+  called on in this OCC. Slices are history-free now, and the tidy-up runs on a copy and is dropped if it breaks
+  anything; a broken jig piece is repaired if the repair keeps its surface.
+- **Organic jigs were slow**: a finger-grip handle's 92 cavity slices fused "invalid" and were cut one at a time
+  (49 s a cut), a lying mushroom's 58 fused in one go ran past 3 minutes. Tidied, and fused in pairs: a minute.
+  Slices within 0.01 mm of a circle stay circles.
+- **Check job took over half a minute on a contoured jig** (its wall-thickness rays): now under a second.
+- The grip handle still fails one bench check: its oval section turns about 5 deg in a 0.25 mm-clearance cavity
+  before it binds, moving the hole about 1 mm. That's the clearance, not a bug - use a smaller Clearance for
+  nearly-round parts, or a key pin.
+
+And drilling at an angle - tests/angles.py, 34 cases: 10-60 deg every which way, compound angles, converging holes,
+one breaking out of a side, 2 mm sheet, from below, round bar, tube wall, square to / into a slope, tapped, steel
+bushings, Modify on a bracket, a bar and a pebble. Each checks the guide bore is on the hole's axis, the drill's
+whole path is clear, how far it's guided and the gap to the part. All 34 pass in the real FreeCAD after:
+- **A tilted guide left plastic across the drill's path**: the bore was measured along its axis, but the jig's top
+  is higher on the uphill side - 0.3 mm3 at 30 deg, 2.8 at 45, up to 9 at 60, right where the drill goes in. The
+  bore and boss now run on by radius x tan(tilt) at each end.
+- **Check job said steep guides were missing** (45 deg and up): it now also looks higher up a tilted guide.
+
 ## What's new in 1.9.21: hex bits and holes on a slanted flat
 
 - **A Custom drill direction squares the part up in the jig.** A hole on a face that isn't square to X / Y / Z (a

@@ -405,4 +405,10 @@ first. `changes.before`: `_plug_holes` when defeaturing hands back no metal. `ad
 BORE_RATIO 0.7. Cap lids: closed wires only. Tests: tests/zoo_make.py + tests/data/zoo (39 BREPs) + tests/shape_zoo.py
 (bench checks, MeshInside numpy point tests), tests/shop_jobs.py (19), test_unit package.xml check; stand-in:
 Shape.scale / exportBrep, BoundBox.intersect, discretize(Deflection=), Ellipse / Hyperbola / Parabola / BSpline curve
-names.
+names. Real-FreeCAD pass (12-31): `union2d` -> `merge2d` (touching faces merged via a Shell), `fresh2d` (polygons rebuilt
+from OrderedVertexes, tol 1e-4) / `bare` (in-memory BREP round trip: no history), `tidy` (removeSplitter on a copy,
+original kept if the result is broken - used everywhere), `guide.repaired`, free-form stock (`_has_freeform_faces`,
+`_flat`) skips `grow`, `fuse_disjoint`: `tree_fuse` for >12 pieces, tidy an invalid right-volume fuse, no grown
+re-fuse of many pieces; `cut_each`: fuzzy compound try; `flatten`: `_round_face` (ROUND_TOL 0.01);
+`printing._short_ray` / `_face_boxes`. Angled guides: bore / boss run on by r*tan(tilt) each end; `check.guide_status`
+ring tried up a tilted axis. Tests: tests/angles.py (34).
