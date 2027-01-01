@@ -166,15 +166,17 @@ def register(name, j):
 
 
 # ------------------------------------------------------------------------------------------------ the cases
+ANG_D = float(os.environ.get("ANG_D", "5"))      # the plate grid's drill (mm) ...
+ANG_T = float(os.environ.get("ANG_T", "10"))     # ... and plate thickness
 for ang in (10, 20, 30, 45, 60):
     for az in (0, 45, 90):
         def mk(ang=ang, az=az):
             def f(doc):
                 n = "plate_%02d_az%02d" % (ang, az)
-                j = register(n, plate_job(doc, n, [hole(V(40, 25, 10), tilted(ang, az), 5.0)]))
+                j = register(n, plate_job(doc, n, [hole(V(40, 25, ANG_T), tilted(ang, az), ANG_D)], T=ANG_T))
                 return j, with_checks(n, guided=1)
             f.__name__ = "plate_%02d_az%02d" % (ang, az)
-            f.__doc__ = "Ø5 through a 10 mm plate, tilted %d deg toward azimuth %d" % (ang, az)
+            f.__doc__ = "Ø%g through a %g mm plate, tilted %d deg toward azimuth %d" % (ANG_D, ANG_T, ang, az)
             return f
         case(mk())
 
@@ -322,6 +324,62 @@ def tube_wall_off_normal_20(doc):
     a = tilted(20, 0)
     j = register(n, shape_job(doc, n, tube.cut(blind(V(60, 0, 20), a, 5.0, 6.0))))
     return j, with_checks(n, guided=1)
+
+
+@case
+def bolt_circle_8_leaning_in_15(doc):
+    """A Ø120 x 12 flange, 8 holes on a Ø90 circle, each leaning 15 deg in toward the middle (a fan of angled holes)."""
+    n = "bolt_circle_8_leaning_in_15"
+    fl = Part.makeCylinder(60, 12, V(0, 0, 0), V(0, 0, 1)).cut(Part.makeCylinder(20, 12, V(0, 0, 0), V(0, 0, 1)))
+    hs = []
+    for k in range(8):
+        a_ = 360.0 * k / 8
+        p = V(45 * math.cos(math.radians(a_)), 45 * math.sin(math.radians(a_)), 12)
+        hs.append(hole(p, tilted(15, a_ + 180), 5.0))
+    j = register(n, shape_job(doc, n, fl.cut(hs)))
+    return j, with_checks(n, guided=9)          # (+ a Ø6 pilot for the Ø40 bore)
+
+
+@case
+def grid_24_holes_mixed_angles(doc):
+    """A 200 x 120 x 10 plate, 24 holes in a 6 x 4 grid: square, 10, 20 and 30 deg, every way round."""
+    n = "grid_24_holes_mixed_angles"
+    hs = []
+    for i in range(6):
+        for k in range(4):
+            ang = (0, 10, 20, 30)[(i + k) % 4]
+            hs.append(hole(V(25 + 30 * i, 20 + 27 * k, 10), tilted(ang, 45 * ((i * 4 + k) % 8)), 4.0))
+    j = register(n, plate_job(doc, n, hs, L=200, Wd=120, T=10, max_angle=40))
+    return j, with_checks(n, guided=24)
+
+
+@case
+def radial_holes_round_a_tube(doc):
+    """A Ø40 x 4 tube, 6 radial holes round it at 60 deg steps (six directions: one setup each, or a few)."""
+    n = "radial_holes_round_a_tube"
+    tube = Part.makeCylinder(20, 100, V(0, 0, 0), V(1, 0, 0)).cut(Part.makeCylinder(16, 100, V(0, 0, 0), V(1, 0, 0)))
+    hs = []
+    for k in range(6):
+        a_ = math.radians(60 * k)
+        hs.append(blind(V(20 + 12 * k, 20 * math.cos(a_), 20 * math.sin(a_)), V(0, math.cos(a_), math.sin(a_)), 5.0, 7.0))
+    j = BO.job_for(doc, n, tube.cut(hs))
+    AD.add_suggested(j, answers={q["key"]: q["default"] for q in AD.questions(j)})   # as a user would: all six
+    doc.recompute()
+    register(n, j)
+    return j, with_checks(n, guided=6)
+
+
+@case
+def modify_two_angled_holes_in_a_knob(doc):
+    """Modify: the zoo's knob, two new holes at 20 deg leaning opposite ways."""
+    n = "modify_two_angled_holes_in_a_knob"
+    path = os.path.join(HERE, "data", "zoo", "knob.brep")
+    base = Part.read(path)
+    bb = base.BoundBox
+    c = bb.Center
+    j = register(n, _modify(doc, n, base, [(V(c.x - 6, c.y, bb.ZMax), tilted(20, 180), 3.0),
+                                           (V(c.x + 6, c.y, bb.ZMax), tilted(20, 0), 3.0)]))
+    return j, with_checks(n, guided=2)
 
 
 def _modify(doc, n, base, holes_):

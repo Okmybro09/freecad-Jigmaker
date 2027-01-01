@@ -233,6 +233,26 @@ def _holds(out, shape):
         return False
 
 
+def _in_box(out, shape):
+    """Holes filled in can't make the part bigger than it is: whatever of the healed part lies outside the
+    finished part's own box is trimmed off (OCC healing two angled holes in a knob left it 0.4 mm taller on top
+    and 1 mm below - Add suggested then planned filing the top and bottom to size)."""
+    try:
+        from .bbox import tight
+        bb, ob = tight(shape), tight(out)
+        if ob.XMin >= bb.XMin - 1e-4 and ob.YMin >= bb.YMin - 1e-4 and ob.ZMin >= bb.ZMin - 1e-4 and \
+                ob.XMax <= bb.XMax + 1e-4 and ob.YMax <= bb.YMax + 1e-4 and ob.ZMax <= bb.ZMax + 1e-4:
+            return out
+        box = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, App.Vector(bb.XMin, bb.YMin, bb.ZMin))
+        r = out.common(box)
+        sol = r.Solids
+        if sol and r.isValid():
+            return sol[0] if len(sol) == 1 else r
+    except Exception:
+        pass
+    return out
+
+
 def _plug_holes(shape, holes):
     """The holes filled over the whole length of their walls: on a curved face (a cone's side, a ball, a lofted
     part) the plug stands a little proud of the surface round the hole's mouth rather than short of it - the jig
@@ -253,6 +273,17 @@ def _plug_holes(shape, holes):
             continue
     if not plugs:
         return None
+    # ... but never past the part's own box: an angled hole's plug is square to the hole, so at a flat face it
+    # stuck out by r x tan(angle) - the part "before" came out taller, and Add suggested planned filing its top
+    # and bottom to size (two angled holes in a knob, real FreeCAD)
+    try:
+        from .bbox import tight
+        bb = tight(shape)
+        box = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, App.Vector(bb.XMin, bb.YMin, bb.ZMin))
+        cut_ = [q.common(box) for q in plugs]
+        plugs = [q for q in cut_ if q.Solids and q.Volume > 1e-6] or plugs
+    except Exception:
+        pass
     try:
         out = shape.fuse(plugs)
         try:
@@ -273,11 +304,16 @@ def before(shape, names):
         return shape.copy()
     faces = [shape.Faces[int(n[4:]) - 1] for n in names]
     why = None
+    hs = [h for h in H.find_holes(shape) if set(h.faces) <= set(names)]
+    rest = set(names) - {fn for h in hs for fn in hole_faces_all(shape, h)}
+    holes_only = bool(hs) and not rest
     try:
         out = shape.defeaturing(faces)
         sol = out.Solids
         if sol:
             out = sol[0] if len(sol) == 1 else out
+        if holes_only:
+            out = _in_box(out, shape)
         if _holds(out, shape):
             return out
         if not out.isNull() and out.isValid() and out.Volume - shape.Volume < 1e-3:
@@ -288,11 +324,9 @@ def before(shape, names):
     except Exception as ex:
         why = str(ex) or "defeaturing failed"
     # holes alone: plug them (what fill_holes does for a blank), over their whole walls if that doesn't hold
-    hs = [h for h in H.find_holes(shape) if set(h.faces) <= set(names)]
-    rest = set(names) - {fn for h in hs for fn in hole_faces_all(shape, h)}
-    if hs and not rest:
+    if holes_only:
         try:
-            out = H.fill_holes(shape, hs)
+            out = _in_box(H.fill_holes(shape, hs), shape)
             if _holds(out, shape):
                 return out
         except Exception:

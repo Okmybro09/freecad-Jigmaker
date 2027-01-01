@@ -91,6 +91,17 @@ def guide_status(jig, st):
         lift = (r + 0.8) * math.sqrt(max(0.0, 1.0 - cz * cz)) / max(cz, 0.3)
     except Exception:
         lift = 0.0
+    # ... and a hole into a sloping face (square to the setup, the face tilted): the ring climbs by the face's
+    # slope too - a block modelled at 20 x 15 deg, at twice the size, read 'missing'
+    try:
+        dist, pts, info = stock.distToShape(Part.Vertex(st.entry))
+        if dist < 0.5 and info and info[0][0] == "Face":
+            f = stock.Faces[info[0][1]]
+            uv = f.Surface.parameter(pts[0][0])
+            cn = abs(G.unit(f.normalAt(*uv)).dot(d))
+            lift = max(lift, (r + 0.8) * math.sqrt(max(0.0, 1.0 - cn * cn)) / max(cn, 0.3))
+    except Exception:
+        pass
     # bed tiles sit 6 mm apart, so a tiled jig's hole may be up to 7 gaps along - but only a tiled jig: tried on
     # any jig, a step 6 mm along could land in ANOTHER hole's bore and call a blocked hole "ok"
     tiled = any("printer bed" in n for n in (list(getattr(jig, "Notes", [])) + list(getattr(jig, "Warnings", []))))

@@ -364,10 +364,12 @@ def run(name, meta):
         AD.add_suggested(j)
         doc.recompute()
         if OP in ("tap", "ream"):
-            for o in list(jm.operations(j)):        # (the suggested drilling: the Tap / Ream drills its own)
+            sug = list(jm.operations(j))
+            dirs = [o.Direction for o in sug]
+            for o in sug:                           # (the suggested drilling: the Tap / Ream drills its own)
                 doc.removeObject(o.Name)
             doc.recompute()
-            jm.add(j, OPS.Tap if OP == "tap" else OPS.Ream,
+            jm.add(j, OPS.Tap if OP == "tap" else OPS.Ream, **({"direction": dirs[0]} if dirs else {}),
                    tool=tool("Tap M3x0.5" if OP == "tap" else "Reamer 3 mm H7"))
             doc.recompute()
         ops = jm.operations(j)
