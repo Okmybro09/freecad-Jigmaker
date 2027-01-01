@@ -12,6 +12,26 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.23: sizes, fits, more operations and more angles
+
+Five more hours of testing in the real FreeCAD: the shape zoo at a quarter, half, twice and three times its size
+and at 0.1 / 0.4 / 0.6 mm clearance (78 runs), countersinks, counterbores, taps and reams on 20 of its shapes (80),
+the angled-hole grid with drills from Ø1.5 to Ø12 in plates 2 to 40 mm thick (85 more), and a bolt circle of 8
+holes leaning in, a 24-hole plate at mixed angles, 6 radial holes round a tube, two angled holes in a knob.
+Fixed from it:
+- **Add suggested planned filing a knob's top and bottom to size** when two angled holes were picked in Modify:
+  OCC's healing of the holes left the part "as it is now" 0.4 mm taller on top and 1 mm below. With only holes
+  picked, the part before is never bigger than the finished part's box.
+- **A small curved part rocked in a Cap** (a 19 x 13 mm pebble turned 10 deg+): a cap's datum walls touch a curved
+  part at a point each. Auto gives free-form parts under 80 x the clearance across (20 mm at 0.25) a Clamshell.
+- **A drill's tip hit the plug in a channel** (a cross hole drilled half way from each side, and an I-beam's): the
+  relief along the drill's path through the plug now runs past the hole's depth by the drill's point.
+- **Check job said a guide was missing** on a hole into a sloping face (a tilted block at twice the size).
+
+Worth knowing (not bugs): a big Clearance on a small or oval part lets it turn in its jig - 0.4 mm on a 10 mm hex
+bar lets it turn 8 deg, 0.6 mm on an egg 4 deg - keep Clearance small for small or nearly-round parts. Very large
+organic parts (a 230 mm pebble) take minutes to build.
+
 ## What's new in 1.9.22: jigs that contour to any shape
 
 A shape zoo of 39 parts (tests/shape_zoo.py, made by tests/zoo_make.py): plain stock, beams, tubes, fillets and

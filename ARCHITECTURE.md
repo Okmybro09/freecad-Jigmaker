@@ -393,6 +393,12 @@ SLEEVE_FULL full, every entry is on that section's outline, and the section isn'
 tunnel is the union of the sections over the covered stretch only. Tests: rework.py `modify_hex_bit_hole_on_a_flat`
 (own hex bit model, flat 30 deg off X).
 
+1.9.23 (sizes / fits / ops / angles). `changes._in_box` (holes-only befores trimmed to the finished part's box;
+`_plug_holes` too); `guide.resolve_style` SMALL_FREEFORM (80 x Clearance -> Clamshell); path reliefs + 0.3 d + 0.5
+past the depth; `check.guide_status` ring lift also from the entry face's slope (distToShape face normal). Tests:
+shape_zoo ZOO_OP (csink / cbore / tap / ream, with the angle suite's bore and path checks), angles ANG_D / ANG_T and 4
+multi-hole cases, shop_jobs reads its arguments before break_ops clears them.
+
 1.9.22 (contour to any shape). `base.silhouette_sweep`: each step reaches the next level (reach_next; False for an
 exact outer), `refine_levels` adds levels where a step would stand off > STEP_GAP (size change or centre drift), free-
 form sections `flatten`ed (Douglas-Peucker `_thin_loop`, FLAT_TOL, grown FLAT_GROW; lines / circles / `_is_arc` kept),
