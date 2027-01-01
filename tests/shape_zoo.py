@@ -25,7 +25,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-from workflows import App, Part, V, jm, feature  # noqa: E402
+from workflows import App, Part, V, jm, feature, tool  # noqa: E402
 from jigmaker.plan import advisor as AD  # noqa: E402
 from jigmaker.plan import check as CK  # noqa: E402
 from jigmaker.doc import operations as OPS  # noqa: E402
@@ -47,6 +47,10 @@ def load():
 
 SCALE = float(os.environ.get("ZOO_SCALE", "1"))
 CLEARANCE = os.environ.get("ZOO_CLEARANCE")            # a jig Clearance to build with (mm), else the default
+# ZOO_OP: the shape's holes as something else than a plain drilled hole - csink (Ø3.4 countersunk 90 deg to 6.3),
+# cbore (Ø3.4 counterbored 6.5 x 2 deep), tap (M3x0.5: the Ø2.5 tap drill, tapped) or ream (Ø3 reamed H7)
+OP = os.environ.get("ZOO_OP")
+OP_DIA = {"csink": 3.4, "cbore": 3.4, "tap": 2.5, "ream": 3.0}
 
 
 def shape_of(name):
@@ -62,12 +66,25 @@ def scaled_holes(holes):
     return [[[x * SCALE for x in p], d, round(min(13.0, max(1.0, dia * SCALE)), 1)] for p, d, dia in holes]
 
 
+def _entry(sh, p, d):
+    """Where the line through p along d first goes into sh."""
+    s0 = p - d * 200.0
+    segs = H_.ray_segments(sh, s0, d, maxlen=400.0)
+    return s0 + d * segs[0][0] if segs else None
+
+
 def drilled(sh, holes):
     after = sh
     misses = []
     for p, d, dia in holes:
         p, d = V(*p), G.unit(V(*d))
         cyl = Part.makeCylinder(dia / 2.0, 400, p - d * 200, d)
+        e = _entry(sh, p, d) if OP in ("csink", "cbore") else None
+        if e is not None and OP == "csink":
+            rb = 0.5 * 6.3 + 2.0
+            cyl = cyl.fuse(Part.makeCone(rb, 0.0, rb, e - d * 2.0, d))
+        elif e is not None and OP == "cbore":
+            cyl = cyl.fuse(Part.makeCylinder(3.25, 7.0, e - d * 5.0, d))
         new = after.cut(cyl)
         if after.Volume - new.Volume < 1e-3:
             misses.append("hole at %s misses the part" % (tuple(round(x, 1) for x in p),))
@@ -333,6 +350,8 @@ def run(name, meta):
     try:
         sh = shape_of(name)
         meta = dict(meta, holes=scaled_holes(meta["holes"]))
+        if OP:
+            meta["holes"] = [[p_, d_, OP_DIA[OP]] for p_, d_, _ in meta["holes"]]
         after, misses = drilled(sh, meta["holes"])
         out["problems"] += misses
         doc = App.newDocument("zoo_" + name)
@@ -344,8 +363,18 @@ def run(name, meta):
         doc.recompute()
         AD.add_suggested(j)
         doc.recompute()
+        if OP in ("tap", "ream"):
+            for o in list(jm.operations(j)):        # (the suggested drilling: the Tap / Ream drills its own)
+                doc.removeObject(o.Name)
+            doc.recompute()
+            jm.add(j, OPS.Tap if OP == "tap" else OPS.Ream,
+                   tool=tool("Tap M3x0.5" if OP == "tap" else "Reamer 3 mm H7"))
+            doc.recompute()
         ops = jm.operations(j)
         out["ops"] = ["%s %s" % (o.Label, o.Direction) for o in ops]
+        want = {"csink": "Countersink", "cbore": "Counterbore", "tap": "Tap", "ream": "Ream"}.get(OP)
+        if want and not any(want in o.Label for o in ops):
+            out["problems"].append("no %s operation: %s" % (want, out["ops"]))
         if not ops:
             out["problems"].append("Add suggested added nothing: %s" % AD.advise(j)[:2])
         _t("job made")
@@ -385,6 +414,10 @@ def run(name, meta):
                                       "secs": round(time.time() - ts, 1)}
                 if os.environ.get("ZOO_PICS"):
                     picture(g, P, os.path.join(os.environ["ZOO_PICS"], "%s_%s.png" % (name, style)))
+        if OP:
+            import angles as AN                      # the bore on the hole's axis, the tool's path clear
+            for r in AN.angle_checks(j, name):
+                out["problems"] += ["%s N%02d %s: %s" % (r["jig"].split(" - ")[0], r["n"], r["kind"], f) for f in r["fails"]]
         App.closeDocument(doc.Name)
     except Exception:
         out["problems"].append("CRASH: " + traceback.format_exc()[-900:])

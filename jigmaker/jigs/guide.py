@@ -12,9 +12,12 @@ from ..geom.bbox import tight as _tbb  # noqa: E402
 from ..geom.base import tidy
 
 
+SMALL_FREEFORM = 80.0   # x the clearance: a free-form part narrower than this gets a Clamshell from Auto, not a Cap
+
+
 def resolve_style(stock_shape, direction, p, ops=None):
     """'Auto' jig style: a Sleeve for bar-like stock drilled from the side, a Clamshell for stock with nothing flat
-    to stand on, otherwise a Cap. With the holes (ops) known, a bar that's only the same all along near one end - a
+    to stand on (or a small curved part), otherwise a Cap. With the holes (ops) known, a bar that's only the same all along near one end - a
     hex bit, a stepped shaft drilled at its big end - gets a Sleeve too when it slides in from that end (sleeve_end)."""
     style = p.get("JigStyle", "Cap")
     if style != "Auto":
@@ -34,6 +37,11 @@ def resolve_style(stock_shape, direction, p, ops=None):
         if not has_flat_base(S):
             # round bar with a flat (or any bar with nothing flat underneath): a cap would leave it rocking on
             # the table - two printed halves round it sit flat, and their cavity holds the flat, so no turning
+            return "Clamshell"
+        if min(bb.XLength, bb.YLength) < SMALL_FREEFORM * p.get("Clearance", 0.25) and \
+                not is_boxlike(S) and _has_freeform_faces(S):
+            # a small curved part on a flat base: a cap's datum walls touch it at a point each, with two
+            # clearances of room beyond - it pivots (a 19 x 13 mm pebble turned 10 deg+); halves hold it all round
             return "Clamshell"
     except Exception:
         pass
@@ -1124,10 +1132,13 @@ def build_one(stock_shape, ops, direction, p):
                 reliefs.append(Part.makeCylinder(r, BIG, exit_ + d * 0.3, d * -1))
     # ---- the drill's whole path inside the part (e.g. across the inside of a channel to its far
     # flange) must be clear too - jig plastic that fills a hollow would be in the way
+    # (and on past the hole's depth by the drill's point, 0.6 x its radius for 118 deg, + 0.5 mm: a channel's cross
+    # hole drilled half way from each side left the drill's tip in the plug that fills the channel)
     for op, e, d in local_ops:
         if op.kind in ("DRILL", "CHAIN", "TAP", "REAM") and op.depth > 0.5:
             r = 0.5 * op.drill_d + p["HoleCompensation"] + 0.5
-            reliefs.append(Part.makeCylinder(r, op.depth + 0.2, e - d * (op.depth + 0.1), d))
+            tip = 0.3 * op.drill_d + 0.5
+            reliefs.append(Part.makeCylinder(r, op.depth + tip + 0.1, e - d * (op.depth + tip), d))
 
     # ---- locating pegs into holes the part already has (or got in an earlier setup)
     loc_pegs, loc_bores, peg_notes = [], [], []
