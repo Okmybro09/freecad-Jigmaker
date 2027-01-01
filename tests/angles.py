@@ -81,6 +81,8 @@ def angle_checks(job, name):
             rd = 0.5 * st.drill_d - 0.05
             top = 80.0
             ln = top + st.depth + (3.0 if st.through else 0.3)
+            if st.kind == "CSINK":
+                ln = top            # a cone: full width only down to the mouth (below it narrows to nothing)
             try:
                 ov = J.common(Part.makeCylinder(rd, ln, e + u * top, u * -1)).Volume
             except Exception:
