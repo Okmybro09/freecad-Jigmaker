@@ -447,7 +447,7 @@ def plan(shape, stock_shape=None, allow_round=True, rework=False):
     what differs is planned: steps / pockets whose waste is in the before, an outline only where the before's
     outline is bigger, and only windows the before hasn't got."""
     out = dict(round=None, flats=[], holes={}, size=None, features=[], plate=None, outline=None, slopes=[],
-               outline_straight=[], outline_curved=[])
+               outline_straight=[], outline_curved=[], openings=[])
     bb = _tbb(shape)
     out["size"] = (bb.XLength, bb.YLength, bb.ZLength)
     ra = round_axis(shape) if allow_round else None
@@ -457,6 +457,17 @@ def plan(shape, stock_shape=None, allow_round=True, rework=False):
         nm = axis_name(a) or axis_name(a * -1)
         out["round"] = dict(c=c, a=a, cyl=cyl, rmax=rmax, axis=nm.strip("+-") if nm else None)
         out["flats"] = flats(shape, c, a, rmax)
+        # a tube: slots / windows through its wall (chain drilled and filed in a window sleeve) - their walls
+        # aren't flats (they were planned as filing cradles that came out empty)
+        try:
+            from ..geom import tubeslot as TS
+            opens = TS.openings(shape, stock_shape if rework else None)
+            if opens:
+                out["openings"] = opens
+                walls = {fn for o in opens for fn in TS.faces_of(shape, o)}
+                out["flats"] = [fl for fl in out["flats"] if fl["face"] not in walls]
+        except Exception:
+            pass
     else:
         pa = plate_axis(shape)
         out["plate"] = pa

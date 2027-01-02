@@ -12,6 +12,37 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.24: slots and windows in round tubing
+
+A slot or window through a round tube's wall is now planned the bench way, all from printed jigs:
+1. **Drill the slot's round ends** at full width, through a Drill guide sleeve that slides over the tube.
+2. **Chain drill** down the middle of the slot: a row of holes square through the wall (in two sleeves, every
+   other hole in each, so a hole is never drilled beside one just made), kept a web clear of the end holes and the
+   finish allowance inside the line. Break the webs with a small chisel or pliers.
+3. **File to the line in a window sleeve** (Filing guide): a sleeve round the tube with a window the exact shape of
+   the slot. A printed pin through the window into a drilled end locates it (one pin in a hole square to the wall
+   holds a sleeve on a tube every way); pull the pins to finish the ends. A window with no round ends stops on the
+   tube's end instead (JM-W446 / W447 say it can turn).
+
+Add suggested plans it all (Cut to length, Drill, Chain drill, Filing guide, in that order), one side per way the
+slots face - square to the tube, at any angle round it, or cut straight down beside the axis (it goes by the
+slot's own walls). Works in Modify too (a slot in a tube you have). Fixed on the way:
+- **A tube got solid bar as its stock** (the default stock never tried tube): a part with a bore down its axis now
+  gets round tube - or a tube of its own size typed in (Custom shape) if no catalog tube fits.
+- **Round stock was centred on the part's box, not its axis**: a slot the length of a tube (or a deep flat down a
+  bar) gave stock a size up, off centre. **A tube shorter than it's wide** had its long side taken for the bar's
+  axis (and was planned as a plate); the length block did the same.
+- **A slot's round end in the far wall of a tube was drilled from the near side** - through the near wall.
+  Open-sided holes (a slot's ends) now need a way in, like any hole.
+- The chain drill never falls back to the plate's outline chain on a tube (it drilled at the tube's end).
+
+Tested: tests/tube_slots.py, 33 ways to break it - along, across, both, square and wide windows, open at the end,
+at 45 deg round the tube, top and bottom, through both walls, narrower than the chain drill, Ø10 x 0.5 to Ø100 x 5,
+thick wall, inch tube, odd sizes, a cross hole beside it, one round end, three in a row, six round the tube, a
+diagonal slot, chamfered ends, standing tubes, a slot the whole length, 2 mm from the end, a 25 mm long tube,
+two side by side, a hole in its middle, Modify. 32 pass in the real FreeCAD (the six-slot tube is too slow for
+the test machine there; it passes in the cloud), all 33 in the cloud; the regression suites all pass.
+
 ## What's new in 1.9.23: sizes, fits, more operations and more angles
 
 Five more hours of testing in the real FreeCAD: the shape zoo at a quarter, half, twice and three times its size
@@ -1205,6 +1236,11 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W439` | A printed locating peg had nothing to hang from | The jig had no plastic over that hole, so a printed peg would have printed as a loose pin that locates nothing. It was left off: set Peg style to a loose pin (a drill shank through the jig), or make the jig thicker there. |
 | `JM-W440` | Hole deeper than the end mill's flutes | Past its flutes an end mill is a plain shank the same size as the hole: it rubs instead of cutting. Use an end mill with longer flutes (enter its flute length as Max cutting depth in the Tool library), or make the hole shallower. |
 | `JM-W442` | Holes picked in a Drill are drilled by a Tap / Ream | Nothing to do - the Tap / Ream drills them (pilot or undersize hole first); take them out of the Drill. |
+| `JM-W443` | No slot or window through the tube's wall on this side | Set the Filing guide's Direction to the side the slot faces (straight out through the wall at its middle), or delete it. |
+| `JM-W444` | A tube slot's outline couldn't be found | The slot's window is left out of the sleeve. Check the slot goes right through the wall, or file it to a scribed line. |
+| `JM-W445` | The window couldn't be cut in the sleeve | Regenerate the jig; if it stays, file the slot to a scribed line. |
+| `JM-W446` | Window sleeve held only by the tube's end | The sleeve stops on the tube's end but nothing stops it turning: line its window up with the roughed-out opening by eye, or give the slot round ends (drilled, a pin in one locates the sleeve). |
+| `JM-W447` | Nothing locates the window sleeve | The opening has no drilled hole to pin into and is far from the tube's end: line the sleeve up with the rough opening by eye and hold it, or give the slot round ends. |
 | `JM-W441` | End mill too short to reach | From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set the jig's Bushing length to Short. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New manufacture job / New modify job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have). |

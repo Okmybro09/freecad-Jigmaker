@@ -134,6 +134,16 @@ def block_plan(stock_shape, model_shape, direction, one_end=False):
     fr = G.setup_frame(direction, stock_shape)
     inv = fr.inverse()
     axis = G.unit(inv.Rotation.multVec(App.Vector(1, 0, 0)))
+    # the bar runs where the stock sticks out past the part most (the frame's long side isn't always it: a 25 mm
+    # length of Ø40 tube lies across its own axis)
+    try:
+        sbw, mbw = _tbb(stock_shape), _tbb(model_shape)
+        ext = [(sbw.XLength - mbw.XLength, 0), (sbw.YLength - mbw.YLength, 1), (sbw.ZLength - mbw.ZLength, 2)]
+        ex, ix = max(ext)
+        if ex >= 0.05:
+            axis = App.Vector(*[1.0 if i == ix else 0.0 for i in range(3)])
+    except Exception:
+        pass
     F = FB.frame_for(axis, G.unit(direction))
     sb, mb = _tbb(G.xform(stock_shape, F)), _tbb(G.xform(model_shape, F))
     L = mb.ZLength

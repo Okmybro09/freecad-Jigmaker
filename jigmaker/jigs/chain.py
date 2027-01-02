@@ -308,3 +308,67 @@ def chain_region(model_shape, stock_shape, direction, p, region):
         except Exception:
             pass
     return ops
+
+
+def tube_faces_here(model_shape, direction, only=None):
+    """Does the part (a round tube) have a slot / window through its wall facing this side?"""
+    from ..geom import tubeslot as TS
+    try:
+        D = unit(direction)
+        opens = [o for o in TS.openings(model_shape, None)
+                 if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+        if only:
+            opens = [o for o in opens if set(TS.faces_of(model_shape, o)) & set(only)]
+        return bool(opens)
+    except Exception:
+        return False
+
+
+def tube_chain_ops(model_shape, stock_shape, direction, p, only=None):
+    """Chain holes for the slots / windows through a round tube's wall that face this side: each right through
+    the wall (square to the setup side - the opening's own middle is), clear of the drilled holes by a web.
+    only: face names - just the opening those faces bound. [] if the part isn't a tube or nothing faces here."""
+    from ..geom import tubeslot as TS
+    from ..geom import holes as H
+    D = unit(direction)
+    opens = [o for o in TS.openings(model_shape, None) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+    if only:
+        opens = [o for o in opens if set(TS.faces_of(model_shape, o)) & set(only)]
+    if not opens:
+        return []
+    frame = setup_frame(D, stock_shape)
+    back = frame.inverse()
+    d = DR.snap(p["ChainDiameter"], p.get("DrillSet", ""), "Nearest", p.get("MyDrills", ""))[1]
+    allow = p["FinishAllowance"]
+    web = p["ChainWeb"]
+    gdir = back.Rotation.multVec(Z)
+    holes = []
+    try:
+        for h in H.find_holes(model_shape):
+            q = frame.multVec(h.center)
+            holes.append((q.x, q.y, h.radius))
+    except Exception:
+        pass
+    ops = []
+    for o in opens:
+        c, a, r_out, r_in = o["centre"], o["axis"], o["r_out"], o["r_in"]
+        u0, u1 = o["u"]
+        L = u1 - u0 + 20.0
+        r_st = TS.outer_radius(stock_shape, c, a, r_out) if stock_shape is not None else r_out
+        blank = Part.makeCylinder(r_st, L, c + a * (u0 - 10.0), a).cut(
+            Part.makeCylinder(r_in, L, c + a * (u0 - 10.0), a))
+        B = xform(blank, frame)                     # (the tube as it is: the drill enters at its outside)
+        top = _tbb(B).ZMax + 1.0
+        pts = TS.chain_points(o, frame, d, web, allow, holes)
+        for i, (x, y) in enumerate(pts):
+            segs = ray_segments(B, App.Vector(x, y, top), -Z)
+            if not segs:
+                continue
+            lo, hi = segs[0]
+            ze = top - lo
+            depth = hi - lo + 0.5                    # through the wall, and out into the bore
+            op = DrillOp(Feature("CHAIN", d), back.multVec(App.Vector(x, y, ze)), gdir, depth, True, d)
+            op.kind, op.pass_ = "CHAIN", "A" if i % 2 == 0 else "B"
+            pick_drill(op, d, p, "CHAIN")
+            ops.append(op)
+    return ops

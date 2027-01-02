@@ -385,7 +385,11 @@ def _find_holes(shape, min_d=0.0, max_d=1e9):
             continue
         h.open_lo = _is_open(shape, h, h.t0, -1)
         h.open_hi = _is_open(shape, h, h.t1, +1)
-        if h.open_lo or h.open_hi:
+        # (a way in too, like any hole: a slot's round end in a tube's far wall opens into the bore, but straight
+        # on past that is the near wall - drilled from that side, the drill went through the tube's other side)
+        h.reach_lo = h.open_lo and _reachable(shape, h, h.t0, -1)
+        h.reach_hi = h.open_hi and _reachable(shape, h, h.t1, +1)
+        if h.reach_lo or h.reach_hi:
             holes.append(h)
 
     _add_threads(shape, holes, min_d, max_d)

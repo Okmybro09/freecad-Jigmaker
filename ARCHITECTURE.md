@@ -393,6 +393,17 @@ SLEEVE_FULL full, every entry is on that section's outline, and the section isn'
 tunnel is the union of the sections over the covered stretch only. Tests: rework.py `modify_hex_bit_hole_on_a_flat`
 (own hex bit model, flat 30 deg off X).
 
+1.9.24 (tube slots). `geom/tubeslot.py`: `tube_axis`, `openings` (blank tube minus part, holes taken out;
+through-wall, < 300 deg round; `cut_direction` from the opening's walls, `side_of` snaps to X/Y/Z within 0.5 deg),
+`footprint`, `chain_points` (`_centre_row` between drilled holes, web-clear, >= drill + 0.3 apart), `outer_radius`;
+`jigs/chain.tube_chain_ops` / `tube_faces_here` (ChainDrill uses them on a tube, never the plate chain);
+`jigs/tubeslot.window_sleeves` / `removal` (FileGuide on a tube: jig type file-window, pins in drilled ends or a
+stop on the tube's end); features.plan `openings` (their walls aren't flats); advisor group `tubeslots` (question,
+suggestions after the holes, empty chain ops dropped, shop_order ranks 3 / 3.6 on round stock); JM-W443..W447.
+Stock: `job.default_stock` tries Round tube (metal area) and a Custom tube for odd sizes; `stock.round_centre` /
+`round_bar_axis`; `cutoff.block_plan` axis = where the stock sticks out most; `holes`: open-sided holes need
+`_reachable`. Tests: tests/tube_slots.py (33).
+
 1.9.23 (sizes / fits / ops / angles). `changes._in_box` (holes-only befores trimmed to the finished part's box;
 `_plug_holes` too); `guide.resolve_style` SMALL_FREEFORM (80 x Clearance -> Clamshell); path reliefs + 0.3 d + 0.5
 past the depth; `check.guide_status` ring lift also from the entry face's slope (distToShape face normal). Tests:

@@ -619,20 +619,30 @@ class ChainDrill(Operation):
         tool = v.tool
         p.update(ChainDiameter=tool["diameter"] if tool else v.num("ChainDiameter"), ChainWeb=v.num("ChainWeb"),
                  FinishAllowance=v.num("FinishAllowance"), ClearPockets=v.obj.ClearPockets)
+        # slots / windows through a round tube's wall: rows right through the wall from a sleeve round the tube
+        # (the plate's chain round the outline made no sense on a tube, and its pocket grid stopped half way)
+        try:
+            tube_ops = JC.tube_chain_ops(v.model, v.stock, v.direction, p, only=v.faces or None)
+        except Exception:
+            tube_ops = []
+        on_tube = bool(tube_ops) or JC.tube_faces_here(v.model, v.direction, v.faces or None)
         region = None
-        if v.faces:
+        if on_tube:
+            ops = tube_ops          # (none: the drilled ends take the slot out - never the plate's outline chain)
+        else:
+            if v.faces:
+                try:
+                    region = JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"]
+                except Exception:
+                    return []
+                if region is None or region.isNull():
+                    return []
             try:
-                region = JP.pocket_regions(v.stock, v.model, v.direction, v.faces)["removal"]
+                ops = JC.chain_ops(v.model, v.stock, v.direction, p, region=region)
             except Exception:
                 return []
-            if region is None or region.isNull():
-                return []
-        try:
-            ops = JC.chain_ops(v.model, v.stock, v.direction, p, region=region)
-        except Exception:
-            return []
         ops = [st for st in ops if not _in_drilled(v, st)]
-        if not v.faces:
+        if not v.faces and not on_tube:
             ops = _skip_small_waste(v, ops)
         for st in ops:
             st.family, st.op_label = family, v.label
@@ -1574,7 +1584,23 @@ class FileGuide(TemplateOp):
                   "None chosen: a guide round the whole outline. Pick the floor of a flat, step or keyway (open at "
                   "both ends) to file just that, between two rails at its height.")
 
+    def _tube(self, v):
+        """The slots / windows through a round tube's wall this side files (a window sleeve), else None."""
+        try:
+            from ..geom import tubeslot as TS
+            if TS.tube_axis(v.model) is None:
+                return None
+            opens = [o for o in TS.openings(v.model) if o["n"].dot(G.unit(v.direction)) > 0.999]
+            if v.faces:
+                opens = [o for o in opens if set(TS.faces_of(v.model, o)) & set(v.faces)]
+            return opens or None
+        except Exception:
+            return None
+
     def removed(self, v):
+        if self._tube(v):
+            from ..jigs import tubeslot as JT
+            return JT.removal(v.model, v.direction) or Part.Shape()
         if v.faces:
             slab = outer_slab(v)   # filing the bar to size: flat across the whole bar, corners too
             if slab is not None:
@@ -1587,14 +1613,22 @@ class FileGuide(TemplateOp):
 
     def template(self, obj, stock, p):
         v = self.view(obj)
+        if self._tube(v):
+            from ..jigs import tubeslot as JT
+            return JigResult.of(JT.window_sleeves(stock, v.model, v.direction, p, only=v.faces or None))
         if v.faces:
             return JigResult.of(JF.floor_file_guide(stock, v.model, v.direction, p, v.faces, units=v.units))
         return JigResult.of(JO.profile_template(stock, v.model, v.direction, p, 0.0, 0.0, filing=True))
 
     def jig_type(self, obj):
-        return "file-floor" if self.view(obj).faces else "file"
+        v = self.view(obj)
+        if self._tube(v):
+            return "file-window"
+        return "file-floor" if v.faces else "file"
 
     def describe(self, v):
+        if self._tube(v):
+            return ["FILE the slot(s) through the tube's wall to the window sleeve's edge"]
         if v.faces:
             return ["FILE %s flat down to the cradle's two rails" % ", ".join(v.faces)]
         return ["FILE outline down to the template's edge"]

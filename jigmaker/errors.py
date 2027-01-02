@@ -335,6 +335,22 @@ CATALOG = [
       "From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have "
       "about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set "
       "the jig's Bushing length to Short.", r"is too short to reach: the bushing"),
+    E("JM-W443", "No slot or window through the tube's wall on this side",
+      "Set the Filing guide's Direction to the side the slot faces (straight out through the wall at its middle), "
+      "or delete it.", r"No slot or window through the tube's wall faces this side"),
+    E("JM-W444", "A tube slot's outline couldn't be found",
+      "The slot's window is left out of the sleeve. Check the slot goes right through the wall, or file it to a "
+      "scribed line.", r"slot's outline couldn't be found"),
+    E("JM-W445", "The window couldn't be cut in the sleeve",
+      "Regenerate the jig; if it stays, file the slot to a scribed line.", r"window couldn't be cut in the sleeve"),
+    E("JM-W446", "Window sleeve held only by the tube's end",
+      "The sleeve stops on the tube's end but nothing stops it turning: line its window up with the roughed-out "
+      "opening by eye, or give the slot round ends (drilled, a pin in one locates the sleeve).",
+      r"window sleeve has no drilled hole to pin into, only the stop"),
+    E("JM-W447", "Nothing locates the window sleeve",
+      "The opening has no drilled hole to pin into and is far from the tube's end: line the sleeve up with the "
+      "rough opening by eye and hold it, or give the slot round ends.",
+      r"window sleeve has no drilled hole to pin into and is too far"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New manufacture job / New modify job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have).",

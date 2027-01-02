@@ -46,13 +46,55 @@ def part_bore(shape, a, center):
         return None
 
 
+def round_centre(part_shape, a, center):
+    """Round stock goes on the part's own axis, not the middle of its box: a part with metal off one side along its
+    whole length (a slot the length of a tube, a deep flat down a bar) has its box's middle off the axis - the
+    stock came out a size up, off centre (a slotted Ø40 tube got 1-3/4" bar round it)."""
+    try:
+        from ..plan.features import round_axis
+        ra = round_axis(part_shape)
+        if not ra:
+            return center
+        c, ax, _cyl = ra
+        ax = [ax.x, ax.y, ax.z]
+        if abs(abs(ax[a]) - 1.0) > 1e-6:
+            return center
+        out = [c.x, c.y, c.z]
+        out[a] = center[a]
+        return out
+    except Exception:
+        return center
+
+
+def round_bar_axis(part_shape, profile, bar_axis):
+    """Round stock runs along the part's own round axis: a tube shorter than it is wide (a 25 mm length of Ø40
+    tube) had its longest side taken for the bar's axis - nothing fitted, and it was planned as a plate."""
+    if bar_axis != "Auto" or profile not in ("Round bar", "Round tube"):
+        return bar_axis
+    try:
+        from ..plan.features import round_axis
+        ra = round_axis(part_shape)
+        if not ra:
+            return bar_axis
+        ax = ra[1]
+        for name, v in zip(C.AXES, ((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+            if abs(abs(ax.x * v[0] + ax.y * v[1] + ax.z * v[2]) - 1.0) < 1e-6:
+                return name
+    except Exception:
+        pass
+    return bar_axis
+
+
 def auto_size(part_shape, catalog, profile, bar_axis="Auto", turn="Auto"):
     """The smallest catalog size the part fits in: (name, dims) or None. A tube fits only if its hollow is clear of
     the part too (a thin-walled tube round a thick-walled spacer has the part sticking into its hollow)."""
     bb = _tbb(part_shape)
     ext = [bb.XLength, bb.YLength, bb.ZLength]
+    bar_axis = round_bar_axis(part_shape, profile, bar_axis)
     a, _, _ = C.choose_axes(profile, ext, bar_axis)
     c = [bb.Center.x, bb.Center.y, bb.Center.z]
+    if profile in ("Round bar", "Round tube"):
+        c = round_centre(part_shape, a, c)
     r = part_radius(part_shape, a, c)
     bore = part_bore(part_shape, a, c) if profile == "Round tube" else None
     return C.smallest_fit(catalog, profile, ext, r, bar_axis, turn, bore=bore)
@@ -71,8 +113,11 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
     lo = [bb.XMin, bb.YMin, bb.ZMin]
     hi = [bb.XMax, bb.YMax, bb.ZMax]
     ext = [hi[i] - lo[i] for i in range(3)]
+    bar_axis = round_bar_axis(part_shape, profile, bar_axis)
     a, u, v = C.choose_axes(profile, ext, bar_axis)
     center = [(lo[i] + hi[i]) / 2 for i in range(3)]
+    if profile in ("Round bar", "Round tube"):
+        center = round_centre(part_shape, a, center)
     bore = part_bore(part_shape, a, center) if profile == "Round tube" else None
     ok, swap = C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn, bore=bore)
     warn = "" if ok else "The part does not fit in %s %s." % (name, profile.lower())

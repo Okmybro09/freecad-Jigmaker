@@ -200,7 +200,9 @@ def default_stock(job):
         mine = "Inch" if settings.get("Units") == "inch" else "Metric"
         cats = [mine] + [c for c in C.CATALOGS if c != mine]
         best = None
-        for prof in BAR_PROFILES + ("Plate / sheet",):
+        # (round tube too: a part with a bore down its axis - a sleeve, a slotted tube - comes from tube, its hollow
+        # checked clear of the part; it used to get solid bar and every slot or window in its wall planned wrong)
+        for prof in BAR_PROFILES + ("Round tube", "Plate / sheet"):
             if prof == "Plate / sheet" and best is not None:
                 break
             for k, cat in enumerate(cats):
@@ -208,10 +210,28 @@ def default_stock(job):
                 if fit is None:
                     continue
                 w, h = C.cross_section(prof, fit[1])
-                area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
+                if prof == "Round tube":
+                    t_ = float(fit[1][1])
+                    area = 3.1416 * (w * w - (w - 2 * t_) ** 2) / 4
+                else:
+                    area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
                 key = (round(area, 1), k)             # least waste; a tie goes to your own units
                 if best is None or key < best[0]:
                     best = (key, prof, cat)
+        # a tube no catalog tube fits (an odd size): a tube of its own size, typed in - solid bar round it would
+        # need its bore made, and no jig makes that
+        try:
+            from ..geom import tubeslot as TS
+            ta = TS.tube_axis(shape)
+        except Exception:
+            ta = None
+        if ta is not None and (best is None or best[1] != "Round tube"):
+            r_out, r_in = ta[2], ta[3]
+            st.StockType = "Custom shape (dimensions)"
+            st.CustomProfile = "Round tube"
+            st.CustomDiameter = 2 * r_out
+            st.CustomThickness = r_out - r_in
+            return
         if best is None:
             return
         st.StockType = "Standard stock (catalog)"
