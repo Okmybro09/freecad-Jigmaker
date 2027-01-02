@@ -316,7 +316,7 @@ def tube_faces_here(model_shape, direction, only=None):
     try:
         D = unit(direction)
         opens = [o for o in TS.openings(model_shape, None)
-                 if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+                 if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5)) and not o.get("corner")]
         if only:
             opens = [o for o in opens if set(TS.faces_of(model_shape, o)) & set(only)]
         return bool(opens)
@@ -331,7 +331,8 @@ def tube_chain_ops(model_shape, stock_shape, direction, p, only=None):
     from ..geom import tubeslot as TS
     from ..geom import holes as H
     D = unit(direction)
-    opens = [o for o in TS.openings(model_shape, None) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+    opens = [o for o in TS.openings(model_shape, None) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))
+             and not o.get("corner")]
     if only:
         opens = [o for o in opens if set(TS.faces_of(model_shape, o)) & set(only)]
     if not opens:
@@ -354,10 +355,13 @@ def tube_chain_ops(model_shape, stock_shape, direction, p, only=None):
         c, a, r_out, r_in = o["centre"], o["axis"], o["r_out"], o["r_in"]
         u0, u1 = o["u"]
         L = u1 - u0 + 20.0
-        r_st = TS.outer_radius(stock_shape, c, a, r_out) if stock_shape is not None else r_out
-        blank = Part.makeCylinder(r_st, L, c + a * (u0 - 10.0), a).cut(
-            Part.makeCylinder(r_in, L, c + a * (u0 - 10.0), a))
-        B = xform(blank, frame)                     # (the tube as it is: the drill enters at its outside)
+        if stock_shape is not None:
+            B = xform(stock_shape, frame)           # the tube as it is: the drill enters at its outside
+        elif o.get("box"):
+            B = xform(TS._box_blank(o["box"], 10.0), frame)
+        else:
+            B = xform(Part.makeCylinder(r_out, L, c + a * (u0 - 10.0), a).cut(
+                Part.makeCylinder(r_in, L, c + a * (u0 - 10.0), a)), frame)
         top = _tbb(B).ZMax + 1.0
         pts = TS.chain_points(o, frame, d, web, allow, holes)
         for i, (x, y) in enumerate(pts):

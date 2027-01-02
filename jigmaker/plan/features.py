@@ -469,8 +469,24 @@ def plan(shape, stock_shape=None, allow_round=True, rework=False):
         except Exception:
             pass
     else:
-        pa = plate_axis(shape)
+        # a square / rectangular tube: slots / windows through its walls (as a round tube's); its bore isn't a step
+        # or a pocket (it was planned as a 37 mm deep step to chain drill out of solid bar)
+        try:
+            from ..geom import tubeslot as TS
+            bx = TS.box_tube(shape)
+        except Exception:
+            bx = None
+        if bx is not None:
+            out["box_tube"] = bx
+            try:
+                out["openings"] = TS.openings(shape, stock_shape if rework else None)
+            except Exception:
+                out["openings"] = []
+            pa = None
+        else:
+            pa = plate_axis(shape)
         out["plate"] = pa
+    if not ra and not out.get("box_tube"):
         try:
             feats = prismatic_features(shape, stock_shape, axes=[pa] if pa else None)
             order = ["+Z", "-Z", "+Y", "-Y", "+X", "-X"]

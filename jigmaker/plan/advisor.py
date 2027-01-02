@@ -427,6 +427,19 @@ def tap_ream(holes, lib=None, units=None, modelled=None, drill_set=None, my_dril
 
 # ====================================================================== advice in words
 
+def _opening_advice(out, pl):
+    ops_ = pl.get("openings") or []
+    ok = [o for o in ops_ if not o.get("corner")]
+    if ok:
+        out.append("%d slot(s) / window(s) through the tube's wall: drill any round ends, Chain drill down the "
+                   "middle (square through the wall, from a sleeve round the tube), break the webs, then file to the "
+                   "line in a window sleeve (Filing guide) that pins into the drilled ends." % len(ok))
+    if len(ok) < len(ops_):
+        out.append("%d window(s) go round a corner of the tube, into two walls: no sleeve's window can be filed "
+                   "square to both - mark them out and cut them by hand (saw the corner, file each wall flat)."
+                   % (len(ops_) - len(ok)))
+
+
 def P_num(x):
     try:
         return float(x.Value) if hasattr(x, "Value") else float(x)
@@ -444,6 +457,20 @@ def advise(job):
     out = []
     sx, sy, sz = pl["size"]
     rd = pl["round"]
+    bx = pl.get("box_tube")
+    if bx and not rd:
+        kind = "square" if abs(bx["W"] - bx["H"]) < 0.01 else "rectangular"
+        st_ = job.Stock
+        if str(getattr(st_, "StockType", "")).startswith("Standard") and "tube" in str(getattr(st_, "Profile", "")):
+            stk = "%s, %s." % (st_.Profile, st_.Size)
+        elif str(getattr(st_, "StockType", "")).startswith("Custom"):
+            stk = ("a tube that size (Custom shape) - not a catalog size: buy the nearest you can get and change the "
+                   "stock to it.")
+        else:
+            stk = "%s - check it: a tube's bore can't be made with these jigs." % getattr(st_, "StockType", "")
+        out.append("A %s tube, %s x %s x %s wall, %s long along %s. Stock: %s" % (
+            kind, f(bx["W"]), f(bx["H"]), f(bx["t"]), f(bx["u1"] - bx["u0"]), "XYZ"[bx["i"]], stk))
+        _opening_advice(out, pl)
     if rd:
         diam = sorted({round(2 * r, 3) for r, _, _ in rd["cyl"]}, reverse=True)
         tube = getattr(job.Stock, "Profile", "") == "Round tube" and \
@@ -460,11 +487,8 @@ def advise(job):
         else:
             out.append("A round part, Ø%s, %s long along %s. Stock: Round bar - drill rod at that diameter for a "
                        "steel part." % (f(diam[0]), f(max(sx, sy, sz)), rd["axis"] or "its axis"))
-        if pl.get("openings"):
-            n_ = len(pl["openings"])
-            out.append("%d slot(s) / window(s) through the tube's wall: drill any round ends, Chain drill down the "
-                       "middle (square through the wall, from a sleeve round the tube), break the webs, then file to "
-                       "the line in a window sleeve (Filing guide) that pins into the drilled ends." % n_)
+
+        _opening_advice(out, pl)
         if len(diam) > 1:
             out.append("It has %d diameters (%s): the smaller ones need a lathe - Jig Maker doesn't plan turning. It "
                        "can still do the holes, flats and cut-off." % (len(diam), ", ".join("Ø" + f(d) for d in diam)))
@@ -607,9 +631,9 @@ def groups(job):
                         True))
         if pl["flats"]:
             out.append(("flats", "Saw and file the %d flat(s)" % len(pl["flats"]), True))
-        if pl.get("openings"):
-            out.append(("tubeslots", "Chain drill and file the %d slot(s) / window(s) in the tube's wall" %
-                        len(pl["openings"]), True))
+    if pl.get("openings"):
+        out.append(("tubeslots", "Chain drill and file the %d slot(s) / window(s) in the tube's wall" %
+                    len(pl["openings"]), True))
     ol = pl.get("outline")
     if not rd and pl.get("plate") and ol and (ol[0] or ol[2]):
         out.append(("outline", "Cut the outline%s" % (" and %d window(s)" % ol[0] if ol[0] else ""), True))
@@ -911,7 +935,7 @@ def questions(job):
         qs.append(_q(key, "Flat-bottom hole(s) from the %s" % side, text,
                      [("yes", "Mill them with the %s" % t["name"], ""), ("skip", "Skip them", "")],
                      "yes", extra=dict(holes=keys)))
-    if rd and pl.get("openings"):
+    if pl.get("openings"):
         qs.append(_q("tubeslots", "%d slot(s) / window(s) through the tube's wall" % len(pl["openings"]),
                      "Chain drilled square through the wall from a sleeve round the tube, the webs broken, then "
                      "filed to the line in a window sleeve.",
@@ -1144,10 +1168,10 @@ def add_suggested(job, only=None, answers=None):
         except Exception:
             pass
     # (after the holes: a slot's round ends are drilled first - the window sleeve's pins go into them)
-    if rd:
+    if pl.get("openings"):
         # slots / windows through a tube's wall: per side they face, a chain down their middle and a window sleeve
         sides = []
-        for o in pl.get("openings") or [] if want("tubeslots") else []:
+        for o in [o for o in pl.get("openings") or [] if not o.get("corner")] if want("tubeslots") else []:
             key = o["side"] if o["side"] != "Custom" else tuple(round(x, 4) for x in o["n"])
             if key not in [k for k, _ in sides]:
                 sides.append((key, o))

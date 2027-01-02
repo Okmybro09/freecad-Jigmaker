@@ -351,6 +351,11 @@ CATALOG = [
       "The opening has no drilled hole to pin into and is far from the tube's end: line the sleeve up with the "
       "rough opening by eye and hold it, or give the slot round ends.",
       r"window sleeve has no drilled hole to pin into and is too far"),
+    E("JM-W448", "A slot's ends lean (a wrapped slot)",
+      "Its ends are radial (a Groove round the tube), so straight through at the outside edge would cut metal the "
+      "part keeps near the bore. The window and the chain stop where the inside of the wall ends: file the rest of "
+      "each end out to the scribed line on the outside by eye, tilting the file to follow the line.",
+      r"ends lean - a slot wrapped round the tube"),
     E("JM-U501", "No jig job selected", "Select a jig job in the tree (or make one with New manufacture job / New modify job).",
       r"Select a jig job in the tree"),
     E("JM-U502", "No part selected", "Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have).",

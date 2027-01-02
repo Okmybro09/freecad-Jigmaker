@@ -202,7 +202,7 @@ def default_stock(job):
         best = None
         # (round tube too: a part with a bore down its axis - a sleeve, a slotted tube - comes from tube, its hollow
         # checked clear of the part; it used to get solid bar and every slot or window in its wall planned wrong)
-        for prof in BAR_PROFILES + ("Round tube", "Plate / sheet"):
+        for prof in BAR_PROFILES + ("Round tube", "Square tube", "Rectangular tube", "Plate / sheet"):
             if prof == "Plate / sheet" and best is not None:
                 break
             for k, cat in enumerate(cats):
@@ -213,6 +213,9 @@ def default_stock(job):
                 if prof == "Round tube":
                     t_ = float(fit[1][1])
                     area = 3.1416 * (w * w - (w - 2 * t_) ** 2) / 4
+                elif prof in ("Square tube", "Rectangular tube"):
+                    t_ = float(fit[1][-1])
+                    area = w * h - (w - 2 * t_) * (h - 2 * t_)
                 else:
                     area = 3.1416 * w * w / 4 if prof == "Round bar" else w * h
                 key = (round(area, 1), k)             # least waste; a tie goes to your own units
@@ -225,6 +228,20 @@ def default_stock(job):
             ta = TS.tube_axis(shape)
         except Exception:
             ta = None
+        try:
+            bx = TS.box_tube(shape) if ta is None else None
+        except Exception:
+            bx = None
+        if bx is not None and (best is None or best[1] not in ("Square tube", "Rectangular tube")):
+            st.StockType = "Custom shape (dimensions)"
+            st.CustomProfile = "Rectangular tube"
+            st.CustomWidth, st.CustomHeight = bx["W"], bx["H"]
+            st.CustomThickness = bx["t"]
+            try:
+                st.BarAxis = "XYZ"[bx["i"]]
+            except Exception:
+                pass
+            return
         if ta is not None and (best is None or best[1] != "Round tube"):
             r_out, r_in = ta[2], ta[3]
             st.StockType = "Custom shape (dimensions)"

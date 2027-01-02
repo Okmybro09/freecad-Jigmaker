@@ -1588,9 +1588,10 @@ class FileGuide(TemplateOp):
         """The slots / windows through a round tube's wall this side files (a window sleeve), else None."""
         try:
             from ..geom import tubeslot as TS
-            if TS.tube_axis(v.model) is None:
+            if TS.tube_of(v.model) is None:
                 return None
-            opens = [o for o in TS.openings(v.model) if o["n"].dot(G.unit(v.direction)) > 0.999]
+            opens = [o for o in TS.openings(v.model) if o["n"].dot(G.unit(v.direction)) > 0.999
+                     and not o.get("corner")]
             if v.faces:
                 opens = [o for o in opens if set(TS.faces_of(v.model, o)) & set(v.faces)]
             return opens or None

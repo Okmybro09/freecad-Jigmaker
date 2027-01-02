@@ -334,6 +334,24 @@ def before(shape, names):
         out = _plug_holes(shape, hs)
         if out is not None and _holds(out, shape):
             return out
+    # slots / windows through a tube's wall (round or square): put back the opening's own metal - the tube's blank
+    # inside the opening (defeaturing a square tube's slot gave nothing back: "an outside face... no metal back")
+    try:
+        from . import tubeslot as TS
+        picked = set(names)
+        back = [o["solid"] for o in TS.openings(shape) if set(TS.faces_of(shape, o)) & picked]
+        if back:
+            out = shape.fuse(back)
+            try:
+                out = tidy(out)
+            except Exception:
+                pass
+            sol = out.Solids
+            out = sol[0] if len(sol) == 1 else out
+            if _holds(out, shape):
+                return out
+    except Exception:
+        pass
     raise BeforeError(why)
 
 

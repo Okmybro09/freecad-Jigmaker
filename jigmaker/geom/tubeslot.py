@@ -71,17 +71,132 @@ def outer_radius(shape, c, a, default):
     return max(best, default) if best > 0 else default
 
 
+def box_tube(shape):
+    """A square / rectangular tube: dict(i=axis index, a=axis, c=centre on the axis, u/v=the other two indices,
+    W/H=outside along u/v, iw/ih=its bore along u/v, t=thinnest wall, u0/u1=its ends), or None. Its outside: flat
+    faces at its box on all four sides; its bore: an empty rectangle down the axis, its whole length."""
+    from .stock import part_hollow
+    from ..plan.features import round_axis
+    try:
+        if round_axis(shape):
+            return None
+    except Exception:
+        pass
+    bb = _tbb(shape)
+    lo = [bb.XMin, bb.YMin, bb.ZMin]
+    hi = [bb.XMax, bb.YMax, bb.ZMax]
+    ext = [hi[k] - lo[k] for k in range(3)]
+    best = None
+    for i in sorted(range(3), key=lambda k: -ext[k]):
+        u, v = [k for k in range(3) if k != i]
+        cen = [(lo[k] + hi[k]) / 2 for k in range(3)]
+        hol = part_hollow(shape, i, cen)
+        if not hol or hol[0] < 0.5 or hol[1] < 0.5:
+            continue
+        tu, tv = (ext[u] - hol[0]) / 2, (ext[v] - hol[1]) / 2
+        if min(tu, tv) < 0.2 or tu > 0.45 * ext[u] or tv > 0.45 * ext[v]:
+            continue
+        # a frame cut from plate (a square plate with a big window) is a very short "tube" along its thickness:
+        # it's a plate. A tube is at least 0.4 x its width long (a 25 mm length of 40 mm square tube is).
+        if ext[i] < 0.4 * max(ext[u], ext[v]):
+            continue
+        # walls a tube's, not a block's with a hole down it (a 30 x 30 block with a Ø5 hole read as tube)
+        if tu > 0.3 * ext[u] or tv > 0.3 * ext[v]:
+            continue
+        # the outside: flat faces on its box, all four sides, over most of the length
+        outer = 0.0
+        per = {}
+        for f in shape.Faces:
+            try:
+                if type(f.Surface).__name__ != "Plane":
+                    continue
+                n = unit(f.normalAt(0, 0))
+                fc = f.CenterOfMass
+                for k in (u, v):
+                    nk = [n.x, n.y, n.z][k]
+                    pk = [fc.x, fc.y, fc.z][k]
+                    if abs(abs(nk) - 1) < 1e-6 and (abs(pk - lo[k]) < 1e-3 or abs(pk - hi[k]) < 1e-3):
+                        outer += f.Area
+                        key = (k, pk > 0.5 * (lo[k] + hi[k]))
+                        per[key] = per.get(key, 0.0) + f.Area
+            except Exception:
+                pass
+        if outer < 0.5 * 2 * (ext[u] + ext[v]) * ext[i]:
+            continue
+        # each of the four inside walls there, where a tube's is (half its bore from the middle): a block with a
+        # step right across it read as a tube, its step the "bore" (rays escaping out of the open side were let
+        # through for a slot - so look from beside the middle too: a slot the whole length is still found)
+        walls_ok = True
+        for k, other, hk, ho in ((u, v, hol[0], hol[1]), (v, u, hol[1], hol[0])):
+            for sgn in (1, -1):
+                found = False
+                tol = 0.02 + 0.005 * hk
+                for f_ in (0.2, 0.5, 0.8):
+                    # a flat wall: the same distance from the middle and from beside it (a round bore isn't);
+                    # two of the three rays are enough (the middle one can go out through a slot)
+                    ds = []
+                    for off in (0.0, 0.35 * ho, -0.35 * ho):
+                        q = list(cen)
+                        q[i] = lo[i] + ext[i] * f_
+                        q[other] += off
+                        dv = [0.0, 0.0, 0.0]
+                        dv[k] = float(sgn)
+                        try:
+                            segs = H.ray_segments(shape, App.Vector(*q), App.Vector(*dv))
+                        except Exception:
+                            segs = []
+                        d = min((sg[0] for sg in segs if sg[1] > 1e-6), default=None)
+                        if d is not None:
+                            ds.append(d)
+                    if len(ds) >= 2 and all(abs(d - 0.5 * hk) < tol for d in ds):
+                        found = True
+                        break
+                if not found:
+                    walls_ok = False
+        if not walls_ok:
+            continue
+        # each of the four sides mostly wall (a U channel - open along one side - isn't a tube)
+        if any(per.get((k, sd), 0.0) < 0.3 * ext[i] * ext[v if k == u else u] for k in (u, v) for sd in (False, True)):
+            continue
+        ax = [0.0, 0.0, 0.0]
+        ax[i] = 1.0
+        best = dict(i=i, a=App.Vector(*ax), c=App.Vector(*cen), u=u, v=v, W=ext[u], H=ext[v], iw=hol[0], ih=hol[1],
+                    t=min(tu, tv), u0=lo[i] - cen[i], u1=hi[i] - cen[i])
+        break
+    return best
+
+
+def _box_blank(bx, length_pad=0.0):
+    i, u, v, c = bx["i"], bx["u"], bx["v"], bx["c"]
+    def box(su, sv):
+        size = [0.0, 0.0, 0.0]
+        size[i], size[u], size[v] = bx["u1"] - bx["u0"] + 2 * length_pad, su, sv
+        o = [c.x, c.y, c.z]
+        o[i] += bx["u0"] - length_pad
+        o[u] -= su / 2
+        o[v] -= sv / 2
+        return Part.makeBox(size[0], size[1], size[2], App.Vector(*o))
+    return box(bx["W"], bx["H"]).cut(box(bx["iw"], bx["ih"]))
+
+
 def openings(shape, stock_shape=None):
     """The openings through a tube's wall: dicts with solid (the metal that comes out, a slot's round ends and
     all - chain points that land in a drilled hole are left out by Chain drill),
     n (out through the wall at its middle), side / vector (the setup side), open (reaches an end of the tube),
     u (along the tube, min/max), len / wid (its size seen from its side). [] if the part isn't a tube."""
     ta = tube_axis(shape)
-    if ta is None:
+    bx = box_tube(shape) if ta is None else None
+    if ta is None and bx is None:
         return []
-    c, a, r_out, r_in, u0, u1 = ta
-    L = u1 - u0
-    blank = Part.makeCylinder(r_out, L, c + a * u0, a).cut(Part.makeCylinder(r_in, L, c + a * u0, a))
+    if ta is not None:
+        c, a, r_out, r_in, u0, u1 = ta
+        L = u1 - u0
+        blank = Part.makeCylinder(r_out, L, c + a * u0, a).cut(Part.makeCylinder(r_in, L, c + a * u0, a))
+    else:
+        c, a, u0, u1 = bx["c"], bx["a"], bx["u0"], bx["u1"]
+        r_out = 0.5 * max(bx["W"], bx["H"])
+        r_in = 0.5 * min(bx["iw"], bx["ih"])
+        blank = _box_blank(bx)
     if stock_shape is not None:
         try:
             blank = blank.common(stock_shape)       # a part you have: only what it has now can come out
@@ -115,6 +230,11 @@ def openings(shape, stock_shape=None):
                 pass
         if rest.isNull() or rest.Volume < MIN_VOL:
             continue                             # only holes: Drill makes them
+        if bx is not None:
+            o_ = _box_opening(so, bx)
+            if o_ is not None:
+                out.append(o_)
+            continue
         rs, us, angs = [], [], []
         cm = so.CenterOfMass
         nvec = cm - c - a * (cm - c).dot(a)
@@ -147,6 +267,8 @@ def openings(shape, stock_shape=None):
         out.append(dict(solid=so, n=n, side=side, vector=vec, axis=a, centre=c, r_out=r_out, r_in=r_in,
                         open=lo_u <= u0 + 0.05 or hi_u >= u1 - 0.05, u=(lo_u, hi_u), len=hi_u - lo_u,
                         wid=chord, span=span))
+    for o in out:
+        o["part"] = shape                             # (footprint trims ends that lean by it)
     return out
 
 
@@ -189,6 +311,43 @@ def cut_direction(shape, so, n, a, tol=0.02):
     return None
 
 
+def _box_opening(so, bx):
+    """An opening in one flat wall of a box tube (through it, inside to outside), else None. One that goes round a
+    corner (into two walls) comes back with corner=True - no sleeve window can be filed square to both."""
+    i, u, v, c = bx["i"], bx["u"], bx["v"], bx["c"]
+    b = _tbb(so)
+    lo = [b.XMin, b.YMin, b.ZMin]
+    hi = [b.XMax, b.YMax, b.ZMax]
+    cc = [c.x, c.y, c.z]
+    walls = []
+    for k, outer, inner in ((u, bx["W"] / 2, bx["iw"] / 2), (v, bx["H"] / 2, bx["ih"] / 2)):
+        for sgn in (1, -1):
+            a_in, a_out = cc[k] + sgn * inner, cc[k] + sgn * outer
+            lo_k, hi_k = min(a_in, a_out), max(a_in, a_out)
+            if lo[k] <= lo_k + 0.05 and hi[k] >= hi_k - 0.05:
+                n = [0.0, 0.0, 0.0]
+                n[k] = float(sgn)
+                walls.append(App.Vector(*n))
+    if not walls:
+        return None                                  # not through a wall: a groove, a chamfer
+    n = walls[0]
+    side, vec = side_of(n)
+    us = (lo[i] - cc[i], hi[i] - cc[i])
+    wid_k = v if abs(n[u]) > 0.5 else u
+    return dict(solid=so, n=n, side=side, vector=vec, axis=bx["a"], centre=c, r_out=0.5 * max(bx["W"], bx["H"]),
+                r_in=0.5 * min(bx["iw"], bx["ih"]), open=us[0] <= bx["u0"] + 0.05 or us[1] >= bx["u1"] - 0.05,
+                u=us, len=us[1] - us[0], wid=hi[wid_k] - lo[wid_k], span=0.0, box=bx, corner=len(walls) > 1)
+
+
+def tube_of(shape):
+    """('round', tube_axis) or ('box', box_tube) or None."""
+    ta = tube_axis(shape)
+    if ta is not None:
+        return "round", ta
+    bx = box_tube(shape)
+    return ("box", bx) if bx is not None else None
+
+
 def faces_of(shape, opening, tol=0.02):
     """The part's faces round an opening (its walls): names like Face3."""
     so = opening["solid"]
@@ -214,9 +373,32 @@ def footprint(opening, frame):
         return None
     if fu is None or not fu.Faces:
         return None
-    if len(fu.Faces) > 1:
-        return max(fu.Faces, key=lambda f: f.Area)
-    return fu.Faces[0]
+    f = max(fu.Faces, key=lambda f_: f_.Area) if len(fu.Faces) > 1 else fu.Faces[0]
+    # ends that lean (a wrapped slot - a Groove round the tube, its ends radial): straight through at the outside
+    # edge runs into metal the part keeps near the bore. Stop the outline where the inside ends - the rest of each
+    # end is filed out to the scribed line by eye (JM-W448). (Chain holes at the ends cut the part.)
+    part = opening.get("part")
+    if part is not None:
+        try:
+            P = f.copy()
+            P.translate(App.Vector(0, 0, b.ZMin - 0.02 - _tbb(P).ZMin))
+            K = P.extrude(App.Vector(0, 0, b.ZMax - b.ZMin + 0.04)).common(xform(part, frame))
+            cut = []
+            for k in K.Solids:
+                if k.Volume < 1e-3:
+                    continue
+                kb = _tbb(k)
+                cut.append(Part.makeBox(kb.XLength + 0.04, kb.YLength + 0.04, b.ZMax - b.ZMin + 10,
+                                        App.Vector(kb.XMin - 0.02, kb.YMin - 0.02, b.ZMin - 5)))
+            if cut:
+                g = P.extrude(App.Vector(0, 0, 1.0)).cut(cut)
+                faces = [x for x in g.Faces if abs(unit(x.normalAt(0, 0)).z + 1) < 1e-6]
+                if faces:
+                    f = max(faces, key=lambda x: x.Area)
+                    opening["leans"] = True
+        except Exception:
+            pass
+    return f
 
 
 def chain_points(opening, frame, d, web, allow, holes=()):

@@ -32,20 +32,46 @@ def window_sleeves(stock_shape, model, direction, p, only=None):
     """(shape, warnings, notes, names): a sleeve per group of openings facing this side, and its pins."""
     warnings, notes, pieces, names = [], [], [], []
     D = G.unit(direction)
-    ta = TS.tube_axis(model)
-    opens = [o for o in TS.openings(model) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+    kind = TS.tube_of(model)
+    opens = [o for o in TS.openings(model) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))
+             and not o.get("corner")]
     if only:
         opens = [o for o in opens if set(TS.faces_of(model, o)) & set(only)]
-    if ta is None or not opens:
+    if kind is None or not opens:
         return Part.Shape(), ["No slot or window through the tube's wall faces this side - nothing for a window "
                               "sleeve to file."], notes, names
-    c, a, r_out, r_in, u0, u1 = ta
-    # round the tube as it is at this step (bigger than the part: an odd size from the next tube up)
-    r_out = TS.outer_radius(stock_shape, c, a, r_out) if stock_shape is not None else r_out
     clr = float(p.get("Clearance", 0.25))
     wall = max(3.0, float(p.get("WallThickness", 3.0)))
     comp = float(p.get("HoleCompensation", 0.1))
+    if kind[0] == "round":
+        c, a, r_out, r_in, u0, u1 = kind[1]
+        # round the tube as it is at this step (bigger than the part: an odd size from the next tube up)
+        r_out = TS.outer_radius(stock_shape, c, a, r_out) if stock_shape is not None else r_out
+        bx = None
+    else:
+        bx = kind[1]
+        c, a, u0, u1 = bx["c"], bx["a"], bx["u0"], bx["u1"]
+        r_out, r_in = 0.5 * max(bx["W"], bx["H"]), 0.5 * min(bx["iw"], bx["ih"])
+        try:                                     # the tube as it is (a size up from the part's)
+            sb_ = G._tbb(stock_shape)
+            ext_ = [sb_.XLength, sb_.YLength, sb_.ZLength]
+            bx = dict(bx, W=max(bx["W"], ext_[bx["u"]]), H=max(bx["H"], ext_[bx["v"]]))
+        except Exception:
+            pass
     R1, R2 = r_out + clr, r_out + clr + wall
+
+    def cyl_or_box(grow, a0, a1):
+        """The sleeve's outside (grow = clr + wall) or its inside (grow = clr), from a0 to a1 along the tube."""
+        if bx is None:
+            return Part.makeCylinder(r_out + grow, a1 - a0, c + a * a0, a)
+        i, u, v = bx["i"], bx["u"], bx["v"]
+        size = [0.0, 0.0, 0.0]
+        size[i], size[u], size[v] = a1 - a0, bx["W"] + 2 * grow, bx["H"] + 2 * grow
+        o = [c.x, c.y, c.z]
+        o[i] += a0
+        o[u] -= size[u] / 2
+        o[v] -= size[v] / 2
+        return Part.makeBox(size[0], size[1], size[2], App.Vector(*o))
     frame = G.setup_frame(D, stock_shape)
     back = frame.inverse()
     holes = []
@@ -74,10 +100,10 @@ def window_sleeves(stock_shape, model, direction, p, only=None):
             lo_c = u0 - wall
         if stop == "end":
             hi_c = u1 + wall
-        body = Part.makeCylinder(R2, hi_c - lo_c, c + a * lo_c, a)
-        bore = Part.makeCylinder(R1, u1 - u0, c + a * u0, a)
+        body = cyl_or_box(clr + wall, lo_c, hi_c)
+        bore = cyl_or_box(clr, u0, u1)
         if stop is None:
-            bore = Part.makeCylinder(R1, hi_c - lo_c + 2.0, c + a * (lo_c - 1.0), a)
+            bore = cyl_or_box(clr, lo_c - 1.0, hi_c + 1.0)
         body = body.cut(bore)
         # the windows: each opening's outline, straight out through the sleeve's wall on its side (the file is
         # held square to the wall, like the drill was)
@@ -92,6 +118,9 @@ def window_sleeves(stock_shape, model, direction, p, only=None):
             g = f.copy()
             g.translate(App.Vector(0, 0, zc - G._tbb(g).ZMin))
             cuts.append(G.xform(g.extrude(App.Vector(0, 0, R2 + 5.0)), back))
+        if any(o.get("leans") for o in grp):
+            warnings.append("A slot's ends lean - a slot wrapped round the tube (radial ends): the window stops where "
+                            "the inside of the wall ends; file the rest of each end out to the scribed line by eye.")
         if cuts:
             try:
                 body = body.cut(cuts)
@@ -102,9 +131,17 @@ def window_sleeves(stock_shape, model, direction, p, only=None):
         for i, h in enumerate(pins[:2]):
             # the pin: on the hole's axis, from just inside the bore up through the wall and the sleeve, a head on top
             rp = h.radius - comp - 0.05
-            t0 = (r_in - 0.5) - (h.center - c).dot(D)
+            if bx is None:
+                R2_, rin_ = R2, r_in
+            else:
+                # a box tube: the wall this side (a rectangular tube's bore is wider one way - the pin went 15 mm
+                # into the bore of a 60 x 30 through its narrow side)
+                along_u = abs([D.x, D.y, D.z][bx["u"]]) > 0.5
+                R2_ = 0.5 * (bx["W"] if along_u else bx["H"]) + clr + wall
+                rin_ = 0.5 * (bx["iw"] if along_u else bx["ih"])
+            t0 = (rin_ - 0.5) - (h.center - c).dot(D)
             base_pt = h.center + D * t0
-            ln = (R2 + 0.5) - (r_in - 0.5)
+            ln = (R2_ + 0.5) - (rin_ - 0.5)
             shank = Part.makeCylinder(rp, ln, base_pt, D)
             head = Part.makeCylinder(rp + 2.0, PIN_HEAD, base_pt + D * ln, D)
             pieces.append(shank.fuse(head))
@@ -132,7 +169,8 @@ def window_sleeves(stock_shape, model, direction, p, only=None):
 def removal(model, direction):
     """The metal the window sleeve's filing takes away: the openings facing this side (their outline)."""
     D = G.unit(direction)
-    opens = [o for o in TS.openings(model) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))]
+    opens = [o for o in TS.openings(model) if o["n"].dot(D) > math.cos(math.radians(TS.SNAP_DEG + 0.5))
+             and not o.get("corner")]
     if not opens:
         return None
     sols = [o["solid"] for o in opens]

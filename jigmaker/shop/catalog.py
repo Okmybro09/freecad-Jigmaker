@@ -134,7 +134,7 @@ def choose_axes(profile, ext, bar_axis="Auto"):
     return a, u, v
 
 
-def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01, bore=None):
+def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01, bore=None, hollow=None):
     """(fits?, swapped?) - swapped: the bar's first side runs along v instead of u. bore (round tube): how far the
     part keeps from the axis - the tube's hollow must be no bigger."""
     a, u, v = choose_axes(profile, ext, bar_axis)
@@ -148,6 +148,13 @@ def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01
         return W >= 2 * r - tol and hollow_ok, False
     ok1 = W >= pu - tol and H >= pv - tol
     ok2 = H >= pu - tol and W >= pv - tol
+    if profile in ("Square tube", "Rectangular tube") and hollow is not None:
+        # the tube's hollow must be clear of the part too: hollow = the empty rectangle (along u, along v) the part
+        # keeps round the bar's axis - (0, 0) for a solid part, so it never gets tube
+        t = dims[-1]
+        hu, hv = hollow
+        ok1 = ok1 and W - 2 * t <= hu + tol and H - 2 * t <= hv + tol
+        ok2 = ok2 and H - 2 * t <= hu + tol and W - 2 * t <= hv + tol
     if turn == "Normal":
         return ok1, False
     if turn == "Turned 90":
@@ -157,9 +164,9 @@ def fits(profile, dims, ext, radius=None, bar_axis="Auto", turn="Auto", tol=0.01
     return ok1 or ok2, not ok1 and ok2
 
 
-def smallest_fit(catalog, profile, ext, radius=None, bar_axis="Auto", turn="Auto", bore=None):
+def smallest_fit(catalog, profile, ext, radius=None, bar_axis="Auto", turn="Auto", bore=None, hollow=None):
     for name, dims in sorted(sizes(catalog, profile), key=lambda nd: (area(profile, nd[1]), nd[1])):
-        if fits(profile, dims, ext, radius, bar_axis, turn, bore=bore)[0]:
+        if fits(profile, dims, ext, radius, bar_axis, turn, bore=bore, hollow=hollow)[0]:
             return name, dims
     return None
 

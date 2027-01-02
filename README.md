@@ -12,6 +12,25 @@ Jig Maker works like FreeCAD's **CAM workbench**. You bring in your part, pick t
 | Simulator | **Simulate**: removes each operation's material from the stock, then flags holes nothing drills and material still to remove |
 | Post processor → G-code | **Generate jigs** + **Post process** → one folder (and a .zip of it, in Downloads by default): an STL per printed piece, a fit-test coupon, a printable setup sheet and a README of what to buy, with rough prices |
 
+## What's new in 1.9.25: square and rectangular tubing, and wrapped slots
+
+Slots and windows through the wall of **square or rectangular tube** are now planned the same bench way as round
+tube: drill any round ends, Chain drill down the middle (straight through the flat wall, from a sleeve that slides
+over the tube), break the webs, then file to the line in a **rectangular window sleeve** (Filing guide) pinned into
+the drilled ends. Any wall, top, bottom or side, several walls in one job, slots open at the tube's end, the whole
+length, or off-centre in the wall. Works in Modify too (a slot in a square tube you have).
+- **Stock**: a square / rectangular tube part now gets **Square tube** or **Rectangular tube** from the catalog
+  (its bore checked clear of the part), or a tube of its own size typed in (Custom shape) if no catalog size fits.
+  Before, it got solid square bar and its bore was planned as a 37 mm deep "step" to chain drill out.
+- **A window round a corner** (into two walls) can't be filed square to both from one sleeve: the advice says so
+  and tells you to mark it out and cut it by hand.
+- **Wrapped slots in round tube** (a Part Design Groove round the tube - radial ends, like a twist-lock track):
+  straight through at the slot's outside edge would cut metal the part keeps near the bore, so the chain and the
+  window stop where the inside of the wall ends; file the rest of each end out to the scribed line by eye
+  (JM-W448).
+- A block with a hole along it, a plate with a big window, a U channel or a block with a step across it is never
+  taken for a tube.
+
 ## What's new in 1.9.24: slots and windows in round tubing
 
 A slot or window through a round tube's wall is now planned the bench way, all from printed jigs:
@@ -1241,6 +1260,7 @@ Units come from the file, and there's a Scale box for drawings that come out the
 | `JM-W445` | The window couldn't be cut in the sleeve | Regenerate the jig; if it stays, file the slot to a scribed line. |
 | `JM-W446` | Window sleeve held only by the tube's end | The sleeve stops on the tube's end but nothing stops it turning: line its window up with the roughed-out opening by eye, or give the slot round ends (drilled, a pin in one locates the sleeve). |
 | `JM-W447` | Nothing locates the window sleeve | The opening has no drilled hole to pin into and is far from the tube's end: line the sleeve up with the rough opening by eye and hold it, or give the slot round ends. |
+| `JM-W448` | A slot's ends lean (a wrapped slot) | Its ends are radial (a Groove round the tube): the window and the chain stop where the inside of the wall ends - file the rest of each end out to the scribed line on the outside by eye. |
 | `JM-W441` | End mill too short to reach | From its tip at the hole's floor, the end mill has to pass the bushing, take the shaft collar and still have about 15 mm in the chuck. Get a long-series end mill (enter its overall length in the Tool library), or set the jig's Bushing length to Short. |
 | `JM-U501` | No jig job selected | Select a jig job in the tree (or make one with New manufacture job / New modify job). |
 | `JM-U502` | No part selected | Select the finished part (a solid Body) in the tree, then click New manufacture job (or New modify job for a part you have). |

@@ -144,9 +144,18 @@ def checks(job, name, part):
                             continue
                         ua = rel.dot(o["axis"])
                         ta = TS.tube_axis(part)
+                        bx_ = o.get("box")
                         if ta and not (ta[4] + 0.5 <= ua <= ta[5] - 0.5):
                             continue                # past the tube's end (a slot open there): no sleeve needed
-                        p_ = o["centre"] + o["axis"] * ua + G.unit(radial) * rm
+                        if bx_ and not (bx_["u0"] + 0.5 <= ua <= bx_["u1"] - 0.5):
+                            continue
+                        if bx_:
+                            # a flat wall: straight out along its normal, to the sleeve wall's middle
+                            k_ = [abs(o["n"].x), abs(o["n"].y), abs(o["n"].z)].index(1.0)
+                            half_ = 0.5 * (bx_["W"] if k_ == bx_["u"] else bx_["H"])
+                            p_ = gq - o["n"] * (gq - o["centre"]).dot(o["n"]) + o["n"] * (half_ + 0.25 + 1.5)
+                        else:
+                            p_ = o["centre"] + o["axis"] * ua + G.unit(radial) * rm
                         # (project straight out along the side, onto the sleeve's middle)
                         n_ += 1
                         if not sleeve.isInside(p_, 1e-3, True):
@@ -242,6 +251,66 @@ case(C("slot_meeting_a_hole_in_its_middle", T40().cut([slot(V(75, 0, 0), 30, 6),
 case(C("big_slot_in_a_small_tube_16x1p5_8x30", tube(16, 1.5, 80).cut(slot(V(40, 0, 0), 30, 8)), 1))
 
 
+# ---- wrapped slots (Part Design Groove: a rectangle revolved round the tube's axis) - radial ends, not parallel
+def groove(x, w, deg, r=40.0, L=150.0):
+    """A groove w wide at x along the tube, deg round the circumference, centred on the top (+Z)."""
+    import math as _m
+    n = max(4, int(deg / 3))
+    pts = [V(x - w / 2, 0, 0)]
+    for k in range(n + 1):                     # a fan in the tube's cross-section, just outside it (flat facets)
+        t = _m.radians(90 - deg / 2 + deg * k / n)
+        pts.append(V(x - w / 2, r * _m.cos(t), r * _m.sin(t)))
+    return Part.Face(Part.makePolygon(pts + [pts[0]])).extrude(V(w, 0, 0))
+
+
+case(C("groove_45deg_round_6wide", T40().cut(groove(75, 6, 45)), 1))
+case(C("groove_90deg_round_6wide", T40().cut(groove(75, 6, 90)), 1))
+case(C("groove_150deg_round_8wide", T40().cut(groove(75, 8, 150)), 1))
+
+
+# ---- square / rectangular tube
+def box(w, h, t, L, axis=0):
+    """A w x h tube, t wall, L long along X (axis 0) / Y (1) / Z (2), its axis through the origin."""
+    size = [L, w, h] if axis == 0 else ([w, L, h] if axis == 1 else [w, h, L])
+    o = [0.0, -w / 2, -h / 2] if axis == 0 else ([-w / 2, 0.0, -h / 2] if axis == 1 else [-w / 2, -h / 2, 0.0])
+    bo = Part.makeBox(size[0], size[1], size[2], V(*o))
+    isz = list(size)
+    io = list(o)
+    for k in range(3):
+        if k != axis:
+            isz[k] -= 2 * t
+            io[k] += t
+    return bo.cut(Part.makeBox(isz[0], isz[1], isz[2], V(*io)))
+
+
+S40 = lambda: box(40, 40, 3, 150)
+case(C("sq_slot_along_6x30", S40().cut(slot(V(75, 0, 0), 30, 6)), 1))
+case(C("sq_slot_across_6x20", S40().cut(slot(V(75, 0, 0), 20, 6, along=V(0, 1, 0))), 1))
+case(C("sq_slot_in_the_side", S40().cut(slot(V(75, 0, 0), 30, 6, out=V(0, 1, 0))), 1))
+case(C("sq_slot_in_the_bottom", S40().cut(slot(V(75, 0, 0), 30, 6, out=V(0, 0, -1))), 1))
+case(C("sq_square_window_20x12", S40().cut(slot(V(75, 0, 0), 20, 12, ends="square")), 1))
+case(C("sq_window_nearly_the_wall_30x20", S40().cut(slot(V(75, 0, 0), 30, 30, ends="square")), 1))
+case(C("sq_slot_open_at_the_end", S40().cut(slot(V(150, 0, 0), 40, 6)), 1))
+case(C("sq_slots_on_two_walls", S40().cut([slot(V(50, 0, 0), 30, 6), slot(V(100, 0, 0), 30, 6, out=V(0, 1, 0))]), 2))
+case(C("sq_slots_top_and_bottom", S40().cut([slot(V(50, 0, 0), 30, 6), slot(V(100, 0, 0), 30, 6, out=V(0, 0, -1))]),
+       2))
+case(C("sq_slot_and_a_cross_hole", S40().cut([slot(V(50, 0, 0), 30, 6),
+                                              Part.makeCylinder(3, 60, V(110, -30, 0), V(0, 1, 0))]), 1))
+case(C("sq_slot_off_centre_in_the_wall", S40().cut(slot(V(75, 10, 0), 30, 6)), 1))
+case(C("sq_whole_length_slot", S40().cut(slot(V(75, 0, 0), 170, 6, ends="square")), 1))
+case(C("rect_60x30_slot_in_the_wide_wall", box(60, 30, 3, 150).cut(slot(V(75, 0, 0), 30, 6, out=V(0, 0, 1))), 1))
+case(C("rect_60x30_slot_in_the_narrow_wall", box(60, 30, 3, 150).cut(slot(V(75, 0, 0), 30, 6, out=V(0, 1, 0))), 1))
+case(C("rect_30x60_standing_tall", box(30, 60, 3, 150).cut(slot(V(75, 0, 0), 30, 6)), 1))
+case(C("sq_small_20x2_slot_3x10", box(20, 20, 2, 80).cut(slot(V(40, 0, 0), 10, 3)), 1))
+case(C("sq_odd_size_36x2p5", box(36, 36, 2.5, 120).cut(slot(V(60, 0, 0), 24, 6)), 1))
+case(C("sq_inch_1in_x_065_slot", box(IN, IN, 0.065 * IN, 6 * IN).cut(slot(V(3 * IN, 0, 0), IN, 0.25 * IN)), 1))
+case(C("sq_tube_along_y", box(40, 40, 3, 150, axis=1).cut(slot(V(0, 75, 0), 30, 6, along=V(0, 1, 0))), 1))
+case(C("sq_tube_standing_along_z", box(40, 40, 3, 120, axis=2).cut(slot(V(0, 0, 60), 30, 6, along=V(0, 0, 1),
+                                                                            out=V(1, 0, 0))), 1))
+case(C("sq_corner_window_round_two_walls", S40().cut(Part.makeBox(30, 30, 30, V(60, 5, 5))), 1))
+case(C("sq_short_25_long", box(40, 40, 3, 25).cut(slot(V(12.5, 0, 0), 12, 6)), 1))
+
+
 @case
 def modify_a_slot_in_a_tube_you_have(doc):
     """Modify: a plain Ø40 x 3 tube you have, a new 6 x 30 slot."""
@@ -250,6 +319,21 @@ def modify_a_slot_in_a_tube_you_have(doc):
     after = T40().cut(slot(V(75, 0, 0), 30, 6))
     new = feature(doc, name, after)
     keys = TS.faces_of(after, TS.openings(after)[0])       # what you changed: the slot's walls and ends
+    j = jm.modify_job(new, keys)
+    doc.recompute()
+    AD.add_suggested(j)
+    doc.recompute()
+    reg(name, j)
+    return j, with_checks(name, after, None, 1)
+
+
+@case
+def modify_a_slot_in_a_square_tube_you_have(doc):
+    """Modify: a plain 40 x 40 x 3 square tube you have, a new 6 x 30 slot in its top."""
+    name = "modify_a_slot_in_a_square_tube_you_have"
+    after = S40().cut(slot(V(75, 0, 0), 30, 6))
+    new = feature(doc, name, after)
+    keys = TS.faces_of(after, TS.openings(after)[0])
     j = jm.modify_job(new, keys)
     doc.recompute()
     AD.add_suggested(j)

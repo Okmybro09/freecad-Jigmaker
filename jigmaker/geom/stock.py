@@ -7,6 +7,7 @@ import Part
 from ..shop import catalog as C
 from .base import unit, edge_pts
 from .holes import concave
+from . import holes as H
 from .bbox import tight as _tbb  # noqa: E402
 from .base import tidy
 
@@ -46,6 +47,38 @@ def part_bore(shape, a, center):
         return None
 
 
+def part_hollow(shape, a, center):
+    """The empty rectangle (along u, along v) round the bar axis through center that the part keeps clear its whole
+    length - a square / rectangular tube's bore; (0, 0) when the axis runs through metal."""
+    try:
+        bb = _tbb(shape)
+        lo = [bb.XMin, bb.YMin, bb.ZMin]
+        hi = [bb.XMax, bb.YMax, bb.ZMax]
+        u, v = [i for i in range(3) if i != a]
+        # (a ray that escapes - out through a slot or window in the wall - tells nothing: the wall's on the other
+        # stations and the other side; a slotted square tube read as having no bore and got solid bar)
+        hits = {u: [], v: []}
+        for f in (0.1, 0.3, 0.5, 0.7, 0.9):
+            mid = list(center)
+            mid[a] = lo[a] + (hi[a] - lo[a]) * f
+            P0 = App.Vector(*mid)
+            if shape.isInside(P0, 1e-6, True):
+                return 0.0, 0.0
+            for i in (u, v):
+                for sgn in (1, -1):
+                    dv = [0.0, 0.0, 0.0]
+                    dv[i] = sgn
+                    segs = H.ray_segments(shape, P0, App.Vector(*dv))
+                    d = min((sg[0] for sg in segs if sg[1] > 1e-6), default=None)
+                    if d is not None:
+                        hits[i].append(d)
+        if not hits[u] or not hits[v]:
+            return 0.0, 0.0
+        return 2 * min(hits[u]), 2 * min(hits[v])
+    except Exception:
+        return None
+
+
 def round_centre(part_shape, a, center):
     """Round stock goes on the part's own axis, not the middle of its box: a part with metal off one side along its
     whole length (a slot the length of a tube, a deep flat down a bar) has its box's middle off the axis - the
@@ -69,8 +102,16 @@ def round_centre(part_shape, a, center):
 def round_bar_axis(part_shape, profile, bar_axis):
     """Round stock runs along the part's own round axis: a tube shorter than it is wide (a 25 mm length of Ø40
     tube) had its longest side taken for the bar's axis - nothing fitted, and it was planned as a plate."""
-    if bar_axis != "Auto" or profile not in ("Round bar", "Round tube"):
+    if bar_axis != "Auto" or profile not in ("Round bar", "Round tube", "Square tube", "Rectangular tube"):
         return bar_axis
+    if profile in ("Square tube", "Rectangular tube"):
+        # (a square tube shorter than it is wide too: along its bore)
+        try:
+            from . import tubeslot as TS
+            bx = TS.box_tube(part_shape)
+            return C.AXES[bx["i"]] if bx else bar_axis
+        except Exception:
+            return bar_axis
     try:
         from ..plan.features import round_axis
         ra = round_axis(part_shape)
@@ -97,7 +138,8 @@ def auto_size(part_shape, catalog, profile, bar_axis="Auto", turn="Auto"):
         c = round_centre(part_shape, a, c)
     r = part_radius(part_shape, a, c)
     bore = part_bore(part_shape, a, c) if profile == "Round tube" else None
-    return C.smallest_fit(catalog, profile, ext, r, bar_axis, turn, bore=bore)
+    hollow = part_hollow(part_shape, a, c) if profile in ("Square tube", "Rectangular tube") else None
+    return C.smallest_fit(catalog, profile, ext, r, bar_axis, turn, bore=bore, hollow=hollow)
 
 
 def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to corner", turn="Auto", corner=0,
@@ -119,7 +161,9 @@ def build(part_shape, catalog, profile, name, bar_axis="Auto", align="Flush to c
     if profile in ("Round bar", "Round tube"):
         center = round_centre(part_shape, a, center)
     bore = part_bore(part_shape, a, center) if profile == "Round tube" else None
-    ok, swap = C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn, bore=bore)
+    hollow = part_hollow(part_shape, a, center) if profile in ("Square tube", "Rectangular tube") else None
+    ok, swap = C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn, bore=bore,
+                      hollow=hollow)
     warn = "" if ok else "The part does not fit in %s %s." % (name, profile.lower())
     if ok is False and profile == "Round tube" and bore is not None and \
             C.fits(profile, dims, ext, part_radius(part_shape, a, center), bar_axis, turn)[0]:

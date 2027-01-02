@@ -393,6 +393,18 @@ SLEEVE_FULL full, every entry is on that section's outline, and the section isn'
 tunnel is the union of the sections over the covered stretch only. Tests: rework.py `modify_hex_bit_hole_on_a_flat`
 (own hex bit model, flat 30 deg off X).
 
+1.9.25 (square / rectangular tube slots). `geom/tubeslot.box_tube` (axis clear of metal, all four inside walls
+flat and found at half the bore, each outside side >= 30% wall, walls <= 0.3 x width, length >= 0.4 x width),
+`_box_blank`, `_box_opening` (through one wall inside to outside; two walls -> corner=True, never jigged), `tube_of`;
+`openings` handles both kinds; `footprint` trims ends that lean (a Groove's radial ends: the outline stops where the
+inside ends, opening["leans"] -> JM-W448), openings carry "part". `jigs/chain.tube_chain_ops` rays through the stock
+(or the box blank); `jigs/tubeslot.window_sleeves` builds a box sleeve (`cyl_or_box`). features.plan `box_tube` (no
+prismatic features / plate axis), advisor `_opening_advice` and tube-slot group / question / suggestions for any
+tube. Stock: `stock.part_hollow` ignores rays escaping through an opening; `catalog.fits(hollow=)`;
+`round_bar_axis` for box tubes too; `default_stock` tries Square / Rectangular tube and a Custom Rectangular tube.
+`changes.before` puts back a tube opening's own metal when defeaturing can't. Tests: tube_slots.py (59: + 22
+square / rect, 3 grooves, square Modify).
+
 1.9.24 (tube slots). `geom/tubeslot.py`: `tube_axis`, `openings` (blank tube minus part, holes taken out;
 through-wall, < 300 deg round; `cut_direction` from the opening's walls, `side_of` snaps to X/Y/Z within 0.5 deg),
 `footprint`, `chain_points` (`_centre_row` between drilled holes, web-clear, >= drill + 0.3 apart), `outer_radius`;
